@@ -1,0 +1,25 @@
+# Test fixture for bin/wf-stage. With the source tree tests/test_wf_stage.py
+# builds beside it, it makes a clean-room folder for writing a skill.
+source = "../source"
+agent = "skill-author.md"
+writable = [".claude/skills/report/SKILL.md"]
+preflight = "preflight"
+
+[[copy]]
+from = ".claude/skills/report/template.md"
+to = ".claude/skills/report/template.md"
+
+[[copy]]
+from = "records"
+include = "r-*/inputs"
+to = "examples"
+
+[[section]]
+from = "SPEC.md"
+heading = "The skill"
+to = "spec-skill-section.md"
+
+[[generate]]
+script = "feat-list"
+args = ["sample-jira/feats.json"]
+to = "feat-list.json"

@@ -1,0 +1,14 @@
+{
+  "name": "pdlc-local",
+  "description": "Local marketplace for the pdlc plugin.",
+  "owner": {
+    "name": "Mark Alston"
+  },
+  "plugins": [
+    {
+      "name": "pdlc",
+      "source": "./",
+      "description": "Coordinator, advisor and builder workflow plugin."
+    }
+  ]
+}

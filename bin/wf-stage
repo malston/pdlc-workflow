@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""wf-stage: build a clean-room folder from a manifest.
+
+Run it once per clean-room session, from a plain terminal. It copies only what
+the manifest lists into a new folder, then installs the named agent and the
+clean-room guard, so a session started there can read nothing outside the
+folder and write only the manifest's writable files. Run `wf-stage --help` for
+the manifest format.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("wf-stage needs Python 3.11 or later, found %d.%d.\n" % tuple(sys.version_info[:2]))
+    sys.exit(1)
+
+import argparse  # noqa: E402
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import tomllib  # noqa: E402
+import unicodedata  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+PLUGIN = Path(__file__).resolve().parent.parent
+GUARD = PLUGIN / "hooks" / "clean_room_guard.py"
+# Files whose presence in a folder above --out would load that project into
+# the session: Claude Code reads CLAUDE.md files from the folders above it and
+# keys auto memory to the git repository.
+CONTEXT_FILES = (".git", "CLAUDE.md", "CLAUDE.local.md")
+
+HELP = """\
+The manifest is TOML. Relative paths in source, agent, preflight and script
+are from the manifest's folder; "from" paths are inside source; "to" paths are
+inside --out.
+
+  source = "~/code/project"       folder the files are copied from (required)
+  agent = "skill-author.md"       installed as .claude/agents/<name> (required)
+  writable = ["out/result.md"]    the files the session may write (required)
+  preflight = "stage-preflight"   optional script, run in source with the
+                                  source and --out folders as arguments; a
+                                  non-zero exit stops staging before --out
+                                  is made
+
+  [[copy]]                        a file, or a folder; with include, only the
+  from = "records"                folder's matches of that glob, each keeping
+  include = "r-*/inputs"          its path under "from"; the glob takes
+  to = "examples"                 * ? [] and **, no {a,b} braces
+
+  [[section]]                     one "## heading" section of a Markdown file,
+  from = "SPEC.md"                up to the next "## " heading, verbatim
+  heading = "The skill"
+  to = "spec-section.md"
+
+  [[generate]]                    runs script in source with args and writes
+  script = "feat-list"            its stdout to "to"; a non-zero exit stops
+  args = ["data/feats.json"]      staging and removes --out
+  to = "feat-list.json"
+
+--out must not exist, its parent must, and it must be outside source and
+below no folder holding .git, CLAUDE.md or CLAUDE.local.md, whose project
+context Claude Code would load. Your user-level ~/.claude/CLAUDE.md and
+settings still load in the session.
+
+wf-stage refuses any symlink or special file in what it copies from source,
+a "to" or writable path outside --out or one Claude Code reads as
+configuration (anything under .claude/ but outside .claude/skills/, a
+CLAUDE.md or CLAUDE.local.md file, a top-level .mcp.json), and two entries
+writing one file. It runs the preflight first, then checks everything before
+making --out. It installs hooks/clean_room_guard.py in .claude/hooks/ and a
+.claude/settings.json PreToolUse hook that runs it with this Python on every
+tool call, with onFailure "block" so a hook that cannot start blocks too.
+"""
+
+TOP_KEYS = {"source", "agent", "writable", "preflight", "copy", "section", "generate"}
+ENTRY_KEYS = {
+    "copy": ({"from", "to"}, {"include"}),
+    "section": ({"from", "heading", "to"}, set()),
+    "generate": ({"script", "to"}, {"args"}),
+}
+
+
+class Failure(Exception):
+    """A problem the user fixes; main() prints it after "wf-stage: "."""
+
+
+def load_writable_problem():
+    """The guard's own rule for files a clean-room session must not write,
+    so a manifest is held to exactly what the guard enforces."""
+    spec = importlib.util.spec_from_file_location("clean_room_guard", GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.writable_problem
+
+
+def text_value(table, key, where):
+    value = table.get(key)
+    if not isinstance(value, str) or not value:
+        raise Failure(f"{where}: {key} must be a non-empty string")
+    return value
+
+
+def text_list(table, key, where):
+    value = table.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise Failure(f"{where}: {key} must be a list of strings")
+    return value
+
+
+def load_manifest(path):
+    try:
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise Failure(f"cannot read manifest {path}: {exc}")
+    unknown = sorted(set(manifest) - TOP_KEYS)
+    if unknown:
+        raise Failure(f"{path}: unknown key {', '.join(unknown)}")
+    for key in ("source", "agent"):
+        text_value(manifest, key, path)
+    if "preflight" in manifest:
+        text_value(manifest, "preflight", path)
+    if not text_list(manifest, "writable", path):
+        raise Failure(f"{path}: writable must list at least one file")
+    for kind, (required, optional) in ENTRY_KEYS.items():
+        entries = manifest.get(kind, [])
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            raise Failure(f"{path}: {kind} must be a list of [[{kind}]] tables")
+        for number, entry in enumerate(entries, 1):
+            where = f"{path}: [[{kind}]] {number}"
+            unknown = sorted(set(entry) - required - optional)
+            if unknown:
+                raise Failure(f"{where}: unknown key {', '.join(unknown)}")
+            for key in sorted((required | set(entry)) - {"args"}):
+                text_value(entry, key, where)
+            text_list(entry, "args", where)
+    return manifest
+
+
+def from_manifest(value, base):
+    """A path from the manifest: ~ expanded, relative to base."""
+    return (base / Path(value).expanduser()).resolve()
+
+
+def plain_relative(value, what):
+    """value as a relative path with no "..", or a Failure."""
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise Failure(f"{what} {value} must be a relative path without ..")
+    return path
+
+
+def check_no_symlink(path, source):
+    """Refuse path if it or any folder between source and it is a symlink."""
+    for part in [path, *path.parents]:
+        if part == source:
+            return
+        if part.is_symlink():
+            raise Failure(f"{part} is a symlink; wf-stage copies no symlinks")
+
+
+def raise_error(error):
+    """os.walk's onerror: an unreadable folder stops staging instead of being skipped."""
+    raise error
+
+
+def tree_files(folder):
+    """Every file under folder, refusing symlinks and special files."""
+    files = []
+    for top, dirs, names in os.walk(folder, onerror=raise_error):
+        for name in dirs + names:
+            if (Path(top) / name).is_symlink():
+                raise Failure(f"{Path(top) / name} is a symlink; wf-stage copies no symlinks")
+        files += [regular_file(Path(top) / name) for name in sorted(names)]
+    return files
+
+
+def regular_file(path):
+    if not path.exists():
+        raise Failure(f"{path} does not exist")
+    if not path.is_file():
+        raise Failure(f"{path} is not a regular file")
+    return path
+
+
+class Plan:
+    """What staging will write, all checked before --out is made."""
+
+    def __init__(self, manifest, base, source, out):
+        self.out = out
+        self.source = source
+        self.writable_problem = load_writable_problem()
+        self.agent = regular_file(from_manifest(manifest["agent"], base))
+        self.writable = manifest["writable"]
+        for value in self.writable:
+            problem = self.writable_problem((out / Path(value).expanduser()).resolve(), out)
+            if problem is not None:
+                raise Failure(f"writable {value} {problem}")
+        self.targets = set()
+        self.copies = []  # (source file, destination)
+        self.sections = []  # (text, destination)
+        self.generates = []  # (script, args, destination)
+        for entry in manifest.get("copy", []):
+            self.plan_copy(entry)
+        for entry in manifest.get("section", []):
+            self.plan_section(entry)
+        for entry in manifest.get("generate", []):
+            script = regular_file(from_manifest(entry["script"], base))
+            self.generates.append((script, entry.get("args", []), self.target(entry["to"])))
+
+    def target(self, to):
+        """The resolved destination for a "to" path, refusing one outside
+        --out, one the guard would refuse, and one already taken."""
+        path = (self.out / to).resolve()
+        problem = self.writable_problem(path, self.out)
+        if problem is not None:
+            raise Failure(f"destination {to} {problem}")
+        # One file on a filesystem that ignores case and Unicode normalization (APFS).
+        key = unicodedata.normalize("NFD", str(path)).casefold()
+        if key in self.targets:
+            raise Failure(f"destination {to} is written more than once")
+        self.targets.add(key)
+        return path
+
+    def origin(self, entry):
+        """The source path an entry's "from" names, inside source with no symlink on the way."""
+        path = self.source / plain_relative(entry["from"], "from")
+        check_no_symlink(path, self.source)
+        return path
+
+    def plan_copy(self, entry):
+        origin = self.origin(entry)
+        if "include" in entry:
+            pattern = str(plain_relative(entry["include"], "include"))
+            if not Path(pattern).parts:
+                raise Failure(f"include {entry['include']} must name what to copy")
+            if not origin.is_dir():
+                raise Failure(f"from {entry['from']} must be a folder to use include")
+            matches = sorted(origin.glob(pattern))
+            if not matches:
+                raise Failure(f"include {entry['include']} matches nothing in {origin}")
+            for match in matches:
+                check_no_symlink(match, self.source)
+            # dict.fromkeys: "**" matches a folder and its contents too.
+            files = list(dict.fromkeys(path for match in matches for path in (tree_files(match) if match.is_dir() else [regular_file(match)])))
+        elif origin.is_dir():
+            files = tree_files(origin)
+        else:
+            self.copies.append((regular_file(origin), self.target(entry["to"])))
+            return
+        for path in files:
+            self.copies.append((path, self.target(Path(entry["to"], path.relative_to(origin)))))
+
+    def plan_section(self, entry):
+        text = regular_file(self.origin(entry)).read_text(encoding="utf-8")
+        heading = f"## {entry['heading']}"
+        match = re.search(rf"^{re.escape(heading)}\n.*?(?=^## |\Z)", text, re.S | re.M)
+        if not match:
+            raise Failure(f"{entry['from']} has no '{heading}' section")
+        self.sections.append((match.group(0).rstrip() + "\n", self.target(entry["to"])))
+
+
+def run_script(command, cwd, what, capture=False):
+    """Run a profile script with its stderr shown; Failure on a non-zero exit."""
+    result = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE if capture else None)
+    if result.returncode != 0:
+        raise Failure(f"{what} {command[0]} failed (exit {result.returncode})")
+    return result.stdout
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def build(plan):
+    out = plan.out
+    for origin, destination in plan.copies:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origin, destination)
+    for text, destination in plan.sections:
+        write(destination, text.encode("utf-8"))
+    for script, args, destination in plan.generates:
+        write(destination, run_script([str(script), *args], plan.source, "generate", capture=True))
+    agents = out / ".claude" / "agents"
+    agents.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(plan.agent, agents / plan.agent.name)
+    guard = out / ".claude" / "hooks" / GUARD.name
+    guard.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(GUARD, guard)
+    words = [sys.executable, str(guard), "--root", str(out)]
+    for value in plan.writable:
+        words += ["--writable", value]
+    hook = {"type": "command", "command": shlex.join(words), "onFailure": "block"}
+    settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
+    write(out / ".claude" / "settings.json", (json.dumps(settings, indent=2) + "\n").encode("utf-8"))
+
+
+def check_out(out, source):
+    """Refuse an --out whose session would see more than the staged files."""
+    if not out.parent.is_dir():
+        raise Failure(f"the parent of --out, {out.parent}, does not exist")
+    if source in out.parents:
+        raise Failure(f"--out {out} is inside the source folder {source}")
+    for folder in out.parents:
+        for name in CONTEXT_FILES:
+            if os.path.lexists(folder / name):
+                raise Failure(f"--out {out} is below {folder / name}, so Claude Code would load that project's context; pick a folder outside any project")
+
+
+def stage(manifest_path, out):
+    # Checked before resolving, so a symlink, even a broken one, counts as existing.
+    if os.path.lexists(out):
+        raise Failure(f"{out} already exists; pick another --out or remove it")
+    out = out.resolve()
+    manifest = load_manifest(manifest_path)
+    base = manifest_path.parent
+    source = from_manifest(manifest["source"], base)
+    if not source.is_dir():
+        raise Failure(f"source {manifest['source']} ({source}) is not a folder")
+    check_out(out, source)
+    if "preflight" in manifest:
+        # First, so nothing it changes in source escapes the checks below.
+        preflight = regular_file(from_manifest(manifest["preflight"], base))
+        run_script([str(preflight), str(source), str(out)], source, "preflight")
+    plan = Plan(manifest, base, source, out)
+    out.mkdir()
+    try:
+        build(plan)
+    except BaseException:
+        shutil.rmtree(out)
+        raise
+    print(f"staged {out}")
+    print(f"next: start a session in {out} with --agent {plan.agent.stem}")
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        prog="wf-stage",
+        description="Build a clean-room folder from a manifest.",
+        epilog=HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--manifest", required=True, type=Path, help="the stage manifest (TOML)")
+    parser.add_argument("--out", required=True, type=Path, help="the folder to create; must not exist")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        stage(args.manifest.expanduser().resolve(), args.out.expanduser().absolute())
+    except (Failure, OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"wf-stage: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

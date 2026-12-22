@@ -1,0 +1,32 @@
+# pdlc profile: the facts the agents and scripts need for this project.
+# wf-init filled in product_repo and decision_log; fill in the rest.
+# The plugin's SPEC.md ("The per-project profile") describes every key.
+
+owner = "<owner>"                      # merges, and rules on owner-only tasks
+product_repo = $product_repo
+spec_files = ["SPEC.md", "tasks/todo.md", "tasks/plan.md"]
+state_dir = ".claude/advisor"          # in product_repo: handoff.md, carry-forward.md, rulings.md, prompts/, reports/
+decision_log = $decision_log
+kit = "<kit>"                          # builders start with claude-kit <kit>
+session_prefix = "<prefix>"            # Rex labels: <prefix>-advisor, <prefix>-build-task-<id>
+
+[commands]                             # "" means the project has none
+test = ""
+lint = ""
+validate = ""
+live_test = ""
+names_check = ""                       # run on changed files, commit messages and PR bodies
+
+[owner_only]                           # the coordinator never decides these; it does mechanical steps when the owner asks
+task_tags = []
+
+[no_session]                           # done from a plain terminal, never from any Claude session
+task_tags = []
+
+# A folder no session may open. The Bash guard refuses any command that
+# names the needle, or reads or sets the variable, in every session on this
+# machine. Uncomment and fill in to use; an entry needs a needle or a variable.
+# [[protected]]
+# needle = "<folder-name>"
+# variable = "<FOLDER_VARIABLE>"
+# message = "What to do instead."

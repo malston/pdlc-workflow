@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""wf-init: set up a project for the pdlc workflow, or install the user-level guard.
+
+Run it from a plain terminal, once per project and again after editing the
+profile's workflow.toml. A rerun never overwrites a file. Run `wf-init --help`
+for the modes; README.md has the full setup.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("wf-init needs Python 3.11 or later, found %d.%d.\n" % tuple(sys.version_info[:2]))
+    sys.exit(1)
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import string  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path, PurePosixPath  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import pdlc_profile  # noqa: E402
+
+PLUGIN = Path(__file__).resolve().parent.parent
+TEMPLATES = PLUGIN / "templates"
+PROFILE_TEMPLATES = ["workflow-rules.md", "decisions.md"]  # workflow.toml is filled in, not copied
+STATE_TEMPLATES = ["handoff.md", "carry-forward.md", "rulings.md"]
+MIN_PYTHON = (3, 11)
+SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+HELP = """\
+Modes (pick one):
+  --profile FOLDER --root PATH [--root PATH ...]
+      Set up a project. Creates FOLDER from the templates if files are missing
+      (never overwriting one): workflow.toml, workflow-rules.md, decisions.md.
+      The first --root is the product repo: a new workflow.toml gets it as
+      product_repo, and handoff.md, carry-forward.md and rulings.md go in its
+      state_dir. Adds /<state_dir>/ to .git/info/exclude in each root that is a
+      git repo (and in product_repo's repo), once. Checks that workflow.toml
+      loads, its [[protected]] entries are valid and state_dir is a plain folder
+      inside product_repo, then adds or updates FOLDER's registry entry with
+      these roots. Holds a lock beside the registry, so runs never overlap.
+  --install-guard [--python PATH]
+      Copies hooks/protected_bash_guard.py and lib/pdlc_profile.py to
+      $PDLC_HOME/hooks/pdlc/ and prints the PreToolUse entry to add to
+      $PDLC_HOME/settings.json and each kit's settings.json. The entry calls an
+      absolute path to a Python 3.11+ interpreter: PATH if given (a bare name is
+      looked up on PATH), else the one running wf-init. Its version is checked.
+      The entry sets onFailure "block", so a guard that cannot start (its
+      interpreter removed, say) blocks every call instead of letting it run.
+  --remove FOLDER
+      Removes FOLDER's registry entry, even if FOLDER is gone. This is the fix
+      when the guard blocks every Bash call over a missing profile folder.
+
+Environment:
+  PDLC_REGISTRY   the registry file (default ~/.config/pdlc/profiles.toml)
+  PDLC_HOME       where --install-guard installs (default ~/.claude)
+"""
+
+
+class Failure(Exception):
+    """A problem wf-init reports on one line and exits 1 for."""
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def resolve(value, what):
+    try:
+        return Path(value).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise Failure(f"cannot resolve {what} {value!r}: {exc}") from exc
+
+
+def same_folder(entry_path, folder):
+    try:
+        return Path(entry_path).expanduser().resolve() == folder
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return False
+
+
+def create(dest, text):
+    """Write text to dest unless dest exists; say which."""
+    try:
+        with open(dest, "x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError:
+        say(f"kept {dest} (already there)")
+        return
+    say(f"created {dest}")
+
+
+def git_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def state_location(workflow, workflow_file):
+    """(product repo, state_dir parts) from workflow.toml, or ProfileError."""
+    product = workflow.get("product_repo")
+    if not isinstance(product, str):
+        raise pdlc_profile.ProfileError(f"{workflow_file}: product_repo must be a path string, got {product!r}")
+    try:
+        product = Path(product).expanduser()
+    except RuntimeError as exc:  # an unknown ~user
+        raise pdlc_profile.ProfileError(f"{workflow_file}: product_repo: {exc}") from exc
+    if not product.is_absolute() or not product.is_dir():
+        raise pdlc_profile.ProfileError(f"{workflow_file}: product_repo {product} is not an absolute path to a folder")
+    state_dir = workflow.get("state_dir")
+    path = PurePosixPath(state_dir) if isinstance(state_dir, str) else None
+    # Plain names only: the folder becomes a .git/info/exclude line, where
+    # "*" or a newline would hide far more than the state folder.
+    if path is None or path.is_absolute() or not path.parts or any(p == ".." or not SAFE_NAME.fullmatch(p) for p in path.parts):
+        raise pdlc_profile.ProfileError(
+            f"{workflow_file}: state_dir must be a relative folder inside product_repo, made of letters, "
+            f"digits, '.', '_' and '-', got {state_dir!r}"
+        )
+    return product, path.parts
+
+
+def git(root, *args):
+    """git's output in root, or None if root is not in a repo. OSError if git cannot run."""
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=git_env())
+    return result.stdout.rstrip("\n") if result.returncode == 0 else None
+
+
+def exclude(folder, state_parts):
+    """Add folder's state_dir to its repo's .git/info/exclude, once."""
+    try:
+        path = git(folder, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+        prefix = git(folder, "rev-parse", "--show-prefix")  # folder's place in the repo, "" at the top
+    except OSError:
+        say(f"skipped {folder}: git not found")
+        return
+    if path is None or prefix is None:
+        say(f"skipped {folder}: not a git repo")
+        return
+    if "\n" in prefix:
+        raise Failure(f"cannot exclude {folder}: its path inside the repo has a newline")
+    for char in "\\*?[":  # gitignore pattern characters in folder names
+        prefix = prefix.replace(char, "\\" + char)
+    line = "/" + prefix + "/".join(state_parts) + "/"
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+    except UnicodeDecodeError as exc:
+        raise Failure(f"cannot read {path}: not UTF-8 text ({exc}); fix it, then rerun") from exc
+    if line in (existing.strip() for existing in text.splitlines()):
+        say(f"already excluded {line} in {path}")
+        return
+    if text and not text.endswith("\n"):
+        text += "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + line + "\n", encoding="utf-8")
+    say(f"excluded {line} in {path}")
+
+
+def refuse(exc, profile, workflow_file, registered, guard_blocks):
+    """The Failure for a profile that does not check out."""
+    if not registered:
+        return Failure(f"{exc}. {profile} was not registered; fix {workflow_file} and rerun.")
+    if guard_blocks:
+        return Failure(
+            f"{exc}. {profile} is registered, so the guard blocks every Bash call until {workflow_file} is "
+            f"fixed. Fix it from a plain terminal and rerun, or run `wf-init --remove {profile}`."
+        )
+    return Failure(f"{exc}. Fix {workflow_file} and rerun.")
+
+
+def setup_profile(profile_arg, root_args):
+    roots = [resolve(r, "root") for r in root_args]
+    for root in roots:
+        if not root.is_dir():
+            raise Failure(f"root {root} is not a folder")
+    profile = resolve(profile_arg, "profile folder")
+    # One run at a time: the registry and the exclude files are read, changed and written.
+    with pdlc_profile.registry_lock():
+        setup_locked(profile, roots)
+
+
+def setup_locked(profile, roots):
+    registry = pdlc_profile.registry_path()
+    entries = pdlc_profile.read_registry()  # a broken registry stops us before anything changes
+    registered = any(same_folder(e["path"], profile) for e in entries)
+
+    profile.mkdir(parents=True, exist_ok=True)
+    workflow_file = profile / "workflow.toml"
+    template = string.Template((TEMPLATES / "workflow.toml").read_text(encoding="utf-8"))
+    create(
+        workflow_file,
+        template.substitute(
+            product_repo=pdlc_profile.toml_string(str(roots[0])),
+            decision_log=pdlc_profile.toml_string(str(profile / "decisions.md")),
+        ),
+    )
+    for name in PROFILE_TEMPLATES:
+        create(profile / name, (TEMPLATES / name).read_text(encoding="utf-8"))
+
+    # The guard loads every registered workflow.toml, and any error blocks
+    # every Bash call, so check it before registering.
+    candidate = pdlc_profile.Profile(profile, tuple(roots))
+    try:
+        pdlc_profile.protected_entries([candidate])
+    except pdlc_profile.ProfileError as exc:
+        raise refuse(exc, profile, workflow_file, registered, guard_blocks=True) from exc
+    try:
+        product, state_parts = state_location(pdlc_profile.load_workflow(candidate), workflow_file)
+    except pdlc_profile.ProfileError as exc:
+        raise refuse(exc, profile, workflow_file, registered, guard_blocks=False) from exc
+
+    state = product.joinpath(*state_parts)
+    state.mkdir(parents=True, exist_ok=True)
+    for name in STATE_TEMPLATES:
+        create(state / name, (TEMPLATES / name).read_text(encoding="utf-8"))
+    product = product.resolve()
+    for folder in roots + ([] if product in roots else [product]):
+        exclude(folder, state_parts)
+
+    entry = {"path": str(profile), "roots": [str(r) for r in roots]}
+    matches = [i for i, e in enumerate(entries) if same_folder(e["path"], profile)]
+    if matches and entries[matches[0]] == entry and len(matches) == 1:
+        say(f"already registered {profile} in {registry}")
+    else:
+        verb = "updated" if matches else "registered"
+        kept = [e for i, e in enumerate(entries) if i not in matches]
+        kept.insert(matches[0] if matches else len(kept), entry)
+        pdlc_profile.write_registry(kept)
+        say(f"{verb} {profile} in {registry}")
+
+    try:
+        pdlc_profile.protected_entries(pdlc_profile.load_registry())
+    except pdlc_profile.ProfileError as exc:
+        raise Failure(f"registered {profile}, but the guard now blocks every Bash call: {exc}") from exc
+
+
+def remove(profile_arg):
+    profile = resolve(profile_arg, "profile folder")
+    registry = pdlc_profile.registry_path()
+    with pdlc_profile.registry_lock():
+        entries = pdlc_profile.read_registry()
+        kept = [e for e in entries if not same_folder(e["path"], profile)]
+        if len(kept) == len(entries):
+            say(f"{profile} is not registered in {registry}")
+            return
+        pdlc_profile.write_registry(kept)
+    say(f"removed {profile} from {registry}")
+
+
+def find_python(python_arg):
+    """An absolute path to a Python 3.11+ interpreter, checked by running it."""
+    if python_arg is None:
+        if not sys.executable:
+            raise Failure("cannot tell which Python is running wf-init; pass one with --python")
+        python = Path(sys.executable)
+    elif os.sep in python_arg:
+        python = Path(python_arg).expanduser().absolute()
+    else:
+        found = shutil.which(python_arg)
+        if found is None:
+            raise Failure(f"cannot find {python_arg} on PATH; pass an absolute path with --python")
+        python = Path(found).absolute()
+    if not (python.is_file() and os.access(python, os.X_OK)):
+        raise Failure(f"{python} is not an executable file")
+    try:
+        result = subprocess.run(
+            [str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        version = tuple(int(n) for n in result.stdout.strip().split("."))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise Failure(f"cannot read the Python version of {python}: {exc}") from exc
+    if len(version) != 2 or version < MIN_PYTHON:
+        found = ".".join(map(str, version))
+        raise Failure(f"{python} is Python {found}; the guard needs Python 3.11 or later. Pass one with --python.")
+    return python
+
+
+def install_copy(source, dest):
+    """Copy source over dest through a temp file, so the guard is never half-written."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as handle:
+        temp = handle.name
+    try:
+        shutil.copyfile(source, temp)
+        with open(temp, "rb") as handle:
+            os.fsync(handle.fileno())  # an empty guard after a crash would exit 0
+        os.replace(temp, dest)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    say(f"installed {dest}")
+
+
+def install_guard(python_arg):
+    base = pdlc_profile.guard_install_dir()
+    python = find_python(python_arg)
+    for folder, name in pdlc_profile.GUARD_FILES:
+        install_copy(PLUGIN / folder / name, base / folder / name)
+    command = shlex.join([str(python), str(base / "hooks" / "protected_bash_guard.py")])
+    # onFailure "block": a hook that cannot start (its python removed, say) is otherwise a
+    # non-blocking error, and every Bash call would run unguarded.
+    hook = {"type": "command", "command": command, "onFailure": "block"}
+    entry = {"matcher": "Bash|Monitor", "hooks": [hook]}
+    say()
+    say(f'Add this entry to the "PreToolUse" list under "hooks" in {pdlc_profile.pdlc_home() / "settings.json"}')
+    say("and in each kit's settings.json:")
+    say(json.dumps(entry, indent=2))
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        prog="wf-init",
+        description="Set up a project for the pdlc workflow, or install the user-level Bash guard.",
+        epilog=HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--profile", metavar="FOLDER", help="set up this profile folder (needs --root)")
+    mode.add_argument("--install-guard", action="store_true", help="install the guard under $PDLC_HOME")
+    mode.add_argument("--remove", metavar="FOLDER", help="remove this profile folder's registry entry")
+    parser.add_argument("--root", action="append", metavar="PATH", help="a folder the profile covers; first is the product repo")
+    parser.add_argument("--python", metavar="PATH", help="the interpreter the guard entry calls (with --install-guard)")
+    args = parser.parse_args(argv)
+    if args.profile is not None and not args.root:
+        parser.error("--profile needs at least one --root; the first is the product repo")
+    if args.root and args.profile is None:
+        parser.error("--root goes with --profile")
+    if args.python is not None and not args.install_guard:
+        parser.error("--python goes with --install-guard")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        if args.profile is not None:
+            setup_profile(args.profile, args.root)
+        elif args.install_guard:
+            install_guard(args.python)
+        else:
+            remove(args.remove)
+    except (Failure, pdlc_profile.ProfileError, OSError) as exc:
+        print(f"wf-init: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

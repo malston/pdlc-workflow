@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Test fixture pre-flight: refuse to stage when the manifest lists a locked record."""
+import re
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1])
+if re.search(r"status:\s*locked", (source / "records" / "manifest.yaml").read_text()):
+    sys.exit("preflight: the manifest lists locked records")

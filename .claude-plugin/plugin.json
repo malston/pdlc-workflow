@@ -1,0 +1,8 @@
+{
+  "name": "pdlc",
+  "description": "Coordinator, advisor and builder agents for one-developer builds driven through Rex, with a per-project profile, a protected-folder Bash guard, and a clean-room stager.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Mark Alston"
+  }
+}

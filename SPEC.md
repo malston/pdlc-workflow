@@ -1,0 +1,138 @@
+# Spec: a reusable coordinator / advisor / builder workflow plugin
+
+## Objective
+
+A Claude Code plugin for one-developer builds that can be enabled on any project. One developer (the owner) runs a coordinator session that drives an advisor session and one fresh builder session per task through Rex. Every change lands through a reviewed PR that merges only on the owner's word. Project facts (paths, commands, hard rules, owner-only tasks, protected folders) live in a per-project profile, not in the agents.
+
+## Plugin layout
+
+Plugin name: `pdlc` (agents load as `pdlc:coordinator` and so on; rename before first install if you want another name).
+
+```text
+.claude-plugin/plugin.json       name, description, version
+.claude-plugin/marketplace.json  local marketplace with this one plugin
+agents/coordinator.md            drives the sessions through Rex; the only role that merges
+agents/advisor.md                writes task prompts and reviews PRs
+agents/builder.md                builds one task, test first
+bin/wf-session                   Rex driver (wait, wait-for, tail, send, busy), each with -b BLOCK
+bin/wf-init                      sets up a project: profile, registry entry, memory files, excludes
+bin/wf-check                     runs a canary Bash call through the guard per protected entry; prints blocked or NOT BLOCKED
+bin/wf-stage                     builds a clean-room folder from a manifest
+hooks/hooks.json                 PreToolUse Bash|Monitor -> protected_bash_guard.py; SessionStart -> print_rules.py
+hooks/protected_bash_guard.py    refuses commands that name a protected folder; entries read from registered profiles
+hooks/print_rules.py             prints the session's workflow-rules.md, or nothing outside a profile
+hooks/clean_room_guard.py        limits a clean-room session to its folder; writable files from arguments
+lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
+templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md
+tests/                           the suite; standard library only
+README.md                        install and per-project setup
+AGENTS.md                        working rules for coding agents in this repo
+```
+
+Facts from the Claude Code docs this layout rests on (checked 2026-12-07):
+
+- Plugin agents are namespaced (`pdlc:advisor`) and can start a main session with `claude --agent pdlc:advisor`. Source: code.claude.com/docs/en/sub-agents.md.
+- Plugin agents ignore `hooks`, `mcpServers`, `permissionMode`, and `initialPrompt` frontmatter. `model`, `effort` and `tools` are documented for subagents. Same source. For a session started with `--agent`, the docs say only that the main thread takes on the agent's "tool restrictions and model". A live check (Claude Code 2.1.347) showed such a session runs at the default effort level, so every start command passes `--effort high`. `model: opus` could not be told apart from the default model there.
+- `bin/` is on the Bash tool's PATH while the plugin is enabled. Source: plugins/components.md.
+- `${CLAUDE_PLUGIN_ROOT}` is substituted in agent Markdown but is not set in Bash. Source: plugins/manifest-reference.md.
+- Plugin hooks merge with user and project hooks whenever the plugin is loaded. There is no documented way to scope one to an agent. Source: hooks.md.
+- A plugin cannot ship `permissions.deny`. The README tells the user to add the Read deny rule to their user or kit settings.
+- A marketplace added from a local path loads the plugin in place, so edits take effect at the next session start or `/reload-plugins`. Source: plugins/loading.md.
+
+## The per-project profile
+
+A profile is a folder holding `workflow.toml` and `workflow-rules.md`. It lives outside the product repo, for example in a private repo for agent files, so nothing in it can ship with the product.
+
+**How a session finds its profile.** A user-level registry, `~/.config/pdlc/profiles.toml`, maps folder roots to profile folders:
+
+```toml
+[[profile]]
+path = "~/code/<agents-repo>/agents/<project>"   # the profile folder
+roots = ["~/code/<product-repo>", "~/code/<agents-repo>"]
+```
+
+Hooks use the `cwd` field of the hook's input JSON, which is the worktree root inside a worktree; `CLAUDE_PROJECT_DIR` can still point at the main checkout (code.claude.com/docs/en/worktrees.md), so hooks do not use it. `lib/pdlc_profile.py` resolves that folder in this order: the longest registered root that contains the folder; otherwise, inside a git worktree, the main checkout found with `git rev-parse --git-common-dir`, matched the same way. So builder worktrees (`<session_prefix>-build-<id>`) find the product repo's profile with no links, and a session started in any other registered root, such as the repo holding the profile, finds it too. No match means no profile. `wf-init` writes the registry entry. Tested on a temp repo with a temp worktree.
+
+`workflow.toml` holds facts the agents and scripts need:
+
+```toml
+owner = "Mark"
+product_repo = "~/code/<product-repo>"
+spec_files = ["SPEC.md", "tasks/todo.md", "tasks/plan.md"]
+state_dir = ".claude/advisor"          # handoff.md, carry-forward.md, rulings.md, prompts/, reports/
+decision_log = "~/code/<agents-repo>/agents/<project>/decisions.md"
+kit = "work"                           # builders start with claude-kit <kit>
+session_prefix = "acme"                # Rex labels: acme-advisor, acme-build-task-<id>
+
+[commands]
+test = "uv run pytest"
+lint = "uv run ruff check . && uv run ruff format --check ."
+validate = "uv run acme validate"
+live_test = "uv run --env-file ~/code/<product-repo>/.env pytest -m live"   # full path, so it works from builder worktrees
+names_check = "~/code/<agents-repo>/agents/<project>/check-names"   # run on changed files, commit message, PR body; "" = none
+
+[owner_only]     # coordinator never decides or signs off; does mechanical steps when the owner asks
+task_tags = ["[Approver]"]
+
+[no_session]     # done from a plain terminal, never from any Claude session
+task_tags = ["[Key holder]"]
+
+[[protected]]    # read by the Bash guard; see Guards
+needle = "acme-sealed"
+variable = "ACME_SEALED_DIR"
+message = "Run `uv run acme validate` to check the folder without opening it."
+```
+
+Any step that names a protected folder counts as `no_session`, tagged or not.
+
+`workflow-rules.md` holds the project's hard rules in prose, written once for all three agents.
+
+**Keeping the rules in context.** Agent files are the system prompt, so the generic rules in them survive `/clear` and compaction. A file an agent reads does not. So a plugin `SessionStart` hook (`print_rules.py`, on startup, resume, clear, compact and fork) prints the session's `workflow-rules.md` as plain stdout, which Claude Code adds to context. With no profile it prints nothing. Tests cover each trigger and a folder outside every profile.
+
+- Size: hook stdout is capped at 10,000 characters; past that Claude gets only a 2,000-character preview. When the rules are over 9,000 characters, `print_rules.py` prints one line instead, naming the file, its size, and "read it in full before anything else", and `wf-check` fails on the size, so the rules never arrive cut short.
+- Not documented: whether a plugin's SessionStart hook fires for a session started with `claude --agent pdlc:coordinator`. A live check on 2026-12-18 confirmed that it does (the hook also logs `source` and `agent_type` to the plugin data folder). If it does not fire, the fallback is that each agent's restart procedure reads `workflow-rules.md`. Whether the plugin's PreToolUse guard runs in such a session has not been checked; the user-level guard does not depend on it.
+
+Sources for these facts: code.claude.com/docs/en/hooks.md (SessionStart, output limits).
+
+The generic agents keep everything that is not project-specific: restart procedure, 70% context rule, handoff and decision log rules, one-question-at-a-time with recommendation first, merge rules (only the coordinator merges; owner's word, advisor ready, CI green, `--match-head-commit`, no `--delete-branch`), force-push and rebase rules, worktree per builder, test-first, the review procedure (the advisor mutation-tests every code PR), the prompt-writing procedure, and the names check before every commit when `names_check` is set. The builder deals with the session that sent its prompt (normally the coordinator, which gets the owner's yes before any push), the protected-folder rule ends only when the owner removes the folder's `[[protected]]` entry, and the style rules address the owner by `owner`.
+
+**Templates carry the logging rule.** `handoff.md` holds current state only and is rewritten, never appended; older state moves to a dated `handoff-archive-YYYY-MM-DD.md`. `decisions.md` holds real decisions and the owner's rulings that span tasks (time, context, decision, why), never merges, branch deletions or cleanup. A ruling about one change goes in that commit's body.
+
+**Plugin version in use.** The plugin loads in place, so editing it changes agent text at the next session start, and two sessions can run different text. The coordinator's restart procedure writes the plugin repo's commit (`git -C ${CLAUDE_PLUGIN_ROOT} rev-parse --short HEAD`, the path substituted in the agent text) into the handoff. A change to an agent file mid-milestone gets a decision log entry.
+
+**Waiting for a session.** `wf-session wait` judges only the screen, and a screen can mislead: a session showing a shell's detail reads as idle while it works, and a done line can be indented, bulleted or scrolled out of view. So whenever a session stops, done or needing an answer, it creates a done file, `<state_dir>/reports/<name>.done`, as its last step, and `wf-session wait-for LABEL FILE [MAX_SECONDS]` blocks until that file exists and the session is idle, by the same two idle readings in a row as `wait`, both taken once the file exists. It then prints the file and the session's last 40 lines. Exit codes match `wait`: 2 on a timeout (default 3600 s), saying whether the file or the two idle readings were missing, and 1 on a failed rex call.
+
+## Guards
+
+**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or reads or sets a `variable` from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed.
+
+- Every registered profile, not just the session's own, so every session is covered whatever folder it starts in.
+- When it allows: no registry file, or a registry whose profiles have no `[[protected]]` entries.
+- When it blocks every Bash call, with a message naming the file: a registry that lists a profile folder that is missing, or any registry or `workflow.toml` that cannot be read or parsed. A guard that errors blocks.
+- This block reaches every session on the machine, including unrelated projects (for example, the repo holding the profile moved, or a checkout lacks the profile folder). Accepted, because failing open would be worse. So the message gives the exact fix: for a missing folder, "restore <path>, or run `wf-init --remove <path>` to unregister it"; for a parse error, the file, line and parser message. `wf-init --remove` is part of `wf-init` and tested. Since a blocked Bash tool cannot run `wf-init`, the message says to run it from a plain terminal.
+- Gap, stated plainly: on a machine with no registry at all, nothing is protected. `wf-check` catches that, and it runs after install and in the coordinator's restart procedure.
+
+**Two layers.** Plugin hooks run only where the plugin is enabled. So the guard is also installed at user level: `wf-init` copies `hooks/protected_bash_guard.py` and `lib/pdlc_profile.py` to `~/.claude/hooks/pdlc/hooks/` and `~/.claude/hooks/pdlc/lib/` (the plugin layout, so one import rule works in both), and the README says to point the PreToolUse Bash entry in `~/.claude/settings.json` and in each kit's `settings.json` at it, through an absolute path to a Python 3.11+ interpreter. The entry `wf-init --install-guard` prints sets `"onFailure": "block"`: a hook that cannot start (its interpreter removed, say) is otherwise a non-blocking error, so every Bash call would run unguarded. The plugin's `hooks.json` guard entry sets it too, and `wf-check` fails any guard entry without it.
+
+**Fail closed on interpreter problems.** Without `"onFailure": "block"`, Claude Code blocks only on exit 2; any other non-zero exit, or a hook that cannot start, lets the call run. So the guard checks `sys.version_info >= (3, 11)` first and wraps every import in a `try` that exits 2, and its top-level syntax stays valid on old Python 3 so that check can run. The plugin's own `hooks.json` entry is a second layer, not a replacement. A test fails when the installed copy differs from the plugin source.
+
+**`wf-check`.** For each protected entry, it pipes a canary Bash call (`ls <needle>`, `echo $<variable>`) through the guard exactly as each settings file and the plugin's `hooks.json` invoke it (the same command line), and prints blocked or NOT BLOCKED for each. Exit 1 on any NOT BLOCKED. With no `--settings`, the settings files are `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names, found with `claude-kit kits`; a kit it cannot find is a failure, so a forgotten flag cannot pass while a kit has no guard. It also fails while a profile still holds a template placeholder: a `workflow.toml` string value that is a whole `<...>`, such as `owner = "<owner>"`, or the `- <rule>` line in `workflow-rules.md`. A `kit` that is still a placeholder fails as one and is not looked up, so the other checks still run. It does not stand in for a live test under each kit with bypassPermissions, so do one after installing the guard.
+
+The `Read(...)` deny rule still goes in the user and kit settings by hand, because a plugin cannot ship one.
+
+**Clean-room guard.** Allows reads only inside the staging folder and writes only to the files passed as `--writable` arguments, and refuses every tool not on its allow list. A `--writable` file may not be one Claude Code reads as configuration or instructions: under `.claude/` only `.claude/skills/` is allowed, and `CLAUDE.md`, `CLAUDE.local.md` and a top-level `.mcp.json` are refused. `wf-stage` installs it in the staging folder's own `.claude/settings.json`.
+
+**`wf-stage`.** Takes a manifest that lists files and folders to copy (with optional section extraction, such as one `##` section of SPEC.md), the writable files, and the agent file to install. Pre-flight checks are project-specific, so they live in the profile as a script the manifest names.
+
+## Out of scope
+
+- tmux or any driver other than Rex.
+- A names check. Each project supplies its own as `names_check`.
+- Clean-room agent files. Each project keeps its own and names it in its stage manifest.
+
+## Testing
+
+- Each change is red first.
+- Covered: guard with no registry, a registry naming a missing profile, a malformed `workflow.toml`, two profiles with protected entries; profile lookup from a root, a subfolder, a worktree, and an unregistered folder; `print_rules.py` for each SessionStart trigger, outside a profile, and with a rules file over 9,000 characters; `wf-check` reporting NOT BLOCKED against a guard that allows; installed copy matches source; `wf-init` on a temp git repo; `wf-stage` building a staging folder from a fixture; `claude plugin validate .` passes.
+- `wf-session` is tested with a fake `rex` on PATH that records its arguments and serves a set screen, since the real one needs the Rex app.
+- Run with `python3 -m unittest discover tests`. No dependencies beyond the Python standard library (3.11+ for `tomllib`).

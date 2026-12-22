@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m unittest discover -v tests
+        env:
+          # Keys tests/forbidden-words.hmac. Without it the repo scan fails in CI,
+          # except for a PR from a fork, which GitHub gives no secrets.
+          PDLC_FORBIDDEN_WORDS_KEY: ${{ secrets.PDLC_FORBIDDEN_WORDS_KEY }}
+          PDLC_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
+      - if: github.event.pull_request.head.repo.fork
+        run: echo "::warning title=Forbidden-words scan skipped::This PR is from a fork, so CI has no key. Scan it before merging, as AGENTS.md says."
+
+  # Checks marketplace.json, plugin.json and hooks.json, and exits 1 on a
+  # broken one. Needs no login. It lists the agents but does not fail on bad
+  # frontmatter; tests/test_agents.py covers that.
+  plugin-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # npm install from code.claude.com/docs/en/setup.md ("Install with npm"); needs Node 18+.
+      - run: npm install -g @anthropic-ai/claude-code@latest
+      - run: claude --version
+      - run: claude plugin validate .
