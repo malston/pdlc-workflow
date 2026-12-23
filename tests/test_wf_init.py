@@ -145,7 +145,7 @@ class ProfileTest(WfInitTest):
         self.assertIn("one bullet each: `- HH:MM`", coordinator)
         self.assertIn("the newest is at the bottom", coordinator)
         decisions = (TEMPLATES / "decisions.md").read_text()
-        self.assertRegex(decisions, r"(?m)^- HH:MM ")
+        self.assertRegex(decisions, r"(?m)^- HH:MM Context\. Decision\. Why\.$")
         self.assertNotIn("### ", decisions)
         self.assertIn("newest at the bottom", decisions)
 

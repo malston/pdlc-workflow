@@ -104,7 +104,7 @@ The generic agents keep everything that is not project-specific: restart procedu
 
 ## Guards
 
-**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands or assigns a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. So is a command that reads it by name, such as `printenv ACME_SEALED_DIR`; a later command that names the folder is still refused.
+**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands or assigns a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. So is a command that reads it by name, such as `printenv ACME_SEALED_DIR`, even one that opens the folder that way, as in `ls "$(printenv ACME_SEALED_DIR)"`. The agents' own rules forbid that.
 
 - Every registered profile, not just the session's own, so every session is covered whatever folder it starts in.
 - When it allows: no registry file, or a registry whose profiles have no `[[protected]]` entries.
