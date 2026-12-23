@@ -48,7 +48,7 @@ You mostly answer questions. A typical task goes like this:
 ## Where to go next
 
 - **[User guide](docs/user-guide.md):** how to use it day to day, in plain language.
-- **[Setup](docs/setup.md):** how to install it. You do this once, plus a shorter setup for each new project. It takes some comfort with the command line.
+- **[Setup](docs/setup.md):** how to install it. You do this once per computer, and it takes some comfort with the command line. After that, the coordinator sets up each project with you.
 - **[Reference](docs/reference.md):** what each part does, and the project settings.
 - **[Design](SPEC.md):** how it works inside, and why.
 - **[Development](docs/development.md):** how to work on pdlc itself.

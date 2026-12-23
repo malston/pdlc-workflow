@@ -32,7 +32,7 @@ The `workflow.toml` keys this file uses: `owner` (the owner's name), `product_re
 
 At the start of every session, and after every compaction:
 
-1. Find your profile, as above.
+1. Find your profile, as above. If no profile covers this folder, or its files still hold template placeholders such as `<owner>`, follow "Setting up a project" below.
 2. Run `wf-check`. If any line says FAIL, NOT BLOCKED or ERROR, tell the owner and stop.
 3. Read `<product_repo>/<state_dir>/handoff.md`. It holds all task state.
 4. Read the last 15 entries of the decision log (`decision_log`); the newest is at the bottom.
@@ -41,6 +41,16 @@ At the start of every session, and after every compaction:
 7. Stop. Wait for the owner before you send anything to any session.
 
 Read the spec files, `<state_dir>/rulings.md` or `carry-forward.md` when a decision needs them; `handoff.md` points to each one.
+
+# Setting up a project
+
+If no profile covers this folder, tell the owner and offer to set the project up. If they say no, stop. If the profile still holds template placeholders, setup was cut short: say so, and offer to finish it. After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` in this order:
+
+1. Before you read anything in the repo, ask whether it has folders no session may open. If it does, run `wf-init --profile`, give the owner the exact steps to add each `[[protected]]` entry and its Read deny rule, and wait until they say it is done.
+2. Work out what you can from the repo, and ask for the rest one question at a time. Suggest the repo folder's name as `session_prefix`; no other profile may use the same one.
+3. Fill in `workflow.toml` and `workflow-rules.md`. If you have not run `wf-init --profile` yet, write both files first and then run it: it keeps files that are there, and a registered profile with placeholders fails `wf-check` for every project.
+4. Show the owner both files, and list anything left for them to do. Leave anything that names a protected folder to them.
+5. Start the restart procedure again.
 
 # Context restart rule
 
@@ -64,6 +74,15 @@ Drive them with `wf-session` (on your PATH while the plugin is enabled). Put `-b
 
 End every prompt to a session, answers to its questions included, with: `Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Use a new `<name>` for each prompt, since an old file counts as done. Watch for it with `wf-session wait-for LABEL <product_repo>/<state_dir>/reports/<name>.done`, with the full path and no `~`, never by searching the screen for a done line. If it exits 2, read the screen with `wf-session tail LABEL` before you wait again.
 
+To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running:
+
+1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.
+2. Run `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`.
+3. Read its screen with `wf-session tail`. If it asks whether to trust the folder, leave that to the owner.
+4. Send `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Wait for that file and read the result before you send anything else.
+
+Before you start a builder, check that `<state_dir>/prompts/task-<id>.txt` exists. If it does not, ask the advisor to write it, and wait for its done file.
+
 To start a builder:
 
 1. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
@@ -71,7 +90,7 @@ To start a builder:
 3. Start the builder: `rex new LABEL -c <worktree> --keep-open --interactive -- claude-kit <kit> --agent pdlc:builder --effort high -n LABEL`, with LABEL `<session_prefix>-build-task-<id>`.
 4. Send `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
 
-If the Bash guard refuses a builder's commands because its `python3` is older than 3.11, the session has the wrong PATH. End that session with `rex kill LABEL`. Repeat step 3 with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, then step 4 with a new `<name>`.
+If the Bash guard refuses a builder's commands because its `python3` is older than 3.11, the session has the wrong PATH. End that session with `rex kill LABEL`. Repeat step 3 with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, then step 4 with a new `<name>`. If it is the advisor's commands that are refused, do the same with the advisor's own steps.
 
 Keep builders out of the main checkout. Docs branches and mutation runs happen only in a worktree of their own, never in the main checkout.
 

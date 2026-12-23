@@ -2,14 +2,14 @@
 
 This guide covers day-to-day use. You don't need to write code. You do need to type messages in a terminal window and answer questions.
 
-pdlc must be set up first. That happens once per project, and it takes some comfort with the command line. If that isn't you, ask someone to follow [Setup](setup.md) for you.
+pdlc must be installed first. That happens once per computer, and it takes some comfort with the command line. If that isn't you, ask someone to follow steps 1 and 2 of [Setup](setup.md) for you.
 
 ## Who does what
 
 | Who | Job |
 |---|---|
 | **You** | Decide what to build, answer questions, and say yes or no to each change |
-| **Coordinator** | Runs the work, starts the builder, and brings you the questions |
+| **Coordinator** | Sets up the project, runs the work, starts the other two, and brings you the questions |
 | **Advisor** | Writes the instructions for each task, and reviews the result |
 | **Builder** | Does one task, tests it, and hands it over |
 
@@ -34,21 +34,35 @@ They are plain text files in your project. You can ask Claude to help you write 
 
 ## Start the day
 
-1. Open Rex and go to the coordinator's session.
-2. Type `Run your restart procedure.`
-3. Read its short answer. It tells you where the work stands and what comes next, and then it waits for you.
-4. Do the same in the advisor's session.
+Each project has its own coordinator, named after the project. For a project called `coderay`, it's `coderay-coordinator`.
 
-The first time, Claude Code may ask whether you trust the project folder. Answer that before you go on.
+1. Open a new session in Rex. In a terminal, `rex new` makes one too.
+2. Run these, with your own project's folder and name:
+
+   ```sh
+   cd ~/code/coderay
+   rex session rename coderay-coordinator
+   claude-kit addy --agent pdlc:coordinator --effort high -n coderay-coordinator
+   ```
+
+   `addy` is a kit, a named set of Claude Code settings. Use the one pdlc is installed in. `claude-kit kits` lists yours.
+3. Type `Run your restart procedure.`
+
+The coordinator then loads your project's rules, runs the safety check, reads its notes, and tells you where things stand. It waits for you before doing anything else.
+
+If the coordinator is still open from yesterday, go to its session in Rex and start at step 3.
+
+**First time in this project?** Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
+
+You don't start the other helpers. The coordinator starts the advisor and the builders when it needs them.
 
 ## Get a task done
 
-1. **Ask the advisor for the instructions.** Type `Write the prompt for the next task.`
-2. **Tell the coordinator to begin.** For example, `Start task 12.` It starts a builder and gives it the instructions.
-3. **Leave it to work.** Check the coordinator's session now and then for questions.
-4. **Answer questions.** They come one at a time, with a recommendation first. If one isn't clear, type `Explain that in plain English.`
-5. **Say yes or no to the push.** The builder has finished and wants its work reviewed.
-6. **Say yes or no to the merge.** The advisor has said the change is ready, and the checks have passed. Your yes adds it to your project.
+1. **Tell the coordinator to begin.** For example, `Start task 12.` It gets the instructions from the advisor, then starts a builder and passes them on.
+2. **Leave it to work.** Check the coordinator's session now and then for questions.
+3. **Answer questions.** They come one at a time, with a recommendation first. If one isn't clear, type `Explain that in plain English.`
+4. **Say yes or no to the push.** The builder has finished and wants its work reviewed.
+5. **Say yes or no to the merge.** The advisor has said the change is ready, and the checks have passed. Your yes adds it to your project.
 
 Before you say yes to a merge, you can ask the coordinator:
 
@@ -60,7 +74,7 @@ Before you say yes to a merge, you can ask the coordinator:
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Close its session by running `rex kill <prefix>-coordinator` in a terminal. `<prefix>` is your project's short name, the first part of the session's name in Rex. Closing the window or quitting Claude is not enough. Then start it again with the command in [Setup, step 6](setup.md#6-start-each-role), and type `Run your restart procedure.`
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window (if you started it as shown above), run the `claude-kit` line from [Start the day](#start-the-day) again, and type `Run your restart procedure.`
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
 - **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 

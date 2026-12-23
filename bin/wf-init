@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """wf-init: set up a project for the pdlc workflow, or install the user-level guard.
 
-Run it from a plain terminal, once per project and again after editing the
-profile's workflow.toml. A rerun never overwrites a file. Run `wf-init --help`
-for the modes; docs/setup.md has the full setup.
+Run it once per project, and again after editing the profile's workflow.toml.
+The coordinator runs it when it sets up a project; from a plain terminal works
+too. A rerun never overwrites a file. Run `wf-init --help` for the modes;
+docs/setup.md has the full setup.
 """
 
 import sys

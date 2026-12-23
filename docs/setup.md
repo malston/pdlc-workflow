@@ -2,6 +2,14 @@
 
 How to install pdlc and set up a project. For daily use, see the [user guide](user-guide.md).
 
+Most of this page is done for you:
+
+| When | Who | What |
+|---|---|---|
+| Once per computer, plus once for each new kit | You | Steps 1 and 2: install the plugin and the guard |
+| Once per project | You | [Start the coordinator](#set-up-a-project) and answer its questions. If the project has private folders, add the rules that block them |
+| Once per project | The coordinator | The rest: it writes the settings, registers the project, and runs the check |
+
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
@@ -51,19 +59,33 @@ It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.cl
 
 Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
 
+## Set up a project
+
+Start the coordinator in the project's folder, as in ["Start the day"](user-guide.md#start-the-day), and type `Run your restart procedure.` When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
+
+Two things stay with you, because the coordinator leaves anything that names a private folder to you:
+
+- the `[[protected]]` entries in `workflow.toml` (step 3) and the Read deny rules (step 4)
+- the live test of the guard, in step 5
+
+The coordinator starts the advisor and the builders itself, so you can skip step 6. The steps are here in full for when you want to do it by hand, or to check what the coordinator did.
+
 ## 3. Set up each project
 
 ```sh
 <pdlc>/bin/wf-init --profile <profile folder> --root <product repo> [--root <folder> ...]
 ```
 
-The profile folder lives outside the product repo, so nothing in it can ship with the product. The first `--root` is the product repo; add any other folder a session for this project starts in. Then fill in the profile:
+The profile folder lives outside the product repo, so nothing in it can ship with the product. The first `--root` is the product repo; add any other folder a session for this project starts in. Until the placeholders are filled in, `wf-check` fails for every project on the machine. To avoid that, write `workflow.toml` and `workflow-rules.md` in the profile folder first, from the files in `templates/`: `wf-init` keeps files that are already there. Fill in `product_repo` and `decision_log` too, which `wf-init` does only in a file it creates.
+
+Fill in the profile:
 
 1. Fill in every `<...>` placeholder in `workflow.toml`.
 2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
 3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan.
 4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
-5. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
+5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
+6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
 
 `wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
 
@@ -93,6 +115,8 @@ It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile n
 
 ## 6. Start each role
 
+You only need this to start a role by hand. The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
+
 The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
 
 ```sh
@@ -102,7 +126,7 @@ rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-k
 
 `--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
 
-To restart a role, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind.
+To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. A coordinator started from a shell, as the user guide shows, can quit and start again in the same window.
 
 Check which Python a session started this way finds:
 
@@ -114,13 +138,13 @@ It must print 3.11 or later, or the guard refuses every Bash call. An older vers
 
 ## 7. Run the first task
 
-The roles do nothing until you type a message. Follow "Before your first task" and the steps after it in the [user guide](user-guide.md).
+The coordinator does nothing until you type a message. Follow "Before your first task" and the steps after it in the [user guide](user-guide.md).
 
 ## Adding another project
 
-The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 7:
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, [start its coordinator](#set-up-a-project) and let it do the setup. To do it by hand, follow steps 3 to 7:
 
-1. Run `wf-init --profile` for the new repo and fill in its profile (step 3). Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
+1. Run `wf-init --profile` for the new repo and fill in its profile (step 3).
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
 3. Run `wf-check` (step 5).
 4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`, and run the first task (step 7).
@@ -139,7 +163,7 @@ If a registered profile folder is missing, the guard blocks every Bash call in e
 
 `--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct any path in `workflow.toml` that pointed into the old one, such as `decision_log` or a command.
 
-If the product repo moves, its sessions stop finding the profile, and no error says so. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path.
+If the product repo moves, its sessions stop finding the profile, and the coordinator offers to set the project up as if it were new. Say no. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path.
 
 ## Upgrades
 

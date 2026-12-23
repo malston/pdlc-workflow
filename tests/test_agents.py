@@ -146,6 +146,69 @@ class RestartTest(unittest.TestCase):
         self.assertIn("handoff.md", body)
 
 
+class SetupTest(unittest.TestCase):
+    """The user guide promises both of these, so the coordinator must be told to do them."""
+
+    def assert_in_order(self, text, *lines):
+        """Each line is in text, and each comes after the one before it."""
+        at = 0
+        for line in lines:
+            self.assertIn(line, text[at:])
+            at = text.index(line, at) + len(line)
+
+    def test_a_missing_or_half_filled_profile_leads_to_setup(self):
+        # wf-init registers a profile while it still holds placeholders, so a
+        # setup cut short looks like a set-up project unless step 1 checks.
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "1. Find your profile, as above. If no profile covers this folder, or its files still hold template placeholders such as `<owner>`, follow \"Setting up a project\" below.\n",
+            section(body, "Restart procedure"),
+        )
+
+    def test_the_coordinator_sets_up_a_project_only_after_a_yes(self):
+        _, body = split(read("coordinator"))
+        self.assert_in_order(
+            section(body, "Setting up a project"),
+            "If no profile covers this folder, tell the owner and offer to set the project up. If they say no, stop.",
+            "If the profile still holds template placeholders, setup was cut short: say so, and offer to finish it.",
+            "After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` in this order:",
+        )
+
+    def test_setup_asks_about_private_folders_before_it_reads_the_repo(self):
+        _, body = split(read("coordinator"))
+        self.assert_in_order(
+            section(body, "Setting up a project"),
+            "1. Before you read anything in the repo, ask whether it has folders no session may open. If it does, run `wf-init --profile`, give the owner the exact steps to add each `[[protected]]` entry and its Read deny rule, and wait until they say it is done.",
+            "2. Work out what you can from the repo, and ask for the rest one question at a time. Suggest the repo folder's name as `session_prefix`; no other profile may use the same one.",
+            "3. Fill in `workflow.toml` and `workflow-rules.md`. If you have not run `wf-init --profile` yet, write both files first and then run it: it keeps files that are there, and a registered profile with placeholders fails `wf-check` for every project.",
+            "4. Show the owner both files, and list anything left for them to do. Leave anything that names a protected folder to them.",
+            "5. Start the restart procedure again.",
+        )
+
+    def test_the_setup_steps_the_coordinator_follows_keep_their_numbers(self):
+        steps = re.findall(r"(?m)^#+ ([3-5]\. .*)$", (ROOT / "docs" / "setup.md").read_text())
+        self.assertEqual(steps, ["3. Set up each project", "4. Add the Read deny rule by hand", "5. Check"])
+
+    def test_the_coordinator_starts_the_advisor_only_once_it_has_work(self):
+        _, body = split(read("coordinator"))
+        self.assert_in_order(
+            section(body, "Driving sessions"),
+            "To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running:",
+            "1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.",
+            "2. Run `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`.",
+            "3. Read its screen with `wf-session tail`. If it asks whether to trust the folder, leave that to the owner.",
+            "4. Send `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Wait for that file and read the result before you send anything else.",
+        )
+
+    def test_the_coordinator_gets_the_task_prompt_before_it_starts_a_builder(self):
+        _, body = split(read("coordinator"))
+        self.assert_in_order(
+            section(body, "Driving sessions"),
+            "Before you start a builder, check that `<state_dir>/prompts/task-<id>.txt` exists. If it does not, ask the advisor to write it, and wait for its done file.",
+            "To start a builder:",
+        )
+
+
 class StartCommandTest(unittest.TestCase):
     def test_every_start_command_passes_effort_high(self):
         # Claude Code 2.1.347 ignores an agent's `effort` frontmatter when it
@@ -162,8 +225,9 @@ class StartCommandTest(unittest.TestCase):
                     found += 1
                     with self.subTest(path=path.name, line=line[:60]):
                         self.assertRegex(line, passes)
-        # docs/setup.md's coordinator and advisor commands, and the coordinator's builder command.
-        self.assertGreaterEqual(found, 3)
+        # docs/setup.md's coordinator and advisor commands, the user guide's
+        # coordinator command, and the coordinator's advisor and builder commands.
+        self.assertGreaterEqual(found, 5)
 
 
 class DoneFileTest(unittest.TestCase):
@@ -190,6 +254,7 @@ class OldPythonTest(unittest.TestCase):
         self.assertIn("`python3` is older than 3.11, the session has the wrong PATH. End that session with `rex kill LABEL`.", driving)
         # Step 3 only starts the session; step 4 sends the task.
         self.assertIn("Repeat step 3 with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, then step 4 with a new `<name>`.", driving)
+        self.assertIn("If it is the advisor's commands that are refused, do the same with the advisor's own steps.", driving)
 
 
 class RulingsTest(unittest.TestCase):
