@@ -15,7 +15,7 @@ test = ""
 lint = ""
 validate = ""
 live_test = ""
-names_check = ""                       # run on changed files, commit messages and PR bodies
+names_check = ""                       # run on changed files, commit messages and PR bodies; the plugin's own is "wf-names"
 
 [owner_only]                           # the coordinator never decides these; it does mechanical steps when the owner asks
 task_tags = []

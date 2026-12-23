@@ -18,11 +18,14 @@ bin/wf-session                   Rex driver (wait, wait-for, tail, send, busy), 
 bin/wf-init                      sets up a project: profile, registry entry, memory files, excludes
 bin/wf-check                     runs a canary Bash call through the guard per protected entry; prints blocked or NOT BLOCKED
 bin/wf-stage                     builds a clean-room folder from a manifest
+bin/wf-names                     checks files for names that must not be published
 hooks/hooks.json                 PreToolUse Bash|Monitor -> protected_bash_guard.py; SessionStart -> print_rules.py
 hooks/protected_bash_guard.py    refuses commands that name a protected folder; entries read from registered profiles
 hooks/print_rules.py             prints the session's workflow-rules.md, or nothing outside a profile
 hooks/clean_room_guard.py        limits a clean-room session to its folder; writable files from arguments
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
+lib/pdlc_names.py                finds forbidden words by keyed hash (shared by wf-names and the tests)
+lib/forbidden-words.hmac         the keyed hashes of the forbidden words
 templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md
 tests/                           the suite; standard library only
 README.md                        what the plugin is for, in plain words
@@ -73,7 +76,7 @@ test = "uv run pytest"
 lint = "uv run ruff check . && uv run ruff format --check ."
 validate = "uv run acme validate"
 live_test = "uv run --env-file ~/code/<product-repo>/.env pytest -m live"   # full path, so it works from builder worktrees
-names_check = "~/code/<agents-repo>/agents/<project>/check-names"   # run on changed files, commit message, PR body; "" = none
+names_check = "wf-names"                   # run on changed files, commit message, PR body; "" = none
 
 [owner_only]     # coordinator never decides or signs off; does mechanical steps when the owner asks
 task_tags = ["[Approver]"]
@@ -128,10 +131,11 @@ The `Read(...)` deny rule still goes in the user and kit settings by hand, becau
 
 **`wf-stage`.** Takes a manifest that lists files and folders to copy, `##` sections to extract from a Markdown file (such as one section of SPEC.md), scripts whose output becomes a file, the writable files, and the agent file to install. Pre-flight checks are project-specific, so they live in the profile as a script the manifest names.
 
+**`wf-names`.** A names check any project can set as `names_check`; a project can still name a command of its own. It takes files, so it can check changed files, a commit message or a PR body, and it checks each path as given. It looks for the words whose keyed hashes are in `lib/forbidden-words.hmac`, with the scanner this repo's own test uses. The key comes from `PDLC_FORBIDDEN_WORDS_KEY` if set, else from `forbidden-words.key` beside the registry, so no agent has to export it. It prints the file and line of a hit, never the name or the key, and only the position of a file whose path holds a name. Exit 0 means every file was read and is clean, 1 means a name was found, and 2 means the check is not complete: no key or the wrong one, a bad or empty list, or a file it cannot read. So a broken setup never passes as clean. It is a backstop: it misses partial words, misspellings, look-alike letters and encoded text, and it finds only names on the list.
+
 ## Out of scope
 
 - tmux or any driver other than Rex.
-- A names check. Each project supplies its own as `names_check`.
 - Clean-room agent files. Each project keeps its own and names it in its stage manifest.
 
 ## Testing
