@@ -24,7 +24,7 @@ A Claude Code plugin for one-developer builds. The owner runs a coordinator sess
 
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, and two tools:
 
-- Rex, the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
+- [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
 - [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. The advisor and the builders start under one.
 
 The steps use `<pdlc>` for your clone of this repo, `~/code/pdlc-workflow` if you follow step 1. From a terminal, run the `bin/` scripts by path. Inside a Claude Code session with the plugin enabled, they are on the Bash tool's PATH.
@@ -45,9 +45,9 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install pdlc@pdlc-local --scope u
 CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 ```
 
-Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part.
+Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
-`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list` shows the plugin "Read from" this folder. So an edit here takes effect at the next session start or `/reload-plugins`, with no reinstall.
+`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" this folder. So an edit here takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
 ### 2. Install the user-level guard
 
@@ -57,7 +57,19 @@ Plugin hooks run only where the plugin is enabled, so the protected-folder guard
 <pdlc>/bin/wf-init --install-guard
 ```
 
-It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
+It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. If the file has no `"hooks"` key yet, add one next to its other keys:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      <the entry wf-init printed>
+    ]
+  }
+}
+```
+
+Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
 
 ### 3. Set up each project
 
@@ -112,7 +124,7 @@ It must print 3.11 or later, or the guard refuses every Bash call. An older vers
 
 ### Adding another project
 
-Steps 1 and 2 are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 6:
+The clone in step 1 is made once per machine. The rest of steps 1 and 2 is done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 6:
 
 1. Run `wf-init --profile` for the new repo, fill in `workflow.toml`, and write `workflow-rules.md` (step 3). Point `spec_files` at files the repo has, in priority order: the first one wins. Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
