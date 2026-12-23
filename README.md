@@ -12,7 +12,7 @@ You decide what gets built. Nothing is added to your project until you say yes.
 
 ## Why use it?
 
-One AI working alone can write code quickly. It can also miss its own mistakes, lose track of a long project, or change things you didn't ask for. pdlc is built to prevent that:
+One AI working alone can write code quickly. It can also miss its own mistakes, lose track of a long project, or change things you didn't ask for. pdlc is built to guard against that:
 
 - **Someone else checks the work.** The advisor reviews every change. The builder never approves its own.
 - **You stay in charge.** You're asked before work is sent for review, and again before it becomes part of your project.
@@ -48,7 +48,7 @@ You mostly answer questions. A typical task goes like this:
 ## Where to go next
 
 - **[User guide](docs/user-guide.md):** how to use it day to day, in plain language.
-- **[Setup](docs/setup.md):** how to install it. You do this once, and it takes some comfort with the command line.
+- **[Setup](docs/setup.md):** how to install it. You do this once, plus a shorter setup for each new project. It takes some comfort with the command line.
 - **[Reference](docs/reference.md):** what each part does, and the project settings.
 - **[Design](SPEC.md):** how it works inside, and why.
 - **[Development](docs/development.md):** how to work on pdlc itself.

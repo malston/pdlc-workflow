@@ -27,7 +27,7 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 
 Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
-`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" this folder. So an edit here takes effect at the next session start or `/reload-plugins`, with no reinstall.
+`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
 ## 2. Install the user-level guard
 
@@ -102,6 +102,8 @@ rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-k
 
 `--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
 
+To restart a role, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind.
+
 Check which Python a session started this way finds:
 
 ```sh
@@ -141,14 +143,14 @@ If the product repo moves, its sessions stop finding the profile, and no error s
 
 ## Upgrades
 
-Every config loads the plugin from this folder, so upgrading means updating this folder. Do it between tasks, with nothing in flight.
+Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.
 
 1. Pull the new version: `git -C <pdlc> pull`.
 2. Run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
-3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
+3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
 4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows.
-5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from this folder on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
+5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
 
-All of this rests on each config loading the plugin in place from this folder, as the docs say. A live check confirmed it on Claude Code 2.1.347: the agent text, `bin/` and the hooks all came from this folder, though the install record names a copy under `plugins/cache/`.
+All of this rests on each config loading the plugin in place from `<pdlc>`, as the docs say. A live check confirmed it on Claude Code 2.1.347: the agent text, `bin/` and the hooks all came from `<pdlc>`, though the install record names a copy under `plugins/cache/`.
 
 At its next restart, the coordinator writes the new plugin commit into `handoff.md`, and adds a decision log entry when the plugin commit changed mid-milestone and the agent files changed.

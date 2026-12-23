@@ -2,7 +2,7 @@
 
 This guide covers day-to-day use. You don't need to write code. You do need to type messages in a terminal window and answer questions.
 
-pdlc must be set up first. That happens once, and it takes some comfort with the command line. If that isn't you, ask someone to follow [Setup](setup.md) for you.
+pdlc must be set up first. That happens once per project, and it takes some comfort with the command line. If that isn't you, ask someone to follow [Setup](setup.md) for you.
 
 ## Who does what
 
@@ -19,15 +19,16 @@ pdlc must be set up first. That happens once, and it takes some comfort with the
 - **Task:** one small piece of work, with its own number or name.
 - **Push:** send finished work to GitHub, where it can be reviewed. Your project doesn't change yet.
 - **Pull request (PR):** a proposed change on GitHub, waiting for a yes.
-- **Checks:** tests that GitHub runs on a proposed change by itself.
+- **Checks:** tests that GitHub runs on a proposed change by itself. Whoever sets up your project on GitHub adds these.
 - **Merge:** add the change to your project.
 
 ## Before your first task
 
-The helpers work from two things you give them:
+The helpers work from three things you give them:
 
 - **A description** of what you're building.
 - **A list of tasks.** For each one, say how you'll know it's done.
+- **A plan.** The order the tasks go in, and which ones depend on others.
 
 They are plain text files in your project. You can ask Claude to help you write them.
 
@@ -59,9 +60,9 @@ Before you say yes to a merge, you can ask the coordinator:
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Close its session by running `rex kill <name>-coordinator` in a terminal, start it again with the command in [Setup, step 6](setup.md#6-start-each-role), and type `Run your restart procedure.`
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Close its session by running `rex kill <prefix>-coordinator` in a terminal. `<prefix>` is your project's short name, the first part of the session's name in Rex. Closing the window or quitting Claude is not enough. Then start it again with the command in [Setup, step 6](setup.md#6-start-each-role), and type `Run your restart procedure.`
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
-- **Every command is refused.** The message says what is missing and how to fix it.
+- **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 
 ## Good to know
 
