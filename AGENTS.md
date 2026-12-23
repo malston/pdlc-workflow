@@ -36,7 +36,7 @@ CI runs the suite on Python 3.11 and 3.14, and `claude plugin validate .`. Run b
 
 ## Text rules
 
-- Never write a client or codename name in any file, commit message or PR body. The forbidden-words test fails on a tracked file that holds one; `check-names` is the main gate. The list holds keyed hashes (HMAC-SHA256); the key lives outside the repo in `~/.config/pdlc/forbidden-words.key`, and the test reads it from `PDLC_FORBIDDEN_WORDS_KEY`. Export it before running the suite (`export PDLC_FORBIDDEN_WORDS_KEY="$(cat ~/.config/pdlc/forbidden-words.key)"`): without it the repo scan skips locally and fails in CI. Never print the key. Add a word with `python3 tests/forbidden_words.py "word"` (key set) and append the hashes to `tests/forbidden-words.hmac`.
+- Never write a client or codename name in any file, commit message or PR body. The forbidden-words test fails on a tracked file that holds one; `check-names` is the main gate. The list holds keyed hashes (HMAC-SHA256); the key lives outside the repo in `~/.config/pdlc/forbidden-words.key`, and the test reads it from `PDLC_FORBIDDEN_WORDS_KEY`. Export it before running the suite (`export PDLC_FORBIDDEN_WORDS_KEY="$(cat ~/.config/pdlc/forbidden-words.key)"`): without it the repo scan skips locally and fails in CI. Never print the key. Add a word with `python3 tests/forbidden_words.py "word"` (key set) and append the hashes to `lib/forbidden-words.hmac`.
 - Keep files ASCII. In tests, write other characters as `\u` escapes.
 - No em dashes anywhere. Rewrite the sentence.
 - Never print or commit credentials, API keys or `.env` contents.

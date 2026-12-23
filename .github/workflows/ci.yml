@@ -21,7 +21,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m unittest discover -v tests
         env:
-          # Keys tests/forbidden-words.hmac. Without it the repo scan fails in CI,
+          # Keys lib/forbidden-words.hmac. Without it the repo scan fails in CI,
           # except for a PR from a fork, which GitHub gives no secrets.
           PDLC_FORBIDDEN_WORDS_KEY: ${{ secrets.PDLC_FORBIDDEN_WORDS_KEY }}
           PDLC_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}

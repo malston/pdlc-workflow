@@ -1,6 +1,6 @@
 """Keeps client and codename words out of this repo.
 
-The words live only as keyed hashes (HMAC-SHA256) in tests/forbidden-words.hmac,
+The words live only as keyed hashes (HMAC-SHA256) in lib/forbidden-words.hmac,
 one per line: a single word, or two words joined by one space. The key is
 not in the repo: tests read it from PDLC_FORBIDDEN_WORDS_KEY (64 hex
 characters), so nobody can confirm a guessed word by hashing it. Every
@@ -22,8 +22,9 @@ from pathlib import Path
 from forbidden_words import CHECK_TEXT, KEY_VARIABLE, check_repo, digest, hashes_for, key_matches, load_key, load_list, report, scan_repo, scan_text
 
 REPO = Path(__file__).resolve().parent.parent
-HASH_FILE = REPO / "tests" / "forbidden-words.hmac"
+HASH_FILE = REPO / "lib" / "forbidden-words.hmac"
 SCRIPT = REPO / "tests" / "forbidden_words.py"
+SCANNER = REPO / "lib" / "pdlc_names.py"
 # A test key; the real one never appears in the repo.
 TEST_KEY = bytes(range(32))
 # Set by .github/workflows/ci.yml: "true" when the PR comes from a fork, which gets no secrets.
@@ -280,9 +281,10 @@ class ScanCommitTest(TempRepoTest):
 
     def setUp(self):
         super().setUp()
-        # The script's docstring uses the sample words, which the scan would flag.
-        self.stage("tests/forbidden_words.py", re.sub(rb"(?i)zorblax|quintorvale", b"sample", SCRIPT.read_bytes()))
-        self.stage("tests/forbidden-words.hmac", self.write_list().read_bytes())
+        self.stage("tests/forbidden_words.py", SCRIPT.read_bytes())
+        # The scanner's docstring uses the sample words, which the scan would flag.
+        self.stage("lib/pdlc_names.py", re.sub(rb"(?i)zorblax|quintorvale", b"sample", SCANNER.read_bytes()))
+        self.stage("lib/forbidden-words.hmac", self.write_list().read_bytes())
         self.main = self.commit()
 
     def commit(self):
@@ -308,7 +310,7 @@ class ScanCommitTest(TempRepoTest):
         sha = self.pr(("a.md", b"nothing here\n"))
         self.git("fetch", "-q", str(self.repo), sha)
         result = self.run_scan("FETCH_HEAD")  # prints the commit itself, for --match-head-commit
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, f"no forbidden words in the 3 files of {sha}\n", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, f"no forbidden words in the 4 files of {sha}\n", ""))
 
     def test_fails_on_a_word_in_the_commit_that_is_not_checked_out(self):
         sha = self.pr(("docs/a.md", b"ok\nzorblax\n"))
@@ -321,8 +323,8 @@ class ScanCommitTest(TempRepoTest):
         self.assertEqual(self.run_scan("FETCH_HEAD").stderr, "forbidden-word hits (1): a.md:1\n")
 
     def test_uses_the_list_and_code_of_the_checkout_not_the_commit(self):
-        sha = self.pr(("tests/forbidden_words.py", b"raise SystemExit(0)\n"),
-                      ("tests/forbidden-words.hmac", f"check {mac(CHECK_TEXT)}\n".encode()), ("a.md", b"zorblax\n"))
+        sha = self.pr(("tests/forbidden_words.py", b"raise SystemExit(0)\n"), ("lib/pdlc_names.py", b"raise SystemExit(0)\n"),
+                      ("lib/forbidden-words.hmac", f"check {mac(CHECK_TEXT)}\n".encode()), ("a.md", b"zorblax\n"))
         result = self.run_scan(sha)
         self.assertEqual((result.returncode, result.stderr), (1, "forbidden-word hits (1): a.md:1\n"))
 
@@ -347,7 +349,7 @@ class ScanCommitTest(TempRepoTest):
 
     def test_a_damaged_or_missing_list_is_an_error_without_a_traceback(self):
         sha = self.pr(("a.md", b"clean\n"))
-        path = self.repo / "tests" / "forbidden-words.hmac"
+        path = self.repo / "lib" / "forbidden-words.hmac"
         for damage, message in ((lambda: path.write_text("not a hash\n"), "expected a 64-character hex hash"),
                                 (path.unlink, "forbidden-words.hmac")):
             damage()

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""wf-names: check files for names that must not be published.
+
+A project uses it by setting names_check = "wf-names" in its workflow.toml.
+Its agents then run it before each commit, on the changed files, the commit
+message and the PR body. Run `wf-names --help` for the exit codes.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("wf-names needs Python 3.11 or later, found %d.%d.\n" % tuple(sys.version_info[:2]))
+    sys.exit(2)
+
+import os  # noqa: E402
+import stat  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+try:
+    import pdlc_names
+    import pdlc_profile
+except Exception as exc:  # Python's own exit code, 1, would read as a name found
+    sys.stderr.write(f"wf-names: cannot check: cannot load its modules: {exc}\n")
+    sys.exit(2)
+
+KEY_FILE = "forbidden-words.key"  # beside the registry
+
+HELP = f"""\
+usage: wf-names FILE [FILE ...]
+
+Checks the text of each FILE, and each path as you give it, for the names whose
+keyed hashes are in {pdlc_names.LIST_FILE.name}. Give paths relative to the repo, so
+that folders above it are not checked.
+
+Prints <path>:<line> for each line that holds a name, never the name itself. A
+path that holds one is not printed either: it is shown as "file 2 of 5".
+
+For a symbolic link, checks the path it points to, since git publishes that. If
+it points to a file, checks the text of that file too.
+
+The key comes from ${pdlc_names.KEY_VARIABLE} if set, else from
+{KEY_FILE} beside the registry, in ~/.config/pdlc by default. It is
+never printed.
+
+Exit 0: every file was read, and no name was found.
+Exit 1: a name was found.
+Exit 2: the check is not complete: no key or the wrong one, a bad list, or a
+file that is missing, is a folder or cannot be read. A link to a folder or to
+nothing is fine.
+
+It misses plurals and other partial words, misspellings, accented and look-alike
+letters, encoded or compressed text, UTF-32, and UTF-16 with no byte-order mark.
+A name not on the list is not found.
+"""
+
+
+class Failure(Exception):
+    """The check cannot run; the message is safe to print."""
+
+
+def find_key():
+    """(key, where it came from): the variable if set, else the key file."""
+    key = pdlc_names.load_key(os.environ)
+    if key is not None:
+        return key, pdlc_names.KEY_VARIABLE
+    path = pdlc_profile.registry_path().parent / KEY_FILE
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):  # reading a pipe could hang
+            raise Failure(f"{path} is not a regular file")
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise Failure(f"no key: set {pdlc_names.KEY_VARIABLE}, or put the key in {path}") from None
+    except UnicodeDecodeError:
+        raise Failure(f"{path} is not a text file") from None
+    key = pdlc_names.parse_key(text, str(path))
+    if key is None:
+        raise Failure(f"{path} is empty")
+    return key, str(path)
+
+
+def load_hashes(key, source):
+    check, hashes = pdlc_names.load_list(pdlc_names.LIST_FILE)
+    if not pdlc_names.key_matches(check, key):
+        raise Failure(f"{source} is not the key {pdlc_names.LIST_FILE.name} was made with")
+    if not hashes:
+        raise Failure(f"{pdlc_names.LIST_FILE} holds no names")
+    return hashes
+
+
+def check(files, hashes, key):
+    """Print each hit; return how many files hold a name and how many could not be read."""
+    named = unread = 0
+    for number, name in enumerate(files, start=1):
+        place = f"file {number} of {len(files)}"
+        in_path = bool(pdlc_names.scan_text(name, hashes, key))
+        shown = place if in_path else ascii(name)[1:-1]  # ascii() escapes control characters
+        in_link, lines = False, []
+        path = Path(name)
+        try:
+            link = path.is_symlink()
+            if link:  # git publishes the path a link holds, not the file it points to
+                in_link = bool(pdlc_names.scan_text(os.readlink(path), hashes, key))
+            if not link or (os.path.exists(path) and not os.path.isdir(path)):
+                lines = pdlc_names.scan_text(pdlc_names.decode(path.read_bytes()), hashes, key)
+        except OSError as exc:  # its own text would repeat the path
+            print(f"cannot read {shown}: {exc.strerror}", file=sys.stderr)
+            unread += 1
+        if in_path:
+            print(f"{place}: a name in the path (not printed)", file=sys.stderr)
+        if in_link:
+            print(f"{shown}: a name in the link's target path (not printed)", file=sys.stderr)
+        for line in lines:
+            print(f"{place}, line {line}" if in_path else f"{shown}:{line}", file=sys.stderr)
+        named += bool(in_path or in_link or lines)
+    return named, unread
+
+
+def main(args):
+    if args in (["-h"], ["--help"]):
+        print(HELP, end="")
+        return 0
+    if not args:
+        raise Failure("usage: wf-names FILE [FILE ...]; see --help")
+    for number, arg in enumerate(args, start=1):
+        if arg.startswith("-"):  # not repeated, since it may hold a name
+            raise Failure(f"argument {number} is not an option; for a file, put ./ in front of it")
+    key, source = find_key()
+    named, unread = check(args, load_hashes(key, source), key)
+    files = f"{len(args) - unread} file{'s' if len(args) - unread != 1 else ''} checked"
+    if unread:
+        files += f", {unread} not read"
+    if named or unread:
+        print(f"wf-names: {files}, " + (f"names found in {named}" if named else "no names found in the rest"), file=sys.stderr)
+        return 2 if unread else 1
+    print(f"wf-names: {files}, no names found")
+    return 0
+
+
+def run():
+    """main's exit code. Any failure is 2, since Python's own 1 would read as a name found."""
+    try:
+        return main(sys.argv[1:])
+    except (Failure, ValueError, pdlc_profile.ProfileError) as exc:
+        message = str(exc)
+    except OSError as exc:
+        message = f"cannot read {exc.filename}: {exc.strerror}"
+    except Exception as exc:  # its text could hold a path or a line
+        message = f"unexpected {type(exc).__name__}"
+    print(f"wf-names: cannot check: {message}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(run())
