@@ -36,7 +36,7 @@ They are plain text files in your project. You can ask Claude to help you write 
 
 Each project has its own coordinator, named after the project. For a project called `coderay`, it's `coderay-coordinator`.
 
-1. Open a new session in Rex.
+1. Open a new session in Rex. In a terminal, `rex new` makes one too.
 2. Run these, with your own project's folder and name:
 
    ```sh
@@ -45,14 +45,14 @@ Each project has its own coordinator, named after the project. For a project cal
    claude-kit addy --agent pdlc:coordinator --effort high -n coderay-coordinator
    ```
 
-   `addy` is a kit, a named set of Claude Code settings. Use the one pdlc is installed in.
+   `addy` is a kit, a named set of Claude Code settings. Use the one pdlc is installed in. `claude-kit kits` lists yours.
 3. Type `Run your restart procedure.`
 
 The coordinator then loads your project's rules, runs the safety check, reads its notes, and tells you where things stand. It waits for you before doing anything else.
 
 If the coordinator is still open from yesterday, go to its session in Rex and start at step 3.
 
-**First time in this project?** Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It reads your project, writes the settings, and asks you about anything it can't work out.
+**First time in this project?** Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
 You don't start the other helpers. The coordinator starts the advisor and the builders when it needs them.
 
@@ -74,7 +74,7 @@ Before you say yes to a merge, you can ask the coordinator:
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run the `claude-kit` line from [Start the day](#start-the-day) again, and type `Run your restart procedure.`
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window (if you started it as shown above), run the `claude-kit` line from [Start the day](#start-the-day) again, and type `Run your restart procedure.`
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
 - **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 
