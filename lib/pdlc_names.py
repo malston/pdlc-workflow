@@ -13,8 +13,8 @@ spaces and joiners, direction marks, soft hyphens).
 
 What it does not catch: plurals and other partial words (zorblaxes), deliberate
 misspellings, accented letters and look-alike letters from other scripts, and
-encoded text (URL-encoding, base64, compressed files), and UTF-16 files
-with no byte-order mark. This is a backstop for accidental leaks.
+encoded text (URL-encoding, base64, compressed files), UTF-32 files, and
+UTF-16 files with no byte-order mark. This is a backstop for accidental leaks.
 """
 
 import hashlib

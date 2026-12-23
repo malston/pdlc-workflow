@@ -105,6 +105,50 @@ class CheckTest(WfNamesTest):
         self.assert_cannot_check(self.run_names(self.write("a.md"), "--zorblax"), "argument 2")
 
 
+class SymlinkTest(WfNamesTest):
+    """Git publishes a link's target path, not the file it points to."""
+
+    HIT = ("notes.md: a name in the link's target path (not printed)\n"
+           "wf-names: 1 file checked, names found in 1\n")
+
+    def link(self, name, target):
+        (self.work / name).unlink(missing_ok=True)
+        (self.work / name).symlink_to(target)
+        return name
+
+    def test_a_name_in_the_target_path_counts(self):
+        # A file, nothing, a folder, and a path that no longer holds the name once resolved.
+        targets = [self.write("zorblax/clean.md"), "gone/zorblax.md", str(self.work / "zorblax"), "zorblax/../" + self.write("clean.md")]
+        for target in targets:
+            with self.subTest(target=targets.index(target)):
+                result = self.run_names(self.link("notes.md", target))
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", self.HIT))
+
+    def test_a_clean_link_to_a_folder_or_to_nothing_passes(self):
+        self.write("folder/a.md", b"zorblax\n")
+        for target in ("folder", "gone.md", "notes.md"):  # the last one is a loop
+            with self.subTest(target=target):
+                self.assertEqual(self.run_names(self.link("notes.md", target)).returncode, 0)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can enter any folder")
+    def test_a_clean_link_into_a_folder_it_cannot_enter_passes(self):
+        self.write("locked/a.md")
+        (self.work / "locked").chmod(0)
+        self.addCleanup((self.work / "locked").chmod, 0o700)
+        self.assertEqual(self.run_names(self.link("notes.md", "locked/a.md")).returncode, 0)
+
+    def test_the_contents_of_the_file_a_link_points_to_are_read_too(self):
+        self.write("a.md", b"ok\nzorblax\n")
+        result = self.run_names(self.link("notes.md", "a.md"))
+        self.assertEqual((result.returncode, result.stderr.splitlines()[0]), (1, "notes.md:2"))
+
+    def test_a_link_whose_own_path_holds_a_name_is_shown_by_position(self):
+        result = self.run_names(self.link("zorblax.md", "quintor-vale.md"))
+        self.assertEqual((result.returncode, result.stderr), (1, "file 1 of 1: a name in the path (not printed)\n"
+                                                                 "file 1 of 1: a name in the link's target path (not printed)\n"
+                                                                 "wf-names: 1 file checked, names found in 1\n"))
+
+
 class CannotCheckTest(WfNamesTest):
     """Exit 2, so that a broken setup never passes as clean."""
 
@@ -129,7 +173,24 @@ class CannotCheckTest(WfNamesTest):
 
     def test_a_file_it_cannot_read_does_not_hide_the_names_in_the_rest(self):
         result = self.run_names("gone.md", self.write("a.md", b"zorblax\n"))
-        self.assert_cannot_check(result, "cannot read gone.md", "a.md:1\n")
+        self.assert_cannot_check(result, "cannot read gone.md", "a.md:1\n", "wf-names: 1 file checked, 1 not read, names found in 1\n")
+
+    def test_a_file_with_a_help_flag_is_not_help(self):
+        self.write("a.md", b"zorblax\n")
+        for flag in ("-h", "--help"):
+            with self.subTest(flag=flag):
+                self.assert_cannot_check(self.run_names("a.md", flag), "argument 2")
+
+    def test_a_missing_or_broken_module(self):
+        self.write("a.md")
+        for name in ("pdlc_names.py", "pdlc_profile.py"):
+            path = self.plugin / "lib" / name
+            text = path.read_text()
+            for damage in (path.unlink, lambda: path.write_text("def (\n")):
+                with self.subTest(name=name):
+                    damage()
+                    self.assert_cannot_check(self.run_names("a.md"), "cannot load")
+                    path.write_text(text)
 
     def test_no_key(self):
         self.key_file.unlink()
@@ -144,9 +205,12 @@ class CannotCheckTest(WfNamesTest):
     def test_a_key_file_that_is_not_text_or_not_readable(self):
         self.key_file.write_bytes(b"\xff\xfe\xff")
         self.assert_cannot_check(self.run_names(self.write("a.md")), str(self.key_file))
-        self.key_file.unlink()
-        self.key_file.mkdir()
-        self.assert_cannot_check(self.run_names(self.write("a.md")), str(self.key_file))
+        # Reading a pipe that nobody writes to would hang.
+        for make in (self.key_file.mkdir, lambda: (self.key_file.rmdir(), os.mkfifo(self.key_file))):
+            if self.key_file.is_file():
+                self.key_file.unlink()
+            make()
+            self.assert_cannot_check(self.run_names(self.write("a.md")), f"{self.key_file} is not a regular file")
 
     def test_a_key_the_list_was_not_made_with(self):
         self.key_file.write_text(WRONG_KEY)
@@ -200,7 +264,7 @@ class HelpTest(WfNamesTest):
         for flag in ("-h", "--help"):
             result = self.run_names(flag)
             self.assertEqual((result.returncode, result.stderr), (0, ""))
-            for text in ("Exit 0", "Exit 1", "Exit 2", "plurals", "forbidden-words.key", KEY_VARIABLE):
+            for text in ("Exit 0", "Exit 1", "Exit 2", "plurals", "UTF-32", "link", "forbidden-words.key", KEY_VARIABLE):
                 self.assertIn(text, result.stdout)
 
 

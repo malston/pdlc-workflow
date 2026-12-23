@@ -13,11 +13,16 @@ if sys.version_info < (3, 11):
     sys.exit(2)
 
 import os  # noqa: E402
+import stat  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-import pdlc_names  # noqa: E402
-import pdlc_profile  # noqa: E402
+try:
+    import pdlc_names
+    import pdlc_profile
+except Exception as exc:  # Python's own exit code, 1, would read as a name found
+    sys.stderr.write(f"wf-names: cannot check: cannot load its modules: {exc}\n")
+    sys.exit(2)
 
 KEY_FILE = "forbidden-words.key"  # beside the registry
 
@@ -31,6 +36,9 @@ that folders above it are not checked.
 Prints <path>:<line> for each line that holds a name, never the name itself. A
 path that holds one is not printed either: it is shown as "file 2 of 5".
 
+For a symbolic link, checks the path it points to, since git publishes that. If
+it points to a file, checks the text of that file too.
+
 The key comes from ${pdlc_names.KEY_VARIABLE} if set, else from
 {KEY_FILE} beside the registry, in ~/.config/pdlc by default. It is
 never printed.
@@ -38,10 +46,12 @@ never printed.
 Exit 0: every file was read, and no name was found.
 Exit 1: a name was found.
 Exit 2: the check is not complete: no key or the wrong one, a bad list, or a
-file that is missing, is a folder or cannot be read.
+file that is missing, is a folder or cannot be read. A link to a folder or to
+nothing is fine.
 
 It misses plurals and other partial words, misspellings, accented and look-alike
-letters, and encoded or compressed text. A name not on the list is not found.
+letters, encoded or compressed text, UTF-32, and UTF-16 with no byte-order mark.
+A name not on the list is not found.
 """
 
 
@@ -56,6 +66,8 @@ def find_key():
         return key, pdlc_names.KEY_VARIABLE
     path = pdlc_profile.registry_path().parent / KEY_FILE
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):  # reading a pipe could hang
+            raise Failure(f"{path} is not a regular file")
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise Failure(f"no key: set {pdlc_names.KEY_VARIABLE}, or put the key in {path}") from None
@@ -83,17 +95,24 @@ def check(files, hashes, key):
         place = f"file {number} of {len(files)}"
         in_path = bool(pdlc_names.scan_text(name, hashes, key))
         shown = place if in_path else ascii(name)[1:-1]  # ascii() escapes control characters
-        lines = []
+        in_link, lines = False, []
+        path = Path(name)
         try:
-            lines = pdlc_names.scan_text(pdlc_names.decode(Path(name).read_bytes()), hashes, key)
+            link = path.is_symlink()
+            if link:  # git publishes the path a link holds, not the file it points to
+                in_link = bool(pdlc_names.scan_text(os.readlink(path), hashes, key))
+            if not link or (os.path.exists(path) and not os.path.isdir(path)):
+                lines = pdlc_names.scan_text(pdlc_names.decode(path.read_bytes()), hashes, key)
         except OSError as exc:  # its own text would repeat the path
             print(f"cannot read {shown}: {exc.strerror}", file=sys.stderr)
             unread += 1
         if in_path:
             print(f"{place}: a name in the path (not printed)", file=sys.stderr)
+        if in_link:
+            print(f"{shown}: a name in the link's target path (not printed)", file=sys.stderr)
         for line in lines:
             print(f"{place}, line {line}" if in_path else f"{shown}:{line}", file=sys.stderr)
-        named += bool(in_path or lines)
+        named += bool(in_path or in_link or lines)
     return named, unread
 
 
