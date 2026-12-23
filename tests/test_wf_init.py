@@ -140,6 +140,15 @@ class ProfileTest(WfInitTest):
         self.assertIn("Real decisions and the owner's rulings that span tasks", decisions)
         self.assertIn("Never record merges, branch deletions or cleanup", decisions)
 
+    def test_the_decision_log_template_has_the_coordinators_entry_format(self):
+        coordinator = (REPO / "agents" / "coordinator.md").read_text()
+        self.assertIn("one bullet each: `- HH:MM`", coordinator)
+        self.assertIn("the newest is at the bottom", coordinator)
+        decisions = (TEMPLATES / "decisions.md").read_text()
+        self.assertRegex(decisions, r"(?m)^- HH:MM ")
+        self.assertNotIn("### ", decisions)
+        self.assertIn("newest at the bottom", decisions)
+
     def test_excludes_the_state_dir_once_in_each_git_root(self):
         self.init_profile()
         self.init_profile()

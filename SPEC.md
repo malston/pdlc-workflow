@@ -104,13 +104,13 @@ The generic agents keep everything that is not project-specific: restart procedu
 
 ## Guards
 
-**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or reads or sets a `variable` from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed.
+**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands or assigns a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. So is a command that reads it by name, such as `printenv ACME_SEALED_DIR`; a later command that names the folder is still refused.
 
 - Every registered profile, not just the session's own, so every session is covered whatever folder it starts in.
 - When it allows: no registry file, or a registry whose profiles have no `[[protected]]` entries.
 - When it blocks every Bash call, with a message naming the file: a registry that lists a profile folder that is missing, or any registry or `workflow.toml` that cannot be read or parsed. A guard that errors blocks.
 - This block reaches every session on the machine, including unrelated projects (for example, the repo holding the profile moved, or a checkout lacks the profile folder). Accepted, because failing open would be worse. So the message gives the exact fix: for a missing folder, "restore <path>, or run `wf-init --remove <path>` to unregister it"; for a parse error, the file, line and parser message. `wf-init --remove` is part of `wf-init` and tested. Since a blocked Bash tool cannot run `wf-init`, the message says to run it from a plain terminal.
-- Gap, stated plainly: on a machine with no registry at all, nothing is protected. `wf-check` catches that, and it runs after install and in the coordinator's restart procedure.
+- Gap, stated plainly: on a machine with no registry at all, nothing is protected. `wf-check` catches that. It runs after install, in the coordinator's and the advisor's restart procedures, and before a builder starts work.
 
 **Two layers.** Plugin hooks run only where the plugin is enabled. So the guard is also installed at user level: `wf-init` copies `hooks/protected_bash_guard.py` and `lib/pdlc_profile.py` to `~/.claude/hooks/pdlc/hooks/` and `~/.claude/hooks/pdlc/lib/` (the plugin layout, so one import rule works in both), and the README says to point the PreToolUse Bash entry in `~/.claude/settings.json` and in each kit's `settings.json` at it, through an absolute path to a Python 3.11+ interpreter. The entry `wf-init --install-guard` prints sets `"onFailure": "block"`: a hook that cannot start (its interpreter removed, say) is otherwise a non-blocking error, so every Bash call would run unguarded. The plugin's `hooks.json` guard entry sets it too, and `wf-check` fails any guard entry without it.
 
@@ -120,9 +120,9 @@ The generic agents keep everything that is not project-specific: restart procedu
 
 The `Read(...)` deny rule still goes in the user and kit settings by hand, because a plugin cannot ship one.
 
-**Clean-room guard.** Allows reads only inside the staging folder and writes only to the files passed as `--writable` arguments, and refuses every tool not on its allow list. A `--writable` file may not be one Claude Code reads as configuration or instructions: under `.claude/` only `.claude/skills/` is allowed, and `CLAUDE.md`, `CLAUDE.local.md` and a top-level `.mcp.json` are refused. `wf-stage` installs it in the staging folder's own `.claude/settings.json`.
+**Clean-room guard.** Allows reads only inside the staging folder and writes only to the files passed as `--writable` arguments, and refuses every tool not on its allow list (Read, Glob, Grep, Write, Edit, TodoWrite, WebFetch and WebSearch). So a clean-room session can still reach the web. A `--writable` file may not be one Claude Code reads as configuration or instructions: under `.claude/` only `.claude/skills/` is allowed, and `CLAUDE.md`, `CLAUDE.local.md` and a top-level `.mcp.json` are refused. `wf-stage` installs it in the staging folder's own `.claude/settings.json`.
 
-**`wf-stage`.** Takes a manifest that lists files and folders to copy (with optional section extraction, such as one `##` section of SPEC.md), the writable files, and the agent file to install. Pre-flight checks are project-specific, so they live in the profile as a script the manifest names.
+**`wf-stage`.** Takes a manifest that lists files and folders to copy, `##` sections to extract from a Markdown file (such as one section of SPEC.md), scripts whose output becomes a file, the writable files, and the agent file to install. Pre-flight checks are project-specific, so they live in the profile as a script the manifest names.
 
 ## Out of scope
 

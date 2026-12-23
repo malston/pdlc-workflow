@@ -2,9 +2,9 @@
 # wf-init filled in product_repo and decision_log; fill in the rest.
 # The plugin's SPEC.md ("The per-project profile") describes every key.
 
-owner = "<owner>"                      # merges, and rules on owner-only tasks
+owner = "<owner>"                      # says yes to every merge, and rules on owner-only tasks
 product_repo = $product_repo
-spec_files = ["SPEC.md", "tasks/todo.md", "tasks/plan.md"]
+spec_files = ["SPEC.md", "tasks/todo.md", "tasks/plan.md"]   # files in product_repo; the first one wins
 state_dir = ".claude/advisor"          # in product_repo: handoff.md, carry-forward.md, rulings.md, prompts/, reports/
 decision_log = $decision_log
 kit = "<kit>"                          # builders start with claude-kit <kit>
@@ -24,7 +24,7 @@ task_tags = []
 task_tags = []
 
 # A folder no session may open. The Bash guard refuses any command that
-# names the needle, or reads or sets the variable, in every session on this
+# names the needle, or expands or assigns the variable, in every session on this
 # machine. Uncomment and fill in to use; an entry needs a needle or a variable.
 # [[protected]]
 # needle = "<folder-name>"
