@@ -141,7 +141,7 @@ The first time a role starts in a repo, Claude Code may ask whether you trust it
 5. The advisor reviews the PR, and the coordinator sends any fix list back to the builder.
 6. When the advisor reports ready and the checks pass, the coordinator asks you to merge. It merges only after you say so.
 
-The coordinator keeps the current state in `handoff.md`. When its context is nearly full, it updates that file and tells you it needs a restart. End the session, start a new one with step 6's command, and type `Run your restart procedure.` again.
+The coordinator keeps the current state in `handoff.md`. When its context is 70% full, it updates that file and tells you it needs a restart. End the session with `rex kill <prefix>-coordinator`, since quitting Claude leaves the Rex session and its label behind. Then start a new one with step 6's command, and type `Run your restart procedure.` again.
 
 ### Adding another project
 
@@ -164,7 +164,9 @@ Unregister a profile folder before you delete or move it:
 
 If a registered profile folder is missing, the guard blocks every Bash call in every session that runs it, whatever the project. To fix that, restore the folder, or run the command above from a plain terminal.
 
-`--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct `decision_log` in `workflow.toml` if it pointed into the old one.
+`--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct any path in `workflow.toml` that pointed into the old one, such as `decision_log` or a command.
+
+If the product repo moves, its sessions stop finding the profile, and no error says so. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots.
 
 ### Upgrades
 

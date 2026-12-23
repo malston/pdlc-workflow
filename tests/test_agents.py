@@ -201,6 +201,13 @@ class RulingsTest(unittest.TestCase):
         self.assertIn("After the session that sent your prompt says yes, push", body)
         self.assertNotIn("ask the owner before", body.lower())
 
+    def test_each_agent_says_what_the_guard_catches_and_misses(self):
+        for role in ("coordinator", "advisor", "builder"):
+            with self.subTest(role=role):
+                _, body = split(read(role))
+                self.assertIn("names a protected folder, or expands or assigns its variable (`$VAR`, `VAR=`), in every permission mode", body)
+                self.assertIn("It misses other ways to read the variable, such as `printenv VAR`; never use those either.", body)
+
     def test_only_the_coordinator_merges(self):
         _, coordinator = split(read("coordinator"))
         self.assertIn("--match-head-commit", coordinator)
