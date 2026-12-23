@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -151,6 +152,87 @@ class InputShapeTest(GuardTest):
         ]:
             with self.subTest(command=command):
                 self.assertEqual(self.run_guard(bash_call(command)).returncode, 2)
+
+    def test_printing_the_variable_blocks(self):
+        for command in [
+            "printenv ACME_SEALED_DIR",
+            'ls "$(printenv ACME_SEALED_DIR)"',
+            "ls `printenv ACME_SEALED_DIR`",
+            "/usr/bin/printenv ACME_SEALED_DIR",
+            "printenv HOME 'ACME_SEALED_DIR'",
+            "printenv \\\n  ACME_SEALED_DIR",
+            "printenv 2>&1 | grep ACME_SEALED_DIR",
+            "env printenv ACME_SEALED_DIR | cat",
+            "PRINTENV acme_sealed_dir",
+            "env | grep ACME_SEALED_DIR",
+            "env|grep ACME_SEALED_DIR",
+            "ENV | grep ACME_SEALED_DIR",
+            "/usr/bin/env -0 2>&1 | tr '\\0' '\\n' | grep ACME_SEALED_DIR",
+            'ls "$(env | grep ACME_SEALED_DIR | cut -d= -f2)"',
+            "env " + "A=1 " * 40 + "| grep ACME_SEALED_DIR",
+            "env \\\n  | grep ACME_SEALED_DIR",
+            "{ env; } | grep ACME_SEALED_DIR",
+            "set | grep ACME_SEALED_DIR",
+            "set 2>&1 | grep ACME_SEALED_DIR",
+            "set \\\n  | grep ACME_SEALED_DIR",
+            "(set) | grep ACME_SEALED_DIR",
+            "export | grep ACME_SEALED_DIR",
+            "declare | grep ACME_SEALED_DIR",
+            "declare -x | grep ACME_SEALED_DIR",
+            "typeset | grep ACME_SEALED_DIR",
+            "readonly | grep ACME_SEALED_DIR",
+            "declare -p ACME_SEALED_DIR",
+            "declare -x -p ACME_SEALED_DIR",
+            "declare  -p ACME_SEALED_DIR",
+            "declare -x -r -p ACME_SEALED_DIR",
+            "declare -px ACME_SEALED_DIR",
+            "export -p ACME_SEALED_DIR",
+            "readonly -p ACME_SEALED_DIR",
+            "typeset -xp ACME_SEALED_DIR",
+            "export -p | grep ACME_SEALED_DIR",
+            "readonly -p | grep ACME_SEALED_DIR",
+        ]:
+            with self.subTest(command=command):
+                self.assert_blocked(self.run_guard(bash_call(command)), "protected folder", "uses $ACME_SEALED_DIR")
+
+    def test_commands_that_print_no_protected_variable_are_allowed(self):
+        for command in [
+            "printenv",
+            "printenv HOME",
+            "printenv ACME_SEALED_DIRS",
+            "printenv MY_ACME_SEALED_DIR",
+            "printenvs ACME_SEALED_DIR",
+            "myprintenv ACME_SEALED_DIR",
+            "export -n ACME_SEALED_DIR",
+            "my-declare -p ACME_SEALED_DIR",
+            "env; ls | grep ACME_SEALED_DIR",
+            "./setup | grep ACME_SEALED_DIR",
+            "docker run --env A=1 img | grep ACME_SEALED_DIR",
+            "cat myenv | grep ACME_SEALED_DIR",
+            "ls | envsubst | grep ACME_SEALED_DIR",
+            "export A=1 && cat notes.txt | grep ACME_SEALED_DIR",
+            "set -e; cat notes.txt | grep ACME_SEALED_DIR",
+            "env | sort",
+            "env | grep HOME",
+            "grep -rn printenv src/",
+            "grep -rn ACME_SEALED_DIR src/env/",
+            "env -u ACME_SEALED_DIR uv run acme validate | tail -5",
+            "cat > x.py <<'EOF'\n#!/usr/bin/env python3\nNAME = 'ACME_SEALED_DIR'\nEOF",
+            "cat > x.sh <<'EOF'\n#!/usr/bin/env bash\nls | wc -l\n# ACME_SEALED_DIR\nEOF",
+            "set -eo pipefail\ngrep -rn ACME_SEALED_DIR src/ | wc -l",
+            "mkdir -p out && grep -rn ACME_SEALED_DIR src/",
+            "cat config.env | grep ACME_SEALED_DIR",
+        ]:
+            with self.subTest(command=command):
+                self.assert_allowed(self.run_guard(bash_call(command)))
+
+    def test_a_long_command_is_checked_quickly(self):
+        # A guard that runs past the hook timeout could let the call through.
+        for word in ("env ", "printenv ", "declare -x ", "declare -", "export -", "-x ", "set ", "set -a ", "env\\\n", "       "):
+            with self.subTest(word=word):
+                start = time.monotonic()
+                self.assert_allowed(self.run_guard(bash_call("declare " + word * 50_000)))
+                self.assertLess(time.monotonic() - start, 10)
 
     def test_a_longer_variable_name_is_allowed(self):
         self.assert_allowed(self.run_guard(bash_call("echo $ACME_SEALED_DIRS")))

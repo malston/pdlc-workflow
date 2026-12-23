@@ -24,7 +24,7 @@ task_tags = []
 task_tags = []
 
 # A folder no session may open. The Bash guard refuses any command that
-# names the needle, or expands or assigns the variable, in every session on this
+# names the needle, or expands, assigns or prints the variable, in every session on this
 # machine. Uncomment and fill in to use; an entry needs a needle or a variable.
 # [[protected]]
 # needle = "<folder-name>"

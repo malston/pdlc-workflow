@@ -205,8 +205,8 @@ class RulingsTest(unittest.TestCase):
         for role in ("coordinator", "advisor", "builder"):
             with self.subTest(role=role):
                 _, body = split(read(role))
-                self.assertIn("names a protected folder, or expands or assigns its variable (`$VAR`, `VAR=`), in every permission mode", body)
-                self.assertIn("It misses other ways to read the variable, such as `printenv VAR`; never use those either.", body)
+                self.assertIn("names a protected folder, or expands, assigns or prints its variable (`$VAR`, `VAR=`, `printenv VAR`), in every permission mode", body)
+                self.assertIn("It misses other ways to get at the variable's value, such as `env > <file>` or `python3 -c` with `os.environ`; never use any of them.", body)
 
     def test_only_the_coordinator_merges(self):
         _, coordinator = split(read("coordinator"))

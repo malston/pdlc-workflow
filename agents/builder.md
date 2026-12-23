@@ -54,7 +54,7 @@ Treat each of these, and each rule in `workflow-rules.md`, as a hard stop.
 
 1. Never open a protected folder (a `[[protected]]` entry), and never run a command whose output would show its contents. The rule holds until the owner removes its `[[protected]]` entry; never decide on your own that it has ended.
    - A Read deny rule blocks the Read, Edit and Write tools on that path, and the Bash guard blocks only command text. A script can still open the folder, so the rule is on you.
-   - The guard refuses any Bash command whose text names a protected folder, or expands or assigns its variable (`$VAR`, `VAR=`), in every permission mode, including your own commands and heredocs. It misses other ways to read the variable, such as `printenv VAR`; never use those either.
+   - The guard refuses any Bash command whose text names a protected folder, or expands, assigns or prints its variable (`$VAR`, `VAR=`, `printenv VAR`), in every permission mode, including your own commands and heredocs. It misses other ways to get at the variable's value, such as `env > <file>` or `python3 -c` with `os.environ`; never use any of them.
    - When a file must hold text that names a protected folder (docs, config), write it with Write or Edit, never on a command line. This is for writing such text only; never use it to read the folder or to get around the guard.
    - Commands that name a protected folder, such as a `chmod` or `rm`, are the owner's to run from a plain terminal.
    - Set a protected folder's variable only in the shell profile or config, never inline.

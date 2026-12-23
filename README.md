@@ -9,7 +9,7 @@ A Claude Code plugin for one-developer builds. The owner runs a coordinator sess
 | Path | What it does |
 |---|---|
 | `lib/pdlc_profile.py` | Reads the profile registry and each profile's `workflow.toml`, finds the profile for a folder, and lists every protected entry. The only code that reads these files or writes the registry. |
-| `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder, or expands or assigns its variable (`$VAR`, `VAR=`), in any registered profile. Fails closed: any error blocks. |
+| `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder, or expands, assigns or prints its variable (`$VAR`, `VAR=`, `printenv VAR`), in any registered profile. Fails closed: any error blocks. |
 | `hooks/print_rules.py` | SessionStart hook. Prints the session's `workflow-rules.md` into context on startup, resume, clear, compact and fork, so the rules survive `/clear` and compaction. Prints nothing outside a profile. |
 | `hooks/clean_room_guard.py` | PreToolUse hook for a clean-room session, installed in its staging folder by `wf-stage`. Allows reads only inside the folder, writes only to the `--writable` files, and refuses every tool not on its allow list, Bash included. Web fetch and web search are allowed. Fails closed: any error blocks. |
 | `hooks/hooks.json` | Registers `protected_bash_guard.py` and `print_rules.py` with `${CLAUDE_PLUGIN_ROOT}`. The clean-room guard is installed by `wf-stage` instead. |
@@ -166,7 +166,7 @@ If a registered profile folder is missing, the guard blocks every Bash call in e
 
 `--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct any path in `workflow.toml` that pointed into the old one, such as `decision_log` or a command.
 
-If the product repo moves, its sessions stop finding the profile, and no error says so. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots.
+If the product repo moves, its sessions stop finding the profile, and no error says so. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path.
 
 ### Upgrades
 
