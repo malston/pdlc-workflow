@@ -40,7 +40,7 @@ Modes (pick one):
       (never overwriting one): workflow.toml, workflow-rules.md, decisions.md.
       The first --root is the product repo: a new workflow.toml gets it as
       product_repo, and handoff.md, carry-forward.md and rulings.md go in its
-      state_dir. Adds /<state_dir>/ to .git/info/exclude in each root that is a
+      state_dir. Adds /<state_dir> to .git/info/exclude in each root that is a
       git repo (and in product_repo's repo), once. Checks that workflow.toml
       loads, its [[protected]] entries are valid and state_dir is a plain folder
       inside product_repo, then adds or updates FOLDER's registry entry with
@@ -144,7 +144,9 @@ def exclude(folder, state_parts):
         raise Failure(f"cannot exclude {folder}: its path inside the repo has a newline")
     for char in "\\*?[":  # gitignore pattern characters in folder names
         prefix = prefix.replace(char, "\\" + char)
-    line = "/" + prefix + "/".join(state_parts) + "/"
+    # No "/" at the end: that would match only a folder, and miss the link to the
+    # state folder that the coordinator puts in each builder's worktree.
+    line = "/" + prefix + "/".join(state_parts)
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
