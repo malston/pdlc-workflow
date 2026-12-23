@@ -25,7 +25,11 @@ hooks/clean_room_guard.py        limits a clean-room session to its folder; writ
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
 templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md
 tests/                           the suite; standard library only
-README.md                        install and per-project setup
+README.md                        what the plugin is for, in plain words
+docs/user-guide.md               day-to-day use, in plain words
+docs/setup.md                    install and per-project setup
+docs/reference.md                what each part does; profiles
+docs/development.md              running the tests
 AGENTS.md                        working rules for coding agents in this repo
 ```
 
@@ -36,7 +40,7 @@ Facts from the Claude Code docs this layout rests on (checked 2026-12-07):
 - `bin/` is on the Bash tool's PATH while the plugin is enabled. Source: plugins/components.md.
 - `${CLAUDE_PLUGIN_ROOT}` is substituted in agent Markdown but is not set in Bash. Source: plugins/manifest-reference.md.
 - Plugin hooks merge with user and project hooks whenever the plugin is loaded. There is no documented way to scope one to an agent. Source: hooks.md.
-- A plugin cannot ship `permissions.deny`. The README tells the user to add the Read deny rule to their user or kit settings.
+- A plugin cannot ship `permissions.deny`. `docs/setup.md` tells the user to add the Read deny rule to their user or kit settings.
 - A marketplace added from a local path loads the plugin in place, so edits take effect at the next session start or `/reload-plugins`. Source: plugins/loading.md.
 
 ## The per-project profile
@@ -112,7 +116,7 @@ The generic agents keep everything that is not project-specific: restart procedu
 - This block reaches every session on the machine, including unrelated projects (for example, the repo holding the profile moved, or a checkout lacks the profile folder). Accepted, because failing open would be worse. So the message gives the exact fix: for a missing folder, "restore <path>, or run `wf-init --remove <path>` to unregister it"; for a parse error, the file, line and parser message. `wf-init --remove` is part of `wf-init` and tested. Since a blocked Bash tool cannot run `wf-init`, the message says to run it from a plain terminal.
 - Gap, stated plainly: on a machine with no registry at all, nothing is protected. `wf-check` catches that. It runs after install, in the coordinator's and the advisor's restart procedures, and before a builder starts work.
 
-**Two layers.** Plugin hooks run only where the plugin is enabled. So the guard is also installed at user level: `wf-init` copies `hooks/protected_bash_guard.py` and `lib/pdlc_profile.py` to `~/.claude/hooks/pdlc/hooks/` and `~/.claude/hooks/pdlc/lib/` (the plugin layout, so one import rule works in both), and the README says to point the PreToolUse Bash entry in `~/.claude/settings.json` and in each kit's `settings.json` at it, through an absolute path to a Python 3.11+ interpreter. The entry `wf-init --install-guard` prints sets `"onFailure": "block"`: a hook that cannot start (its interpreter removed, say) is otherwise a non-blocking error, so every Bash call would run unguarded. The plugin's `hooks.json` guard entry sets it too, and `wf-check` fails any guard entry without it.
+**Two layers.** Plugin hooks run only where the plugin is enabled. So the guard is also installed at user level: `wf-init` copies `hooks/protected_bash_guard.py` and `lib/pdlc_profile.py` to `~/.claude/hooks/pdlc/hooks/` and `~/.claude/hooks/pdlc/lib/` (the plugin layout, so one import rule works in both), and `docs/setup.md` says to point the PreToolUse Bash entry in `~/.claude/settings.json` and in each kit's `settings.json` at it, through an absolute path to a Python 3.11+ interpreter. The entry `wf-init --install-guard` prints sets `"onFailure": "block"`: a hook that cannot start (its interpreter removed, say) is otherwise a non-blocking error, so every Bash call would run unguarded. The plugin's `hooks.json` guard entry sets it too, and `wf-check` fails any guard entry without it.
 
 **Fail closed on interpreter problems.** Without `"onFailure": "block"`, Claude Code blocks only on exit 2; any other non-zero exit, or a hook that cannot start, lets the call run. So the guard checks `sys.version_info >= (3, 11)` first and wraps every import in a `try` that exits 2, and its top-level syntax stays valid on old Python 3 so that check can run. The plugin's own `hooks.json` entry is a second layer, not a replacement. A test fails when the installed copy differs from the plugin source.
 

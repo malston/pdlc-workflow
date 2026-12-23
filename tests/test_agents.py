@@ -156,13 +156,13 @@ class StartCommandTest(unittest.TestCase):
         names = re.compile(r"--agent[ =][\"']?pdlc:")
         passes = re.compile(r"--agent[ =][\"']?pdlc:\w+[\"']? --effort high\b")
         found = 0
-        for path in [ROOT / "README.md", *sorted(AGENTS.glob("*.md"))]:
+        for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted(AGENTS.glob("*.md"))]:
             for line in path.read_text().splitlines():
                 if names.search(line):
                     found += 1
                     with self.subTest(path=path.name, line=line[:60]):
                         self.assertRegex(line, passes)
-        # README's coordinator and advisor commands, and the coordinator's builder command.
+        # docs/setup.md's coordinator and advisor commands, and the coordinator's builder command.
         self.assertGreaterEqual(found, 3)
 
 
