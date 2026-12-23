@@ -15,8 +15,8 @@ case), expands or assigns its variable ($VAR, ${VAR}, ${#VAR}, ${!VAR}, VAR=,
 VAR+=), or prints it (printenv VAR, declare -p VAR, env | grep VAR). Naming
 the variable alone, as in `grep -rn VAR src/`, is allowed so builders can
 read the code. Every other call is allowed. It does not catch a script that
-opens the folder, or looks the variable up, by itself; it stops the casual
-`ls` or `cat`.
+opens the folder, or looks the variable up, by itself, or every way to print
+a variable (`env > file`); it stops the casual `ls` or `cat`.
 
 Fails closed. Claude Code blocks only on exit 2; any other non-zero exit lets
 the call run. So an old interpreter, a failed import, unreadable input, or a
@@ -55,10 +55,14 @@ except BaseException as error:  # SystemExit included: a guard that cannot load 
 
 
 # Commands that print variables by name, or print them all into a pipe. The
-# {0,200} keeps the search fast on a long command with many env words.
+# {0,200} and the lookbehinds keep the search fast on a long command.
 PRINTERS = (
-    re.compile(r"\bprintenv\b|\b(?:declare|typeset|export|readonly)\s+(?:-\w+\s+)*-\w*p\b", re.IGNORECASE),
-    re.compile(r"(?<![\w.-])(?:env\b[^\n;|]{0,200}|set\s*)\|", re.IGNORECASE),
+    re.compile(r"\bprintenv\b|(?<![\w.-])(?:declare|typeset|export|readonly)\s+(?:-\w+\s+)*-\w*p", re.IGNORECASE),
+    re.compile(
+        r"(?<![\w.-])(?:env\b[^\n;|]{0,200}|(?:set|declare|typeset|export|readonly)(?:\s+-\w+)*)"
+        r"(?:[\s\\;)}]|\d?>&\d)*\|",  # what may stand before the pipe: 2>&1, a closing ) or ; }, a split line
+        re.IGNORECASE,
+    ),
 )
 
 

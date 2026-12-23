@@ -168,9 +168,26 @@ class InputShapeTest(GuardTest):
             "env|grep ACME_SEALED_DIR",
             "ENV | grep ACME_SEALED_DIR",
             "/usr/bin/env -0 2>&1 | tr '\\0' '\\n' | grep ACME_SEALED_DIR",
+            'ls "$(env | grep ACME_SEALED_DIR | cut -d= -f2)"',
+            "env " + "A=1 " * 40 + "| grep ACME_SEALED_DIR",
+            "env \\\n  | grep ACME_SEALED_DIR",
+            "{ env; } | grep ACME_SEALED_DIR",
             "set | grep ACME_SEALED_DIR",
+            "set 2>&1 | grep ACME_SEALED_DIR",
+            "set \\\n  | grep ACME_SEALED_DIR",
+            "(set) | grep ACME_SEALED_DIR",
+            "export | grep ACME_SEALED_DIR",
+            "declare | grep ACME_SEALED_DIR",
+            "declare -x | grep ACME_SEALED_DIR",
+            "typeset | grep ACME_SEALED_DIR",
+            "readonly | grep ACME_SEALED_DIR",
             "declare -p ACME_SEALED_DIR",
             "declare -x -p ACME_SEALED_DIR",
+            "declare  -p ACME_SEALED_DIR",
+            "declare -x -r -p ACME_SEALED_DIR",
+            "declare -px ACME_SEALED_DIR",
+            "export -p ACME_SEALED_DIR",
+            "readonly -p ACME_SEALED_DIR",
             "typeset -xp ACME_SEALED_DIR",
             "export -p | grep ACME_SEALED_DIR",
             "readonly -p | grep ACME_SEALED_DIR",
@@ -185,7 +202,16 @@ class InputShapeTest(GuardTest):
             "printenv ACME_SEALED_DIRS",
             "printenv MY_ACME_SEALED_DIR",
             "printenvs ACME_SEALED_DIR",
+            "myprintenv ACME_SEALED_DIR",
             "export -n ACME_SEALED_DIR",
+            "my-declare -p ACME_SEALED_DIR",
+            "env; ls | grep ACME_SEALED_DIR",
+            "./setup | grep ACME_SEALED_DIR",
+            "docker run --env A=1 img | grep ACME_SEALED_DIR",
+            "cat myenv | grep ACME_SEALED_DIR",
+            "ls | envsubst | grep ACME_SEALED_DIR",
+            "export A=1 && cat notes.txt | grep ACME_SEALED_DIR",
+            "set -e; cat notes.txt | grep ACME_SEALED_DIR",
             "env | sort",
             "env | grep HOME",
             "grep -rn printenv src/",
@@ -202,10 +228,10 @@ class InputShapeTest(GuardTest):
 
     def test_a_long_command_is_checked_quickly(self):
         # A guard that runs past the hook timeout could let the call through.
-        for word in ("env ", "printenv ", "declare -x ", "set "):
+        for word in ("env ", "printenv ", "declare -x ", "declare -", "export -", "-x ", "set ", "set -a ", "env\\\n", "       "):
             with self.subTest(word=word):
                 start = time.monotonic()
-                self.assert_allowed(self.run_guard(bash_call(word * 50_000)))
+                self.assert_allowed(self.run_guard(bash_call("declare " + word * 50_000)))
                 self.assertLess(time.monotonic() - start, 10)
 
     def test_a_longer_variable_name_is_allowed(self):

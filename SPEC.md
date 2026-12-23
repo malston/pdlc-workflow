@@ -104,7 +104,7 @@ The generic agents keep everything that is not project-specific: restart procedu
 
 ## Guards
 
-**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands, assigns or prints a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`, `printenv ACME_SEALED_DIR`, `env | grep ACME_SEALED_DIR`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. So is a program that looks the variable up itself, such as `python3 -c` with `os.environ`, even one that then opens the folder. The pdlc agents' own rules forbid that; other sessions have no such rule.
+**Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands, assigns or prints a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`, `printenv ACME_SEALED_DIR`, `env | grep ACME_SEALED_DIR`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. The guard misses other ways to get at the value, such as `env > <file>` or `python3 -c` with `os.environ`, even in a command that then opens the folder. The pdlc agents' own rules forbid them; other sessions have no such rule.
 
 - Every registered profile, not just the session's own, so every session is covered whatever folder it starts in.
 - When it allows: no registry file, or a registry whose profiles have no `[[protected]]` entries.
