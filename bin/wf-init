@@ -3,7 +3,7 @@
 
 Run it from a plain terminal, once per project and again after editing the
 profile's workflow.toml. A rerun never overwrites a file. Run `wf-init --help`
-for the modes; README.md has the full setup.
+for the modes; docs/setup.md has the full setup.
 """
 
 import sys

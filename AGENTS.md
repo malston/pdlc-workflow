@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Working rules for any coding agent in this repo. What the plugin does is in `README.md` and `SPEC.md`.
+Working rules for any coding agent in this repo. What the plugin is for is in `README.md`, what each part does in `docs/reference.md`, and the design in `SPEC.md`.
 
 ## How work lands
 
@@ -13,7 +13,7 @@ Working rules for any coding agent in this repo. What the plugin does is in `REA
   - Before merging, pull `main`, and from that checkout, with the key set, run `git fetch origin pull/<n>/head`, then `python3 tests/forbidden_words.py --scan FETCH_HEAD`. It prints the commit it read. The reviewer's verdict must be for that commit, and that commit goes to `--match-head-commit`, since the fork can push again after the scan.
   - Read every changed line, with `git diff main...<the commit it printed>`. Once the PR is on `main`, the suite runs code from the whole repo with the key, in CI and on Mark's machine.
 - Never pass `--delete-branch`. Delete a merged local branch with `git branch -d`. Deleting a remote branch or an unmerged branch needs Mark's OK.
-- A task that adds or changes a component updates `SPEC.md` and the README's table in the same PR.
+- A task that adds or changes a component updates `SPEC.md` and the table in `docs/reference.md` in the same PR. `README.md` and `docs/user-guide.md` are for readers who do not code: keep them short and in plain words, and put technical detail in the other files under `docs/`.
 
 ## Commands
 

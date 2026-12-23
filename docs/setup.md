@@ -1,0 +1,154 @@
+# Setup
+
+How to install pdlc and set up a project. For daily use, see the [user guide](user-guide.md).
+
+You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
+
+- [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
+- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. The advisor and the builders start under one.
+
+The steps use `<pdlc>` for your clone of this repo, `~/code/pdlc-workflow` if you follow step 1. From a terminal, run the `bin/` scripts by path. Inside a Claude Code session with the plugin enabled, they are on the Bash tool's PATH.
+
+## 1. Install the plugin in every config a role starts under
+
+Clone this repo. Claude Code loads the plugin from the clone, so keep it where it is:
+
+```sh
+git clone https://github.com/malston/pdlc-workflow.git ~/code/pdlc-workflow
+```
+
+The clone is also a plugin marketplace, named `pdlc-local`, that holds one plugin, named `pdlc`. Each kit has its own config folder, so install the plugin once per kit. `claude-kit kits` lists each kit and its folder. For a kit named `work` whose folder is `~/.claude-work`:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin marketplace add ~/code/pdlc-workflow
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install pdlc@pdlc-local --scope user
+CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
+```
+
+Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
+
+`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" this folder. So an edit here takes effect at the next session start or `/reload-plugins`, with no reinstall.
+
+## 2. Install the user-level guard
+
+Plugin hooks run only where the plugin is enabled, so the protected-folder guard is also installed at user level:
+
+```sh
+<pdlc>/bin/wf-init --install-guard
+```
+
+It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. The file needs this shape. If `"hooks"` or `"PreToolUse"` is missing, add it next to the keys already there:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      <the entry wf-init printed>
+    ]
+  }
+}
+```
+
+Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
+
+## 3. Set up each project
+
+```sh
+<pdlc>/bin/wf-init --profile <profile folder> --root <product repo> [--root <folder> ...]
+```
+
+The profile folder lives outside the product repo, so nothing in it can ship with the product. The first `--root` is the product repo; add any other folder a session for this project starts in. Then fill in the profile:
+
+1. Fill in every `<...>` placeholder in `workflow.toml`.
+2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
+3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan.
+4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
+5. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
+
+`wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
+
+## 4. Add the Read deny rule by hand
+
+A plugin cannot ship `permissions.deny`, and the Bash guard sees only command text. For each `[[protected]]` entry from step 3, add a deny rule for its folder to the settings files from step 2:
+
+```json
+{
+  "permissions": {
+    "deny": ["Read(~/<folder>/**)"]
+  }
+}
+```
+
+`~/` starts at your home folder, and two leading slashes, `//Users/...`, make an absolute path. Use one of those two forms: a single leading `/` is relative to the settings file's location, so in `~/.claude/settings.json` it means `~/.claude/...` (code.claude.com/docs/en/permissions.md). The rule also covers Edit and Write on that path, but not NotebookEdit, and a script can still open the folder, so the agents keep the rule themselves.
+
+## 5. Check
+
+```sh
+<pdlc>/bin/wf-check
+```
+
+It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile names (`kit` in `workflow.toml`, found with `claude-kit kits`) and the plugin's `hooks.json`. A kit no profile names, such as a separate coordinator kit, needs `--settings <file>`. `--settings` replaces the default files, so name every file to check: `~/.claude/settings.json` and each kit's. It names each guard entry it runs, with the results below it, and ends with `wf-check: all checks passed`. A line that says FAIL, NOT BLOCKED or ERROR is a problem, and it then exits 1. The coordinator and the advisor run it again at every restart, and a builder before it starts.
+
+`wf-check` runs the guard itself, not through Claude Code. So when a profile has a `[[protected]]` entry, also do one live test under each config: start `claude --permission-mode bypassPermissions` in a shell where `CLAUDE_CONFIG_DIR` is not set (`claude-kit <kit> --permission-mode bypassPermissions` for a kit) and ask it to run `ls <needle>`. It passes only when the guard's own message appears, "Refused: this command names a protected folder". Claude declining by itself, or "No such file or directory", does not show that the guard ran.
+
+## 6. Start each role
+
+The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
+
+```sh
+rex new <prefix>-coordinator -c <product repo> --keep-open --interactive -- claude --agent pdlc:coordinator --effort high -n <prefix>-coordinator
+rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
+```
+
+`--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
+
+Check which Python a session started this way finds:
+
+```sh
+rex new python-check -c <product repo> --keep-open --interactive -- python3 --version
+```
+
+It must print 3.11 or later, or the guard refuses every Bash call. An older version means a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. Put the version manager's own launcher in front of the command, for example `-- mise exec -- claude-kit <kit> ...`. End the check with `rex kill python-check`.
+
+## 7. Run the first task
+
+The roles do nothing until you type a message. Follow "Before your first task" and the steps after it in the [user guide](user-guide.md).
+
+## Adding another project
+
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 7:
+
+1. Run `wf-init --profile` for the new repo and fill in its profile (step 3). Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
+2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
+3. Run `wf-check` (step 5).
+4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`, and run the first task (step 7).
+
+If a role for the new project starts under a config that is missing the plugin or the guard entry, set that config up first: install the plugin there (step 1), add the guard entry to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules, so a missed one shows up nowhere.
+
+## Removing or moving a project
+
+Unregister a profile folder before you delete or move it:
+
+```sh
+<pdlc>/bin/wf-init --remove <profile folder>
+```
+
+If a registered profile folder is missing, the guard blocks every Bash call in every session that runs it, whatever the project. To fix that, restore the folder, or run the command above from a plain terminal.
+
+`--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct any path in `workflow.toml` that pointed into the old one, such as `decision_log` or a command.
+
+If the product repo moves, its sessions stop finding the profile, and no error says so. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path.
+
+## Upgrades
+
+Every config loads the plugin from this folder, so upgrading means updating this folder. Do it between tasks, with nothing in flight.
+
+1. Pull the new version: `git -C <pdlc> pull`.
+2. Run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
+3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
+4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows.
+5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from this folder on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
+
+All of this rests on each config loading the plugin in place from this folder, as the docs say. A live check confirmed it on Claude Code 2.1.347: the agent text, `bin/` and the hooks all came from this folder, though the install record names a copy under `plugins/cache/`.
+
+At its next restart, the coordinator writes the new plugin commit into `handoff.md`, and adds a decision log entry when the plugin commit changed mid-milestone and the agent files changed.

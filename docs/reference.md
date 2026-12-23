@@ -1,0 +1,40 @@
+# Reference
+
+What each part of the plugin does, and how a project's settings are stored. [`SPEC.md`](../SPEC.md) is the full design.
+
+## What is in it
+
+| Path | What it does |
+|---|---|
+| `lib/pdlc_profile.py` | Reads the profile registry and each profile's `workflow.toml`, finds the profile for a folder, and lists every protected entry. The only code that reads these files or writes the registry. |
+| `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder, or expands, assigns or prints its variable (`$VAR`, `VAR=`, `printenv VAR`), in any registered profile. Fails closed: any error blocks. |
+| `hooks/print_rules.py` | SessionStart hook. Prints the session's `workflow-rules.md` into context on startup, resume, clear, compact and fork, so the rules survive `/clear` and compaction. Prints nothing outside a profile. |
+| `hooks/clean_room_guard.py` | PreToolUse hook for a clean-room session, installed in its staging folder by `wf-stage`. Allows reads only inside the folder, writes only to the `--writable` files, and refuses every tool not on its allow list, Bash included. Web fetch and web search are allowed. Fails closed: any error blocks. |
+| `hooks/hooks.json` | Registers `protected_bash_guard.py` and `print_rules.py` with `${CLAUDE_PLUGIN_ROOT}`. The clean-room guard is installed by `wf-stage` instead. |
+| `bin/wf-init` | Sets up a project: creates the profile from `templates/` (never overwriting a file), puts the state files in the product repo, excludes them from git, and registers the profile. Also installs the user-level guard copy and prints its settings entry, and removes a registry entry. Run `bin/wf-init --help`. |
+| `bin/wf-check` | Proves the guard blocks the way Claude Code runs it: pipes `ls <needle>` and `echo $<variable>` for each protected entry through every guard entry in `~/.claude/settings.json`, each kit's `settings.json` (found with `claude-kit kits`, or given with `--settings`) and the plugin's `hooks.json`. Also checks the registry exists, the installed guard copy matches the plugin, each rules file fits the rules hook, no profile still holds a template placeholder such as `owner = "<owner>"`, and every guard entry sets `"onFailure": "block"`. Exit 1 on any failure. Run `bin/wf-check --help`. |
+| `bin/wf-stage` | Builds a clean-room folder from a manifest: copies the listed files and folders (refusing symlinks), extracts `##` sections, writes the output of profile scripts, runs an optional pre-flight script first, and installs the agent file and the clean-room guard with its `.claude/settings.json` hook. Refuses an existing `--out`. Run `bin/wf-stage --help` for the manifest format. |
+| `bin/wf-session` | Drives a Claude Code session running in Rex, for the coordinator: `wait` until it is idle, `wait-for` the done file it creates when it stops, `tail` its last lines, `send` it a prompt, or ask if it is `busy`. `-b BLOCK` picks the session's terminal block. Run `bin/wf-session --help`. |
+| `agents/coordinator.md`, `agents/advisor.md`, `agents/builder.md` | The generic agents, started with the commands in [Setup, step 6](setup.md#6-start-each-role). The coordinator drives the sessions through Rex and alone merges, on the owner's word. The advisor reviews PRs (mutation-testing every code PR) and writes task prompts. The builder builds one task, test first, and deals with the session that sent its prompt. Each reads its project's facts from the profile, and each restart procedure runs `wf-check`. |
+| `templates/` | The starting `workflow.toml`, `workflow-rules.md`, `decisions.md`, `handoff.md`, `carry-forward.md` and `rulings.md`. |
+
+## Profiles
+
+A profile is a folder outside the product repo holding `workflow.toml` and `workflow-rules.md`. A user-level registry maps folder roots to profiles. Its path is `~/.config/pdlc/profiles.toml`, or `PDLC_REGISTRY` when set to an absolute path or one starting with `~`:
+
+```toml
+[[profile]]
+path = "~/code/<agents-repo>/agents/<project>"
+roots = ["~/code/<product-repo>", "~/code/<agents-repo>"]
+```
+
+A folder belongs to the profile with the longest root that contains it. A git worktree with no matching root uses its main checkout, so builder worktrees find the product repo's profile. [`SPEC.md`](../SPEC.md) ("The per-project profile") lists every `workflow.toml` key.
+
+A protected entry in `workflow.toml` looks like this:
+
+```toml
+[[protected]]
+needle = "<folder-name>"
+variable = "<FOLDER_VARIABLE>"
+message = "What to do instead."
+```
