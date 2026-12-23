@@ -2,6 +2,14 @@
 
 How to install pdlc and set up a project. For daily use, see the [user guide](user-guide.md).
 
+Most of this page is done for you:
+
+| When | Who | What |
+|---|---|---|
+| Once per computer | You | Steps 1 and 2: install the plugin and the guard |
+| Once per project | You | [Start the coordinator](#set-up-a-project) and answer its questions. If the project has private folders, add the rules that block them |
+| Once per project | The coordinator | The rest: it writes the settings, registers the project, and runs the check |
+
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
@@ -51,6 +59,17 @@ It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.cl
 
 Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
 
+## Set up a project
+
+Start the coordinator in the project's folder, as in ["Start the day"](user-guide.md#start-the-day), and type `Run your restart procedure.` When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. It works out what it can from the repo, asks you for the rest, and shows you the result.
+
+Two things stay with you, because the coordinator leaves anything that names a private folder to you:
+
+- the `[[protected]]` entries in `workflow.toml` (step 3) and the Read deny rules (step 4)
+- the live test of the guard, in step 5
+
+The coordinator starts the advisor and the builders itself, so you can skip step 6. The steps are here in full for when you want to do it by hand, or to check what the coordinator did.
+
 ## 3. Set up each project
 
 ```sh
@@ -93,6 +112,8 @@ It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile n
 
 ## 6. Start each role
 
+You only need this to start a role by hand. The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
+
 The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
 
 ```sh
@@ -114,11 +135,11 @@ It must print 3.11 or later, or the guard refuses every Bash call. An older vers
 
 ## 7. Run the first task
 
-The roles do nothing until you type a message. Follow "Before your first task" and the steps after it in the [user guide](user-guide.md).
+The coordinator does nothing until you type a message. Follow "Before your first task" and the steps after it in the [user guide](user-guide.md).
 
 ## Adding another project
 
-The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 7:
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, [start its coordinator](#set-up-a-project) and let it do the setup. To do it by hand, follow steps 3 to 7:
 
 1. Run `wf-init --profile` for the new repo and fill in its profile (step 3). Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.

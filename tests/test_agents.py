@@ -146,6 +146,27 @@ class RestartTest(unittest.TestCase):
         self.assertIn("handoff.md", body)
 
 
+class SetupTest(unittest.TestCase):
+    """The user guide promises both of these, so the coordinator must be told to do them."""
+
+    def test_the_coordinator_offers_to_set_up_a_project_with_no_profile(self):
+        _, body = split(read("coordinator"))
+        restart = section(body, "Restart procedure")
+        self.assertIn("If no profile covers this folder, tell the owner and offer to set the project up. After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`", restart)
+        self.assertIn("show them the finished `workflow.toml` and `workflow-rules.md`", restart)
+        self.assertIn("Leave anything that names a protected folder to the owner.", restart)
+
+    def test_the_setup_steps_the_coordinator_follows_keep_their_numbers(self):
+        steps = re.findall(r"(?m)^#+ ([3-5]\. .*)$", (ROOT / "docs" / "setup.md").read_text())
+        self.assertEqual(steps, ["3. Set up each project", "4. Add the Read deny rule by hand", "5. Check"])
+
+    def test_the_coordinator_starts_the_advisor_only_once_it_has_work(self):
+        _, body = split(read("coordinator"))
+        driving = section(body, "Driving sessions")
+        self.assertIn("To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running: `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`.", driving)
+        self.assertIn("Then send it `Run your restart procedure.`", driving)
+
+
 class StartCommandTest(unittest.TestCase):
     def test_every_start_command_passes_effort_high(self):
         # Claude Code 2.1.347 ignores an agent's `effort` frontmatter when it
@@ -162,8 +183,9 @@ class StartCommandTest(unittest.TestCase):
                     found += 1
                     with self.subTest(path=path.name, line=line[:60]):
                         self.assertRegex(line, passes)
-        # docs/setup.md's coordinator and advisor commands, and the coordinator's builder command.
-        self.assertGreaterEqual(found, 3)
+        # docs/setup.md's coordinator and advisor commands, the user guide's
+        # coordinator command, and the coordinator's advisor and builder commands.
+        self.assertGreaterEqual(found, 5)
 
 
 class DoneFileTest(unittest.TestCase):

@@ -32,7 +32,7 @@ The `workflow.toml` keys this file uses: `owner` (the owner's name), `product_re
 
 At the start of every session, and after every compaction:
 
-1. Find your profile, as above.
+1. Find your profile, as above. If no profile covers this folder, tell the owner and offer to set the project up. After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md`: work out what you can from the repo, ask for the rest one question at a time, and show them the finished `workflow.toml` and `workflow-rules.md`. Leave anything that names a protected folder to the owner. Then start this procedure again.
 2. Run `wf-check`. If any line says FAIL, NOT BLOCKED or ERROR, tell the owner and stop.
 3. Read `<product_repo>/<state_dir>/handoff.md`. It holds all task state.
 4. Read the last 15 entries of the decision log (`decision_log`); the newest is at the bottom.
@@ -63,6 +63,8 @@ Drive them with `wf-session` (on your PATH while the plugin is enabled). Put `-b
 - `wf-session busy LABEL`: exit 0 if working, 1 if idle.
 
 End every prompt to a session, answers to its questions included, with: `Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Use a new `<name>` for each prompt, since an old file counts as done. Watch for it with `wf-session wait-for LABEL <product_repo>/<state_dir>/reports/<name>.done`, with the full path and no `~`, never by searching the screen for a done line. If it exits 2, read the screen with `wf-session tail LABEL` before you wait again.
+
+To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running: `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`. Then send it `Run your restart procedure.`
 
 To start a builder:
 

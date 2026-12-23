@@ -101,6 +101,8 @@ Any step that names a protected folder counts as `no_session`, tagged or not.
 
 Sources for these facts: code.claude.com/docs/en/hooks.md (SessionStart, output limits).
 
+**First start in a project.** When no profile covers the folder, the coordinator offers to set the project up. After the owner's yes it follows steps 3 to 5 of `docs/setup.md`, and leaves anything that names a protected folder to the owner. It starts the advisor itself, once the owner has given it work and no advisor session is running.
+
 The generic agents keep everything that is not project-specific: restart procedure, 70% context rule, handoff and decision log rules, one-question-at-a-time with recommendation first, merge rules (only the coordinator merges; owner's word, advisor ready, CI green, `--match-head-commit`, no `--delete-branch`), force-push and rebase rules, worktree per builder, test-first, the review procedure (the advisor mutation-tests every code PR), the prompt-writing procedure, and the names check before every commit when `names_check` is set. The builder deals with the session that sent its prompt (normally the coordinator, which gets the owner's yes before any push), the protected-folder rule ends only when the owner removes the folder's `[[protected]]` entry, and the style rules address the owner by `owner`.
 
 **Templates carry the logging rule.** `handoff.md` holds current state only and is rewritten, never appended; older state moves to a dated `handoff-archive-YYYY-MM-DD.md`. `decisions.md` holds real decisions and the owner's rulings that span tasks (time, context, decision, why), never merges, branch deletions or cleanup. A ruling about one change goes in that commit's body.
