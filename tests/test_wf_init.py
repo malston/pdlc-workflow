@@ -153,13 +153,42 @@ class ProfileTest(WfInitTest):
         self.init_profile()
         self.init_profile()
         for repo in (self.product, self.agents):
-            self.assertEqual(self.exclude_lines(repo).count("/.claude/advisor/"), 1)
+            self.assertEqual(self.exclude_lines(repo).count("/.claude/advisor"), 1)
+
+    def test_git_ignores_the_state_dir_and_a_builder_worktrees_link_to_it(self):
+        # The coordinator links the state folder into each builder worktree. Git
+        # does not count a link as a folder, so a line ending in "/" misses it.
+        self.init_profile()
+        self.assert_git_ignores_the_state_dir_and_its_link()
+
+    def test_a_rerun_fixes_a_project_set_up_with_the_folder_only_line(self):
+        exclude = self.product / ".git" / "info" / "exclude"
+        exclude.write_text("/.claude/advisor/\n")  # what wf-init wrote before
+        self.init_profile()
+        self.assertEqual(exclude.read_text(), "/.claude/advisor/\n/.claude/advisor\n")
+        self.assert_git_ignores_the_state_dir_and_its_link()
+
+    def assert_git_ignores_the_state_dir_and_its_link(self):
+        git(self.product, "commit", "-q", "--allow-empty", "-m", "first")
+        worktree = self.tmp / "builder"
+        git(self.product, "worktree", "add", "-q", "--detach", str(worktree))
+        (worktree / ".claude").mkdir()
+        (worktree / ".claude" / "advisor").symlink_to(self.product / ".claude" / "advisor")
+        for checkout in (self.product, worktree):
+            status = subprocess.run(
+                ["git", "status", "--porcelain", "--untracked-files=all"],
+                cwd=checkout,
+                capture_output=True,
+                text=True,
+                env=clean_env(),
+            )
+            self.assertEqual((status.returncode, status.stdout), (0, ""), checkout)
 
     def test_keeps_the_lines_already_in_an_exclude_file(self):
         exclude = self.product / ".git" / "info" / "exclude"
         exclude.write_text("*.log")  # no final newline
         self.init_profile()
-        self.assertEqual(exclude.read_text(), "*.log\n/.claude/advisor/\n")
+        self.assertEqual(exclude.read_text(), "*.log\n/.claude/advisor\n")
 
     def test_a_rerun_changes_nothing(self):
         self.init_profile()
@@ -182,7 +211,7 @@ class ProfileTest(WfInitTest):
         workflow.write_text(workflow.read_text().replace('".claude/advisor"', '".pm/state"'))
         self.init_profile()
         self.assertTrue((self.product / ".pm" / "state" / "handoff.md").is_file())
-        self.assertIn("/.pm/state/", self.exclude_lines(self.product))
+        self.assertIn("/.pm/state", self.exclude_lines(self.product))
 
     def test_a_rerun_with_other_roots_updates_the_entry(self):
         self.init_profile()
@@ -221,7 +250,7 @@ class ProfileTest(WfInitTest):
         worktree = self.tmp / "product-wt"
         git(self.product, "worktree", "add", "-q", str(worktree))
         self.init_profile(worktree)
-        self.assertIn("/.claude/advisor/", self.exclude_lines(self.product))
+        self.assertIn("/.claude/advisor", self.exclude_lines(self.product))
         self.assertTrue((worktree / ".claude" / "advisor" / "handoff.md").is_file())
 
     def test_a_root_that_is_not_a_git_repo_is_skipped(self):
@@ -321,7 +350,7 @@ class ProfileTest(WfInitTest):
         sub.mkdir(parents=True)
         git(mono, "init", "-q")
         self.init_profile(sub)
-        self.assertIn("/services/prod/.claude/advisor/", self.exclude_lines(mono))
+        self.assertIn("/services/prod/.claude/advisor", self.exclude_lines(mono))
         status = subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=all"], cwd=mono, capture_output=True, text=True, env=clean_env()
         )
@@ -339,7 +368,7 @@ class ProfileTest(WfInitTest):
                 git(mono, "init", "-q")
                 self.init_profile(mono / name)
                 escaped = "".join("\\" + char if char in "\\*?[" else char for char in name)
-                self.assertIn(f"/{escaped}/.claude/advisor/", self.exclude_lines(mono))
+                self.assertIn(f"/{escaped}/.claude/advisor", self.exclude_lines(mono))
                 status = subprocess.run(
                     ["git", "status", "--porcelain", "--untracked-files=all"],
                     cwd=mono,
@@ -363,15 +392,15 @@ class ProfileTest(WfInitTest):
         )
         self.init_profile()
         self.assertTrue((other / ".claude" / "advisor" / "handoff.md").is_file())
-        self.assertIn("/.claude/advisor/", self.exclude_lines(other))
+        self.assertIn("/.claude/advisor", self.exclude_lines(other))
 
     def test_git_variables_from_the_environment_are_ignored(self):
         result = self.run_init(
             "--profile", str(self.profile), "--root", str(self.product), env=self.env(GIT_DIR=str(self.agents / ".git"))
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("/.claude/advisor/", self.exclude_lines(self.product))
-        self.assertFalse((self.agents / ".git" / "info" / "exclude").read_text().count("/.claude/advisor/"))
+        self.assertIn("/.claude/advisor", self.exclude_lines(self.product))
+        self.assertFalse((self.agents / ".git" / "info" / "exclude").read_text().count("/.claude/advisor"))
 
     def test_an_updated_entry_keeps_its_place(self):
         first, last = self.tmp / "first", self.tmp / "last"
@@ -410,7 +439,7 @@ class ProfileTest(WfInitTest):
         self.assertEqual(
             sorted(e["path"] for e in pdlc_profile.read_registry(self.registry)), sorted(str(p) for p in profiles)
         )
-        self.assertEqual(self.exclude_lines(self.product).count("/.claude/advisor/"), 1)
+        self.assertEqual(self.exclude_lines(self.product).count("/.claude/advisor"), 1)
 
     def test_another_broken_entry_is_reported_after_registering(self):
         gone = self.tmp / "gone"
