@@ -9,9 +9,9 @@ A Claude Code plugin for one-developer builds. The owner runs a coordinator sess
 | Path | What it does |
 |---|---|
 | `lib/pdlc_profile.py` | Reads the profile registry and each profile's `workflow.toml`, finds the profile for a folder, and lists every protected entry. The only code that reads these files or writes the registry. |
-| `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder or reads or sets its variable, in any registered profile. Fails closed: any error blocks. |
+| `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder, or expands or assigns its variable (`$VAR`, `VAR=`), in any registered profile. Fails closed: any error blocks. |
 | `hooks/print_rules.py` | SessionStart hook. Prints the session's `workflow-rules.md` into context on startup, resume, clear, compact and fork, so the rules survive `/clear` and compaction. Prints nothing outside a profile. |
-| `hooks/clean_room_guard.py` | PreToolUse hook for a clean-room session, installed in its staging folder by `wf-stage`. Allows reads only inside the folder, writes only to the `--writable` files, and refuses every tool not on its allow list, Bash included. Fails closed: any error blocks. |
+| `hooks/clean_room_guard.py` | PreToolUse hook for a clean-room session, installed in its staging folder by `wf-stage`. Allows reads only inside the folder, writes only to the `--writable` files, and refuses every tool not on its allow list, Bash included. Web fetch and web search are allowed. Fails closed: any error blocks. |
 | `hooks/hooks.json` | Registers `protected_bash_guard.py` and `print_rules.py` with `${CLAUDE_PLUGIN_ROOT}`. The clean-room guard is installed by `wf-stage` instead. |
 | `bin/wf-init` | Sets up a project: creates the profile from `templates/` (never overwriting a file), puts the state files in the product repo, excludes them from git, and registers the profile. Also installs the user-level guard copy and prints its settings entry, and removes a registry entry. Run `bin/wf-init --help`. |
 | `bin/wf-check` | Proves the guard blocks the way Claude Code runs it: pipes `ls <needle>` and `echo $<variable>` for each protected entry through every guard entry in `~/.claude/settings.json`, each kit's `settings.json` (found with `claude-kit kits`, or given with `--settings`) and the plugin's `hooks.json`. Also checks the registry exists, the installed guard copy matches the plugin, each rules file fits the rules hook, no profile still holds a template placeholder such as `owner = "<owner>"`, and every guard entry sets `"onFailure": "block"`. Exit 1 on any failure. Run `bin/wf-check --help`. |
@@ -22,7 +22,7 @@ A Claude Code plugin for one-developer builds. The owner runs a coordinator sess
 
 ## Install and setup
 
-You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, and two tools:
+You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
 - [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. The advisor and the builders start under one.
@@ -77,7 +77,15 @@ Run it again after a plugin update that changes the guard; `wf-check` fails whil
 <pdlc>/bin/wf-init --profile <profile folder> --root <product repo> [--root <folder> ...]
 ```
 
-The profile folder lives outside the product repo, so nothing in it can ship with the product. The first `--root` is the product repo; add any other folder a session for this project starts in. Then fill in every `<...>` placeholder in `workflow.toml` and write the project's hard rules in `workflow-rules.md`, under 9,000 characters. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls"). "Profiles" below has the format; `bin/wf-init --help` has the details.
+The profile folder lives outside the product repo, so nothing in it can ship with the product. The first `--root` is the product repo; add any other folder a session for this project starts in. Then fill in the profile:
+
+1. Fill in every `<...>` placeholder in `workflow.toml`.
+2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
+3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan.
+4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
+5. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
+
+`wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. "Profiles" below has the format; `bin/wf-init --help` has the details.
 
 ### 4. Add the Read deny rule by hand
 
@@ -91,7 +99,7 @@ A plugin cannot ship `permissions.deny`, and the Bash guard sees only command te
 }
 ```
 
-`~/` starts at your home folder, and two leading slashes, `//Users/...`, make an absolute path. Use one of those two forms: a single leading `/` is relative to the settings file's location, so in `~/.claude/settings.json` it means `~/.claude/...` (code.claude.com/docs/en/permissions.md). The rule also covers Edit and Write on that path, but a script can still open the folder, so the agents keep the rule themselves.
+`~/` starts at your home folder, and two leading slashes, `//Users/...`, make an absolute path. Use one of those two forms: a single leading `/` is relative to the settings file's location, so in `~/.claude/settings.json` it means `~/.claude/...` (code.claude.com/docs/en/permissions.md). The rule also covers Edit and Write on that path, but not NotebookEdit, and a script can still open the folder, so the agents keep the rule themselves.
 
 ### 5. Check
 
@@ -99,7 +107,7 @@ A plugin cannot ship `permissions.deny`, and the Bash guard sees only command te
 <pdlc>/bin/wf-check
 ```
 
-It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile names (`kit` in `workflow.toml`, found with `claude-kit kits`) and the plugin's `hooks.json`. A kit no profile names, such as a separate coordinator kit, needs `--settings <file>`. `--settings` replaces the default files, so name every file to check: `~/.claude/settings.json` and each kit's. Every line must say ok or blocked, and it exits 1 on any failure. The coordinator and the advisor run it again at every restart, and a builder before it starts.
+It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile names (`kit` in `workflow.toml`, found with `claude-kit kits`) and the plugin's `hooks.json`. A kit no profile names, such as a separate coordinator kit, needs `--settings <file>`. `--settings` replaces the default files, so name every file to check: `~/.claude/settings.json` and each kit's. It names each guard entry it runs, with the results below it, and ends with `wf-check: all checks passed`. A line that says FAIL, NOT BLOCKED or ERROR is a problem, and it then exits 1. The coordinator and the advisor run it again at every restart, and a builder before it starts.
 
 `wf-check` runs the guard itself, not through Claude Code. So when a profile has a `[[protected]]` entry, also do one live test under each config: start `claude --permission-mode bypassPermissions` in a shell where `CLAUDE_CONFIG_DIR` is not set (`claude-kit <kit> --permission-mode bypassPermissions` for a kit) and ask it to run `ls <needle>`. It passes only when the guard's own message appears, "Refused: this command names a protected folder". Claude declining by itself, or "No such file or directory", does not show that the guard ran.
 
@@ -112,7 +120,7 @@ rex new <prefix>-coordinator -c <product repo> --keep-open --interactive -- clau
 rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
 ```
 
-`--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own (`agents/coordinator.md`, "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH.
+`--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own (`agents/coordinator.md`, "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
 
 Check which Python a session started this way finds:
 
@@ -122,16 +130,41 @@ rex new python-check -c <product repo> --keep-open --interactive -- python3 --ve
 
 It must print 3.11 or later, or the guard refuses every Bash call. An older version means a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. Put the version manager's own launcher in front of the command, for example `-- mise exec -- claude-kit <kit> ...`. End the check with `rex kill python-check`.
 
+### 7. Run the first task
+
+The first time a role starts in a repo, Claude Code may ask whether you trust it. Answer that first. Then nothing happens until you type a message:
+
+1. In each session, type `Run your restart procedure.` Each one runs `wf-check` and tells you where the build stands. The coordinator then waits for you.
+2. Ask the advisor for the first task's prompt. It saves the prompt in the state folder, as `prompts/task-<id>.txt`.
+3. Tell the coordinator to start that task. It starts a builder in a new worktree and sends it the prompt.
+4. When the builder is ready to push, the coordinator asks you. After your yes, the builder opens a PR.
+5. The advisor reviews the PR, and the coordinator sends any fix list back to the builder.
+6. When the advisor reports ready and the checks pass, the coordinator asks you to merge. It merges only after you say so.
+
+The coordinator keeps the current state in `handoff.md`. When its context is nearly full, it updates that file and tells you it needs a restart. End the session, start a new one with step 6's command, and type `Run your restart procedure.` again.
+
 ### Adding another project
 
-The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 6:
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 7:
 
-1. Run `wf-init --profile` for the new repo, fill in `workflow.toml`, and write `workflow-rules.md` (step 3). Point `spec_files` at files the repo has, in priority order: the first one wins. Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
+1. Run `wf-init --profile` for the new repo and fill in its profile (step 3). Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
 3. Run `wf-check` (step 5).
-4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`.
+4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`, and run the first task (step 7).
 
 If a role for the new project starts under a config that is missing the plugin or the guard entry, set that config up first: install the plugin there (step 1), add the guard entry to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules, so a missed one shows up nowhere.
+
+### Removing or moving a project
+
+Unregister a profile folder before you delete or move it:
+
+```sh
+<pdlc>/bin/wf-init --remove <profile folder>
+```
+
+If a registered profile folder is missing, the guard blocks every Bash call in every session that runs it, whatever the project. To fix that, restore the folder, or run the command above from a plain terminal.
+
+`--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct `decision_log` in `workflow.toml` if it pointed into the old one.
 
 ### Upgrades
 
