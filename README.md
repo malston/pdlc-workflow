@@ -57,7 +57,7 @@ Plugin hooks run only where the plugin is enabled, so the protected-folder guard
 <pdlc>/bin/wf-init --install-guard
 ```
 
-It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. If the file has no `"hooks"` key yet, add one next to its other keys:
+It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. The file needs this shape. If `"hooks"` or `"PreToolUse"` is missing, add it next to the keys already there:
 
 ```json
 {
@@ -101,7 +101,7 @@ A plugin cannot ship `permissions.deny`, and the Bash guard sees only command te
 
 It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile names (`kit` in `workflow.toml`, found with `claude-kit kits`) and the plugin's `hooks.json`. A kit no profile names, such as a separate coordinator kit, needs `--settings <file>`. `--settings` replaces the default files, so name every file to check: `~/.claude/settings.json` and each kit's. Every line must say ok or blocked, and it exits 1 on any failure. The coordinator and the advisor run it again at every restart, and a builder before it starts.
 
-`wf-check` runs the guard itself, not through Claude Code. So when a profile has a `[[protected]]` entry, also do one live test under each config: start `claude --permission-mode bypassPermissions` (`claude-kit <kit> --permission-mode bypassPermissions` for a kit) and ask it to run `ls <needle>`. It passes only when the guard's own message appears, "Refused: this command names a protected folder". Claude declining by itself, or "No such file or directory", does not show that the guard ran.
+`wf-check` runs the guard itself, not through Claude Code. So when a profile has a `[[protected]]` entry, also do one live test under each config: start `claude --permission-mode bypassPermissions` in a shell where `CLAUDE_CONFIG_DIR` is not set (`claude-kit <kit> --permission-mode bypassPermissions` for a kit) and ask it to run `ls <needle>`. It passes only when the guard's own message appears, "Refused: this command names a protected folder". Claude declining by itself, or "No such file or directory", does not show that the guard ran.
 
 ### 6. Start each role
 
@@ -124,7 +124,7 @@ It must print 3.11 or later, or the guard refuses every Bash call. An older vers
 
 ### Adding another project
 
-The clone in step 1 is made once per machine. The rest of steps 1 and 2 is done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 6:
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, a new project needs steps 3 to 6:
 
 1. Run `wf-init --profile` for the new repo, fill in `workflow.toml`, and write `workflow-rules.md` (step 3). Point `spec_files` at files the repo has, in priority order: the first one wins. Give it a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it.
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
