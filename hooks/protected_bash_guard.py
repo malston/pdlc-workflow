@@ -11,10 +11,11 @@ mode.
 Rule: every [[protected]] entry in every profile the registry lists (see
 lib/pdlc_profile.py) is checked. A Bash or Monitor call (both run a shell
 command) is refused when its command contains the entry's needle (any
-case), or reads or sets its variable ($VAR, ${VAR}, ${#VAR}, ${!VAR}, VAR=,
-VAR+=). Naming the variable alone, as in `grep -rn VAR src/`,
-is allowed so builders can read the code. Every other call is allowed. It
-does not catch a script that opens the folder by itself; it stops the casual
+case), expands or assigns its variable ($VAR, ${VAR}, ${#VAR}, ${!VAR}, VAR=,
+VAR+=), or prints it (printenv VAR, declare -p VAR, env | grep VAR). Naming
+the variable alone, as in `grep -rn VAR src/`, is allowed so builders can
+read the code. Every other call is allowed. It does not catch a script that
+opens the folder, or looks the variable up, by itself; it stops the casual
 `ls` or `cat`.
 
 Fails closed. Claude Code blocks only on exit 2; any other non-zero exit lets
@@ -53,17 +54,29 @@ except BaseException as error:  # SystemExit included: a guard that cannot load 
     sys.exit(2)
 
 
-def variable_use(name):
-    """Matches reading or setting $name, not naming it alone."""
+# Commands that print variables by name, or print them all into a pipe. The
+# {0,200} keeps the search fast on a long command with many env words.
+PRINTERS = (
+    re.compile(r"\bprintenv\b|\b(?:declare|typeset|export|readonly)\s+(?:-\w+\s+)*-\w*p\b", re.IGNORECASE),
+    re.compile(r"(?<![\w.-])(?:env\b[^\n;|]{0,200}|set\s*)\|", re.IGNORECASE),
+)
+
+
+def uses_variable(name, command):
+    """Whether command expands, assigns or prints $name, not just names it."""
     quoted = re.escape(name)
-    return re.compile(r"\$\{?[#!]?%s\b|\b%s\+?=" % (quoted, quoted), re.IGNORECASE)
+    if re.search(r"\$\{?[#!]?%s\b|\b%s\+?=" % (quoted, quoted), command, re.IGNORECASE):
+        return True
+    named = re.compile(r"\b%s\b" % quoted, re.IGNORECASE)
+    first = [printer.search(command) for printer in PRINTERS]
+    return any(match and named.search(command, match.end()) for match in first)
 
 
 def refusal(entry, command):
     """The refusal message if the command touches this entry, else None."""
     if entry.needle is not None and entry.needle.casefold() in command.casefold():
         what = "contains %r" % entry.needle
-    elif entry.variable is not None and variable_use(entry.variable).search(command):
+    elif entry.variable is not None and uses_variable(entry.variable, command):
         what = "uses $%s" % entry.variable
     else:
         return None
