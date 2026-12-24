@@ -560,6 +560,21 @@ class RefuseAtThePromptTest(unittest.TestCase):
         self.assertIn("You should see a prompt that names the rule. Press Esc to decline it.", setup)
 
 
+class NewProjectTest(unittest.TestCase):
+    def test_setup_starts_with_the_one_command_for_a_new_project(self):
+        text = (ROOT / "docs" / "setup.md").read_text()
+        headings = re.findall(r"(?m)^##+ (.*)$", text)
+        self.assertEqual(headings[0], "New project? Start here")
+        first = text.split("\n## New project? Start here\n")[1].split("\n## ")[0]
+        self.assertEqual(re.findall(r"(?ms)^```sh\n(.*?)^```$", first), ["wf-start --kit <kit>\n"])
+        # GitHub's anchor: lower case, punctuation dropped, spaces as dashes.
+        anchors = [re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings]
+        links = re.findall(r"\]\(#([^)]*)\)", first)
+        self.assertEqual([link[:2] for link in links], ["se", "1-", "2-"])
+        for link in links:
+            self.assertIn(link, anchors)
+
+
 class SafetyTest(unittest.TestCase):
     """Rules whose loss would let a session cross a line the owner holds."""
 

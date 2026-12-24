@@ -2,6 +2,18 @@
 
 How to install pdlc and set up a project. For daily use, see the [user guide](user-guide.md).
 
+## New project? Start here
+
+In the project's folder, run this, with one of your kits in place of `<kit>`. Leave `--kit` out to see their names:
+
+```sh
+wf-start --kit <kit>
+```
+
+It opens the coordinator in Rex, which offers to set the project up and asks you for what it cannot work out ([Set up a project](#set-up-a-project) has the details). If you have not installed pdlc on this computer, or not under that kit, do [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) and [step 2](#2-install-the-user-level-guard) first.
+
+## Who does what
+
 Most of this page is done for you:
 
 | When | Who | What |
