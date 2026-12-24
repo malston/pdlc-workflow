@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 import pdlc_profile  # noqa: E402
+import pdlc_settings  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parent.parent
 TEMPLATES = PLUGIN / "templates"
@@ -53,10 +54,16 @@ Modes (pick one):
       these roots. Holds a lock beside the registry, so runs never overlap.
   --install-guard [--python PATH]
       Copies hooks/protected_bash_guard.py and lib/pdlc_profile.py to
-      $PDLC_HOME/hooks/pdlc/ and prints the PreToolUse entry to add to
-      $PDLC_HOME/settings.json and each kit's settings.json. The entry calls an
-      absolute path to a Python 3.11+ interpreter: PATH if given (a bare name is
-      looked up on PATH), else the one running wf-init. Its version is checked.
+      $PDLC_HOME/hooks/pdlc/. Then checks $PDLC_HOME/settings.json and the
+      settings.json of each kit a registered profile names, as wf-check does. If
+      each has a PreToolUse entry that works, it says nothing needs adding. If
+      not, it prints the entry and names the files to add it to, and the files
+      with an entry to fix. It also prints the entry when it cannot check a file,
+      such as with no registry or no claude-kit, and says why.
+      The entry calls an absolute path to a Python 3.11+ interpreter: PATH if
+      given (a bare name is looked up on PATH), else the one running wf-init. Its
+      version is checked. With --python, an entry that calls another interpreter
+      is one to fix.
       The entry sets onFailure "block", so a guard that cannot start (its
       interpreter removed, say) blocks every call instead of letting it run.
   --remove FOLDER
@@ -311,15 +318,100 @@ def install_guard(python_arg):
     python = find_python(python_arg)
     for folder, name in pdlc_profile.GUARD_FILES:
         install_copy(PLUGIN / folder / name, base / folder / name)
-    command = shlex.join([str(python), str(base / "hooks" / "protected_bash_guard.py")])
+    command = shlex.join([str(python), str(base / "hooks" / pdlc_settings.GUARD_NAME)])
     # onFailure "block": a hook that cannot start (its python removed, say) is otherwise a
     # non-blocking error, and every Bash call would run unguarded.
     hook = {"type": "command", "command": command, "onFailure": "block"}
     entry = {"matcher": "Bash|Monitor", "hooks": [hook]}
     say()
-    say(f'Add this entry to the "PreToolUse" list under "hooks" in {pdlc_profile.pdlc_home() / "settings.json"}')
-    say("and in each kit's settings.json:")
-    say(json.dumps(entry, indent=2))
+    report_settings(json.dumps(entry, indent=2), python if python_arg is not None else None)
+
+
+class Problems(list):
+    """What pdlc_settings.check_guards finds wrong with one settings file."""
+
+    def fail(self, text):
+        self.append(text)
+
+    def entry(self, text):
+        self.running = text
+
+    def call(self, word, call, detail=""):
+        if word != "blocked":
+            self.append(f"{self.running}: {word} {call}{detail}")
+
+
+def settings_to_check():
+    """(settings files, canary calls, what was not checked and why) from the registry.
+
+    Any failure goes in the third, since --install-guard is the fix for a broken setup.
+    """
+    try:
+        registry = pdlc_profile.registry_path()
+        if not os.path.lexists(registry):
+            raise Failure(f"there is no registry at {registry}, so no project names a kit yet")
+        profiles = pdlc_profile.load_registry()
+        calls = pdlc_settings.canary_calls(pdlc_profile.protected_entries(profiles))
+        files, unfound = pdlc_settings.default_files(profiles)
+    except (Failure, pdlc_profile.ProfileError, OSError, ValueError, RecursionError) as exc:
+        return [pdlc_profile.pdlc_home() / "settings.json"], [], [f"any kit's settings.json: {exc}"]
+    return pdlc_settings.distinct(files), calls, [f"the settings.json of {u.kit}: {u.reason}" for u in unfound]
+
+
+def judge(path, calls, python):
+    """("good", "add" or "fix", what to say about it) for the settings file at path.
+
+    It is good when wf-check would pass its guard entry and, if python is given,
+    the entry calls that interpreter.
+    """
+    problems = Problems()
+    try:
+        settings = pdlc_settings.load_settings(path)
+        pdlc_settings.check_guards(problems, settings, calls)
+    except ValueError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return "add", "there is no such file, so create it"
+        reason = str(exc).replace(f"cannot read {path}: ", "cannot read it: ", 1)
+        return "add", f"{reason}. Fix that first, and add the entry only if it is not there."
+    if settings.other_matchers and not settings.guards and not settings.problems:
+        matchers = ", ".join(map(repr, settings.other_matchers))
+        problems.append(f"its guard entry's matcher {matchers} does not cover Bash")
+    elif not problems and python and not all(calls_python(hook["command"], settings.env, python) for hook in settings.guards):
+        problems.append(f"its guard entry does not call {python}")
+    if not problems:
+        return "good", "has the guard entry"
+    has_entry = settings.guards or settings.problems or settings.other_matchers
+    return "fix" if has_entry else "add", "; ".join(p.removeprefix(f"{path}: ") for p in problems)
+
+
+def calls_python(command, env, python):
+    return python in [pdlc_settings.expand(word, env) for word in shlex.split(command)]
+
+
+def report_settings(entry, python):
+    """Say which settings files need the guard entry, and print it unless none does."""
+    files, calls, unchecked = settings_to_check()
+    found = {"good": [], "add": [], "fix": []}
+    say("Settings files checked:")
+    for path in files:
+        verdict, text = judge(path, calls, python)
+        found[verdict].append(str(path))
+        say(f"  {path}: {text}")
+    for what in unchecked:
+        say(f"Not checked: {what}")
+    say("A kit that no registered profile names yet is not in this list. Its settings.json needs the entry too, before a role starts under it.")
+    say()
+    add = found["add"] + (["the settings.json of each kit not checked, if it lacks the entry"] if unchecked else [])
+    if not add and not found["fix"]:
+        say("Nothing needs adding to these files. For a kit that is not listed, copy the guard entry from one of them.")
+        return
+    if found["fix"]:
+        say("Fix the guard entry in " + "\nand in ".join(found["fix"]))
+        say("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.")
+        say()
+    if add:
+        say('Add this entry to the "PreToolUse" list under "hooks" in ' + "\nand in ".join(add) + ":")
+    say(entry)
 
 
 def parse_args(argv):

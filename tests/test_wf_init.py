@@ -68,6 +68,14 @@ class WfInitTest(unittest.TestCase):
             timeout=60,
         )
 
+    def installed(self, home=None):
+        base = (home or self.home / ".claude") / "hooks" / "pdlc"
+        return base / "hooks" / "protected_bash_guard.py", base / "lib" / "pdlc_profile.py"
+
+    def settings_entry(self, result):
+        start = result.stdout.index("\n{") + 1
+        return json.loads(result.stdout[start:])
+
     def init_profile(self, *roots):
         roots = roots or (self.product, self.agents)
         args = ["--profile", str(self.profile)]
@@ -528,14 +536,6 @@ class RemoveTest(WfInitTest):
 
 
 class InstallGuardTest(WfInitTest):
-    def installed(self, home=None):
-        base = (home or self.home / ".claude") / "hooks" / "pdlc"
-        return base / "hooks" / "protected_bash_guard.py", base / "lib" / "pdlc_profile.py"
-
-    def settings_entry(self, result):
-        start = result.stdout.index("\n{") + 1
-        return json.loads(result.stdout[start:])
-
     def fake_python(self, version, folder="bin"):
         path = self.tmp / folder / "python3"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -647,6 +647,292 @@ class InstallGuardTest(WfInitTest):
         self.assertEqual(self.run_init("--install-guard").returncode, 0)
         self.assertEqual(guard.read_bytes(), GUARD.read_bytes())
         self.assertEqual(lib.read_bytes(), LIB.read_bytes())
+
+
+class SettingsLookupTest(WfInitTest):
+    """What --install-guard says about the settings files wf-check checks by default."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.tmp / "tools"
+        self.bin.mkdir()
+        self.kit = self.tmp / "kit"
+        self.kit.mkdir()
+        self.fake_claude_kit(f"testkit\t{self.kit}\t\t\nunused\t{self.tmp / 'unused'}\t\t\n")
+        self.workflow = self.add_profile("project", 'kit = "testkit"\n\n[[protected]]\nneedle = "vault-x"\n')
+        self.user_settings = self.home / ".claude" / "settings.json"
+        self.kit_settings = self.kit / "settings.json"
+        for path in (self.user_settings, self.kit_settings):
+            self.write_settings(path, self.group())
+
+    def env(self, **extra):
+        # Only this folder and the system ones, so a real claude-kit is never found.
+        return {**super().env(PATH=f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"), **extra}
+
+    def write_script(self, path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+        return path
+
+    def fake_claude_kit(self, output, code=0, stderr=""):
+        listing = self.tmp / "kits.out"
+        listing.write_text(output)
+        self.write_script(
+            self.bin / "claude-kit",
+            f'#!/bin/sh\n[ "$1" = kits ] || exit 9\ncat {shlex.quote(str(listing))}\n'
+            f"printf %s {shlex.quote(stderr)} >&2\nexit {code}\n",
+        )
+
+    def add_profile(self, name, workflow):
+        folder = self.tmp / "profiles" / name
+        folder.mkdir(parents=True)
+        (folder / "workflow.toml").write_text(workflow)
+        entries = pdlc_profile.read_registry(self.registry)
+        entries.append({"path": str(folder), "roots": [str(self.tmp / "code" / name)]})
+        pdlc_profile.write_registry(entries, self.registry)
+        return folder / "workflow.toml"
+
+    def group(self, matcher="Bash|Monitor", python=sys.executable, guard=None, **hook):
+        # A hook key set to None is left out.
+        command = shlex.join([str(python), str(guard or self.installed()[0])])
+        hook = {"type": "command", "command": command, "onFailure": "block", **hook}
+        return {"matcher": matcher, "hooks": [{k: v for k, v in hook.items() if v is not None}]}
+
+    def write_settings(self, path, *groups, **others):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"hooks": {"PreToolUse": groups}, **others}))
+
+    def install(self, *args, **env):
+        for path in self.installed():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("old\n")
+        result = self.run_init("--install-guard", *args, env=self.env(**env))
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        for path, source in zip(self.installed(), (GUARD, LIB)):
+            self.assertEqual(path.read_bytes(), source.read_bytes())
+        return result
+
+    def told_to(self, verb, result):
+        """The files the sentence that starts with this verb names, or [] without one."""
+        text = result.stdout[: result.stdout.index("\n{")]
+        sentences = [s for s in text.split("\n\n") if s.startswith(verb)]
+        self.assertLessEqual(len(sentences), 1, text)
+        known = {self.user_settings: "user", self.kit_settings: "kit"}
+        return [name for path, name in known.items() if sentences and f"{path}" in sentences[0]]
+
+    def assert_nothing_to_add(self, result):
+        self.assertIn("\nNothing needs adding to these files. For a kit that is not listed, copy the guard entry from one of them.\n", result.stdout)
+        self.assertNotIn("{", result.stdout)
+
+    def assert_entry(self, result, add=(), fix=(), python=sys.executable):
+        self.assertNotIn("Nothing needs adding", result.stdout)
+        self.assertEqual(self.settings_entry(result), self.group(python=python))
+        self.assertEqual(self.told_to("Add this entry", result), list(add), result.stdout)
+        self.assertEqual(self.told_to("Fix the guard entry", result), list(fix), result.stdout)
+
+    def test_nothing_to_add_when_every_file_has_the_entry(self):
+        result = self.install()
+        self.assert_nothing_to_add(result)
+        for path in (self.user_settings, self.kit_settings):
+            self.assertIn(f"  {path}: has the guard entry\n", result.stdout)
+
+    def test_the_output_says_a_kit_no_profile_names_is_not_covered(self):
+        note = (
+            "A kit that no registered profile names yet is not in this list. "
+            "Its settings.json needs the entry too, before a role starts under it."
+        )
+        result = self.install()
+        self.assertIn(note, result.stdout)
+        self.assertNotIn("unused", result.stdout)
+        self.kit_settings.write_text("{}")
+        self.assertIn(note, self.install().stdout)
+
+    def test_only_the_file_that_lacks_the_entry_is_named_for_adding_it(self):
+        other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}
+        for name, path in (("user", self.user_settings), ("kit", self.kit_settings)):
+            with self.subTest(file=name):
+                self.write_settings(path, other)
+                result = self.install()
+                self.assert_entry(result, add=[name])
+                self.assertIn(f"  {path}: no PreToolUse guard entry for Bash", result.stdout)
+                self.write_settings(path, self.group())
+
+    def test_the_entry_works_once_it_is_added(self):
+        self.kit_settings.write_text("{}")
+        self.write_settings(self.kit_settings, self.settings_entry(self.install()))
+        self.assert_nothing_to_add(self.install())
+
+    def test_an_entry_wf_check_would_fail_is_to_be_fixed_not_added(self):
+        copy = self.tmp / "copy" / "hooks" / "protected_bash_guard.py"
+        copy.parent.mkdir(parents=True)
+        copy.write_text(GUARD.read_text() + "# older\n")
+        cases = {
+            "onFailure is missing": [self.group(onFailure=None)],
+            "matcher 'Edit' does not cover Bash": [self.group(matcher="Edit")],
+            "matcher 'B.*' is a regular expression": [self.group(matcher="B.*")],
+            "has 'async'": [self.group(**{"async": True})],
+            f"{copy} differs from": [self.group(guard=copy)],
+            "NOT BLOCKED ls vault-x (exit 127)": [self.group(python=self.tmp / "gone")],
+            "timeout must be": [self.group(), self.group(timeout=0)],
+        }
+        for reason, groups in cases.items():
+            with self.subTest(reason=reason):
+                self.write_settings(self.kit_settings, *groups)
+                result = self.install()
+                self.assert_entry(result, fix=["kit"])
+                [line] = [line for line in result.stdout.splitlines() if line.startswith(f"  {self.kit_settings}: ")]
+                self.assertIn(reason, line)
+                self.assertIn("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.", result.stdout)
+
+    def test_a_file_with_all_hooks_disabled_does_not_count(self):
+        self.write_settings(self.kit_settings, self.group(), disableAllHooks=True)
+        result = self.install()
+        self.assert_entry(result, fix=["kit"])
+        self.assertIn(f"  {self.kit_settings}: disableAllHooks is set", result.stdout)
+        self.write_settings(self.kit_settings, disableAllHooks=True)
+        result = self.install()
+        self.assert_entry(result, add=["kit"])
+        self.assertIn(f"  {self.kit_settings}: disableAllHooks is set", result.stdout)
+
+    def test_every_problem_in_a_file_is_listed(self):
+        self.write_settings(self.kit_settings, self.group(onFailure=None, timeout=0))
+        result = self.install()
+        self.assertIn("onFailure is missing", result.stdout)
+        self.assertIn("timeout must be", result.stdout)
+
+    def test_a_second_entry_for_another_tool_does_no_harm(self):
+        self.write_settings(self.kit_settings, self.group(matcher="Edit"), self.group())
+        self.assert_nothing_to_add(self.install())
+
+    def test_an_entry_whose_env_hides_the_registry_does_not_count(self):
+        self.write_settings(self.kit_settings, self.group(), env={"PDLC_REGISTRY": str(self.tmp / "none.toml")})
+        result = self.install()
+        self.assert_entry(result, fix=["kit"])
+        self.assertIn("NOT BLOCKED ls vault-x (exit 0)", result.stdout)
+
+    def test_a_missing_file_lacks_the_entry(self):
+        self.kit_settings.unlink()
+        result = self.install()
+        self.assert_entry(result, add=["kit"])
+        self.assertIn(f"  {self.kit_settings}: there is no such file, so create it\n", result.stdout)
+
+    def test_a_file_that_cannot_be_read_lacks_the_entry(self):
+        def fifo():
+            self.kit_settings.unlink()
+            os.mkfifo(self.kit_settings)
+
+        cases = {
+            "Expecting": lambda: self.kit_settings.write_text("{"),
+            "'utf-8' codec": lambda: self.kit_settings.write_bytes(b"\xff"),
+            "cannot read it: ": lambda: self.kit_settings.write_text("[" * 100000),
+            '"hooks" is not an object': lambda: self.kit_settings.write_text('{"hooks": 5}'),
+            "embedded null": lambda: self.write_settings(self.kit_settings, self.group(guard="/a\0/protected_bash_guard.py")),
+            "not a regular file": fifo,
+        }
+        for reason, break_file in cases.items():
+            with self.subTest(reason=reason):
+                break_file()
+                result = self.install()
+                self.assert_entry(result, add=["kit"])
+                [line] = [line for line in result.stdout.splitlines() if line.startswith(f"  {self.kit_settings}: ")]
+                self.assertIn(reason, line)
+                self.assertIn("Fix that first, and add the entry only if it is not there.", line)
+
+    def test_files_to_add_to_and_files_to_fix_are_kept_apart(self):
+        self.write_settings(self.user_settings, self.group(onFailure=None))
+        self.kit_settings.write_text("{}")
+        self.assert_entry(self.install(), add=["kit"], fix=["user"])
+
+    def test_two_files_that_lack_the_entry_are_both_named(self):
+        self.user_settings.unlink()
+        self.kit_settings.unlink()
+        self.assert_entry(self.install(), add=["user", "kit"])
+
+    def test_a_kit_that_uses_pdlc_home_is_checked_once(self):
+        self.fake_claude_kit(f"testkit\t{self.home / '.claude'}\t\t\n")
+        result = self.install()
+        self.assert_nothing_to_add(result)
+        self.assertEqual(result.stdout.count("has the guard entry"), 1)
+
+    def assert_not_checked(self, result, which, *reasons):
+        """The entry is printed though the files it could check have it, with what it could not check."""
+        self.assert_entry(result)
+        self.assertIn(f"  {self.user_settings}: has the guard entry\n", result.stdout)
+        [line] = [line for line in result.stdout.splitlines() if line.startswith("Not checked: ")]
+        self.assertTrue(line.startswith(f"Not checked: {which}: "), line)
+        for reason in reasons:
+            self.assertIn(reason, line)
+        self.assertIn("Add this entry", result.stdout)
+        self.assertIn("in the settings.json of each kit not checked, if it lacks the entry:", result.stdout)
+
+    def test_no_registry_still_installs_and_prints_the_entry(self):
+        self.registry.unlink()
+        self.assert_not_checked(self.install(), "any kit's settings.json", f"there is no registry at {self.registry}")
+
+    def test_a_broken_registry_still_installs_and_prints_the_entry(self):
+        cases = {
+            "cannot parse": lambda: self.registry.write_text("not toml"),
+            "recursion": lambda: self.registry.write_text("a = " + "[" * 100000),
+            "cannot read": lambda: (self.registry.unlink(), self.registry.symlink_to(self.tmp / "nowhere")),
+        }
+        for reason, break_registry in cases.items():
+            with self.subTest(reason=reason):
+                break_registry()
+                self.assert_not_checked(self.install(), "any kit's settings.json", reason)
+
+    def test_a_relative_registry_path_still_installs_and_prints_the_entry(self):
+        result = self.install(PDLC_REGISTRY="relative.toml")
+        self.assert_not_checked(result, "any kit's settings.json", "PDLC_REGISTRY")
+
+    def test_a_broken_profile_still_installs_and_prints_the_entry(self):
+        for workflow in ("not toml", "kit = 5\n", 'kit = "testkit"\nprotected = 5\n'):
+            with self.subTest(workflow=workflow):
+                self.workflow.write_text(workflow)
+                self.assert_not_checked(self.install(), "any kit's settings.json", str(self.workflow))
+        shutil.rmtree(self.workflow.parent)
+        self.assert_not_checked(self.install(), "any kit's settings.json", f"{self.workflow.parent} is missing")
+
+    def test_no_claude_kit_still_installs_and_prints_the_entry(self):
+        (self.bin / "claude-kit").unlink()
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "claude-kit is not on PATH")
+
+    def test_a_failing_claude_kit_still_installs_and_prints_the_entry(self):
+        self.fake_claude_kit("", code=2, stderr="no kits defined")
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "no kits defined")
+
+    def test_every_kit_that_cannot_be_found_is_named_and_the_others_are_checked(self):
+        self.add_profile("two", 'kit = "lost"\n')
+        self.add_profile("three", 'kit = "gone"\n')
+        result = self.install()
+        self.assert_entry(result)
+        self.assertIn(f"  {self.kit_settings}: has the guard entry\n", result.stdout)
+        for kit in ("lost", "gone"):
+            self.assertIn(f"Not checked: the settings.json of kit {kit}: ", result.stdout)
+        self.assertNotIn("--settings", result.stdout)
+
+    def test_no_claude_kit_is_no_problem_when_no_profile_names_a_kit(self):
+        (self.bin / "claude-kit").unlink()
+        self.workflow.write_text('kit = "<kit>"\n')
+        result = self.install()
+        self.assert_nothing_to_add(result)
+        self.assertNotIn(str(self.kit_settings), result.stdout)
+
+    def test_python_prints_the_entry_for_a_file_that_calls_another_one(self):
+        python = self.write_script(self.tmp / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        self.write_settings(self.kit_settings, self.group(python=python))
+        result = self.install("--python", str(python))
+        self.assert_entry(result, fix=["user"], python=python)
+        self.assertIn(f"  {self.user_settings}: its guard entry does not call {python}\n", result.stdout)
+        self.write_settings(self.user_settings, self.group(python=python))
+        self.assert_nothing_to_add(self.install("--python", str(python)))
+        # Without --python, any interpreter that works will do.
+        self.assert_nothing_to_add(self.install())
+
+    def test_python_looks_at_every_guard_entry_in_a_file(self):
+        python = self.write_script(self.tmp / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        self.write_settings(self.user_settings, self.group(python=python))
+        self.write_settings(self.kit_settings, self.group(python=python), self.group())
+        self.assert_entry(self.install("--python", str(python)), fix=["kit"], python=python)
 
 
 class CommandLineTest(WfInitTest):

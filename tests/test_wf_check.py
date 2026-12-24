@@ -357,6 +357,7 @@ class SettingsEntryTest(WfCheckTest):
         self.assert_passes(self.run_check())
 
     def test_the_entry_wf_init_prints_passes_as_printed(self):
+        self.user_settings.unlink()  # wf-init prints the entry only when a file lacks it
         result = subprocess.run(
             [sys.executable, str(WF_INIT), "--install-guard", "--python", sys.executable],
             capture_output=True,
