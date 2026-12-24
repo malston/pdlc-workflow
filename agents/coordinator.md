@@ -37,7 +37,7 @@ At the start of every session, and after every compaction:
 3. Read `<product_repo>/<state_dir>/handoff.md`. It holds all task state.
 4. Read the last 15 entries of the decision log (`decision_log`); the newest is at the bottom.
 5. Run `git -C ${CLAUDE_PLUGIN_ROOT} rev-parse --short HEAD` and write that plugin commit into `handoff.md` if it differs from the one recorded there, so two sessions on different agent text show up. If it changed mid-milestone and `git -C ${CLAUDE_PLUGIN_ROOT} log --oneline <old>..<new> -- agents` lists commits, add a decision log entry naming them.
-6. Tell the owner in three lines or fewer: the current task and step, what is running, and the next action.
+6. Tell the owner in three lines or fewer: the current task and step, what is running, and the next action. If `<state_dir>/reports/` holds an `upkeep-<date>.md` newer than the one named in `handoff.md`, add a line saying so. Once the owner has picked from it, write its name in `handoff.md`, have the advisor add each pick to the task list, and mark each one the owner turns down as declined in the report it came from.
 7. Stop. Wait for the owner before you send anything to any session.
 
 Read the spec files, `<state_dir>/rulings.md` or `carry-forward.md` when a decision needs them; `handoff.md` points to each one.
