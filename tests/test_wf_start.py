@@ -50,8 +50,10 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
 """
 
-APP = {"client_id": "client:app", "info": {"kind": "app"}}
-CLI = {"client_id": "client:cli", "info": {"kind": "cli"}}
+# As Rex 1.0.1 lists them: an app on this machine connects over a unix socket.
+APP = {"client_id": "client:app", "info": {"kind": "app"}, "principal": {"transport": "unix"}}
+PHONE = {"client_id": "client:phone", "info": {"kind": "app"}, "principal": {"transport": "tailscale"}}
+CLI = {"client_id": "client:cli", "info": {"kind": "cli"}, "principal": {"transport": "unix"}}
 FIRST_MESSAGE = "Run your restart procedure."
 
 
@@ -544,14 +546,28 @@ class WfStartTest(unittest.TestCase):
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
     def test_says_where_to_go_when_it_cannot_switch_the_app(self):
-        for clients in ([CLI], [APP, {**APP, "client_id": "client:two"}]):
-            with self.subTest(clients=len(clients)):
+        no_principal = {"client_id": "client:old", "info": {"kind": "app"}}
+        for clients in ([CLI], [PHONE], [no_principal], [APP, {**APP, "client_id": "client:two"}]):
+            with self.subTest(clients=[c["client_id"] for c in clients]):
                 self.log.unlink(missing_ok=True)
                 self.set_clients(*clients)
                 result = self.start("coderay")
                 self.assert_ok(result)
                 self.assertEqual(self.calls("rex", "-C"), [])
                 self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_switches_the_app_on_this_machine_and_leaves_a_phone_alone(self):
+        for clients in ([APP, PHONE], [PHONE, APP]):
+            with self.subTest(clients=[c["client_id"] for c in clients]):
+                self.log.unlink(missing_ok=True)
+                self.set_clients(*clients)
+                result = self.start("coderay")
+                self.assert_ok(result)
+                self.assertEqual(
+                    self.calls("rex", "-C"),
+                    [["rex", "-C", "client:app", "do", "session.select", "session_id=session:new"]],
+                )
+                self.assertNotIn("Go to", result.stdout)
 
     def test_a_failed_switch_is_not_a_failed_start(self):
         result = self.start("coderay", FAKE_REX_FAIL="session.select")

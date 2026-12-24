@@ -220,8 +220,12 @@ def check_kit(kit, source):
 def go_to(session, label):
     """Show the session in the Rex app, or say where to go if that cannot be done."""
     try:
-        clients = rex_list("client")
-        apps = [c["client_id"] for c in clients if (c.get("info") or {}).get("kind") == "app"]
+        # An app on this machine connects over a unix socket; a phone or another Mac does not.
+        apps = [
+            c["client_id"]
+            for c in rex_list("client")
+            if (c.get("info") or {}).get("kind") == "app" and (c.get("principal") or {}).get("transport") == "unix"
+        ]
         if len(apps) == 1:
             rex("-C", apps[0], "do", "session.select", f"session_id={session}")
             return
