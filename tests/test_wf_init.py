@@ -782,6 +782,7 @@ class SettingsLookupTest(WfInitTest):
                 self.assert_entry(result, fix=["kit"])
                 [line] = [line for line in result.stdout.splitlines() if line.startswith(f"  {self.kit_settings}: ")]
                 self.assertIn(reason, line)
+                self.assertNotIn("Add this entry", result.stdout)
                 self.assertIn("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.", result.stdout)
 
     def test_a_file_with_all_hooks_disabled_does_not_count(self):
@@ -900,6 +901,10 @@ class SettingsLookupTest(WfInitTest):
         self.fake_claude_kit("", code=2, stderr="no kits defined")
         self.assert_not_checked(self.install(), "the settings.json of kit testkit", "no kits defined")
 
+    def test_a_claude_kit_that_cannot_start_still_installs_and_prints_the_entry(self):
+        self.write_script(self.bin / "claude-kit", f"#!{self.tmp / 'gone'}\n")
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "cannot run `claude-kit kits`")
+
     def test_every_kit_that_cannot_be_found_is_named_and_the_others_are_checked(self):
         self.add_profile("two", 'kit = "lost"\n')
         self.add_profile("three", 'kit = "gone"\n')
@@ -927,6 +932,12 @@ class SettingsLookupTest(WfInitTest):
         self.assert_nothing_to_add(self.install("--python", str(python)))
         # Without --python, any interpreter that works will do.
         self.assert_nothing_to_add(self.install())
+
+    def test_python_with_an_entry_the_shell_cannot_split(self):
+        self.write_settings(self.kit_settings, self.group(command=f"{sys.executable} '{self.installed()[0]}"))
+        result = self.install("--python", sys.executable)
+        self.assert_entry(result, fix=["kit"])
+        self.assertIn("cannot find the protected_bash_guard.py it runs", result.stdout)
 
     def test_python_looks_at_every_guard_entry_in_a_file(self):
         python = self.write_script(self.tmp / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')

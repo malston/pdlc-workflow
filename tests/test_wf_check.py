@@ -337,6 +337,13 @@ class SettingsEntryTest(WfCheckTest):
         self.assert_fails(result, f"FAIL     {self.kit_settings}: disableAllHooks is set")
         self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 2)
 
+    def test_the_plugin_hook_does_not_run_under_the_env_of_a_file_with_hooks_disabled(self):
+        settings = json.loads(self.kit_settings.read_text())
+        self.kit_settings.write_text(json.dumps({**settings, "disableAllHooks": True, "env": {"KIT_ONLY": "1"}}))
+        result = self.run_check()
+        self.assert_fails(result, f"FAIL     {self.kit_settings}: disableAllHooks is set")
+        self.assertNotIn(f"with the env of {self.kit_settings}", result.stdout)
+
     def test_disable_all_hooks_false_passes(self):
         settings = json.loads(self.kit_settings.read_text())
         settings["disableAllHooks"] = False
