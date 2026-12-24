@@ -46,13 +46,13 @@ It opens the coordinator in Rex, takes you there, and types the first message fo
 
 If the coordinator is still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
-To open it somewhere else, add one of these:
+Inside Rex, you can add one of these to open it somewhere else:
 
 | Add | Where it opens |
 |---|---|
 | `--window` | A new tab in this Rex session |
 | `--split right` | Beside this one. `left`, `above` and `below` work too |
-| `--here` | In the terminal you're in |
+| `--here` | In the terminal you're in. This also names the Rex session after your project |
 
 **First time in this project?** Go to its folder and say which kit to use: `wf-start --kit addy`. A kit is a named set of Claude Code settings. Use one that pdlc is installed in; `claude-kit kits` lists yours. Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
@@ -76,7 +76,7 @@ Before you say yes to a merge, you can ask the coordinator:
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run `wf-start --here`.
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run `wf-start coderay --here`, with your own project's name.
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
 - **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 

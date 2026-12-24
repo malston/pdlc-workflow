@@ -31,7 +31,8 @@ if args[:2] == ["session", "ls"]:
 elif args[:2] == ["client", "ls"]:
     print(Path(os.environ["FAKE_REX_CLIENTS"]).read_text())
 elif args[0] == "whoami":
-    print(json.dumps({{"session_id": "session:me"}}))
+    # The real rex leaves session_id out when REX_BLOCK names a block that is gone.
+    print(json.dumps({{"session_id": "session:me"}} if os.environ["REX_BLOCK"] == "block:mine" else {{"pid": 1}}))
 elif args[0] == "new":
     print(json.dumps({{"session_id": "session:new", "initial_windows": [{{"window_id": "window:1", "block_ids": ["block:new"]}}]}}))
 elif args[:2] == ["window", "new"]:
@@ -42,6 +43,9 @@ elif args[0] == "split":
 
 FAKE_KIT = f"""#!{sys.executable}
 import json, os, sys
+if sys.argv[1:] == ["kits"]:
+    print("main\\t/home/.claude\\t\\tc\\naddy\\t/home/.claude-addy\\t\\tcadd")
+    sys.exit(os.environ.get("FAKE_KITS_FAIL"))
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
 """
@@ -65,7 +69,7 @@ class WfStartTest(unittest.TestCase):
         self.sessions = self.tmp / "sessions.json"
         self.set_sessions(("other", "session:other"))
         self.clients = self.tmp / "clients.json"
-        self.clients.write_text(json.dumps([{"client_id": "client:none"}, APP, CLI]))
+        self.set_clients({"client_id": "client:none"}, APP, CLI)
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "HOME": str(self.tmp),
@@ -81,8 +85,10 @@ class WfStartTest(unittest.TestCase):
         (self.bin / name).chmod(0o755)
 
     def set_sessions(self, *pairs):
-        # The real rex wraps this list, but prints the client list bare.
         self.sessions.write_text(json.dumps({"sessions": [{"label": label, "session_id": sid} for label, sid in pairs]}))
+
+    def set_clients(self, *clients):
+        self.clients.write_text(json.dumps({"clients": clients}))
 
     def add_project(self, folder, prefix=None, kit="addy", profile=None):
         repo = self.tmp / "code" / folder
@@ -212,7 +218,61 @@ class WfStartTest(unittest.TestCase):
         (self.tmp / "code" / "coderay").rmdir()
         self.assert_refused(self.start("coderay"), "product_repo", "code/coderay")
 
+    def test_product_repo_comes_before_the_first_root_and_may_start_with_a_tilde(self):
+        real = self.tmp / "elsewhere"
+        real.mkdir()
+        workflow = self.tmp / "profiles" / "coderay" / "workflow.toml"
+        workflow.write_text('product_repo = "~/elsewhere"\nkit = "addy"\nsession_prefix = "coderay"\n')
+        self.assert_ok(self.start("coderay"))
+        self.assertEqual(self.calls("rex", "new")[0][4], str(real))
+
+    def test_a_product_repo_that_is_not_a_full_path_is_refused(self):
+        workflow = self.tmp / "profiles" / "coderay" / "workflow.toml"
+        for repo in ("code/coderay", "~nosuchuser/x"):
+            with self.subTest(repo=repo):
+                workflow.write_text(f'product_repo = "{repo}"\nkit = "addy"\nsession_prefix = "coderay"\n')
+                self.assert_refused(self.start("coderay"), "product_repo", repo)
+
+    def test_a_path_with_an_unknown_user_is_refused(self):
+        self.assert_refused(self.start("~nosuchuser/x"), "~nosuchuser/x")
+
+    def test_a_session_prefix_that_reads_as_an_option_is_refused(self):
+        self.add_project("odd", prefix="-x")
+        self.assert_refused(self.start("odd"), "session_prefix", "-x")
+
+    def test_inside_a_profile_folder_uses_that_profile(self):
+        # Projects can share a second root, such as the repo that holds their profiles.
+        shared = self.tmp / "profiles"
+        self.add_project("beta")
+        self.registry.write_text(self.registry.read_text().replace('"]', f'", {json.dumps(str(shared))}]'))
+        self.assert_ok(self.start(cwd=shared / "beta"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        self.assert_refused(self.start(cwd=shared), "more than one project", "code/coderay", "code/beta")
+
     # A project that is not set up yet
+
+    def test_a_new_folder_with_a_registered_projects_name_is_refused(self):
+        moved = self.tmp / "moved" / "coderay"
+        moved.mkdir(parents=True)
+        self.assert_refused(self.start("--kit", "addy", cwd=moved), "coderay", "code/coderay", "docs/setup.md")
+
+    def test_a_new_project_works_without_git(self):
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        self.assert_ok(self.start("--kit", "addy", cwd=new, PATH=str(self.bin)))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], ["recipes-coordinator", "-c", str(new)])
+
+    def test_an_unknown_kit_is_refused_and_lists_the_known_ones(self):
+        self.assert_refused(self.start("coderay", "--kit", "ady"), "ady", "main, addy")
+
+    def test_a_failed_kit_list_is_reported(self):
+        self.assert_refused(self.start("coderay", FAKE_KITS_FAIL="no kits.conf"), "claude-kit kits", "no kits.conf")
+
+    def test_a_half_filled_profile_is_named_after_its_repo_not_its_profile_folder(self):
+        self.add_project("half", prefix="<prefix>", kit="<kit>", profile="half-profile")
+        self.assert_ok(self.start("half", "--kit", "addy"))
+        self.assert_typed("session:new", "block:new", self.command("half"))
 
     def test_a_new_project_needs_a_kit_and_is_named_after_its_folder(self):
         new = self.tmp / "code" / "recipes"
@@ -270,9 +330,17 @@ class WfStartTest(unittest.TestCase):
                 )
                 self.assert_typed("session:me", "block:split", self.command())
 
-    def test_window_and_split_need_a_rex_terminal(self):
-        self.assert_refused(self.start("coderay", "--window"), "inside Rex")
-        self.assert_refused(self.start("coderay", "--split", "right"), "inside Rex")
+    def test_window_split_and_here_need_a_live_rex_terminal(self):
+        # Outside Rex, --here would run a coordinator with no session to name,
+        # so the next wf-start would start a second one.
+        for flags in (["--window"], ["--split", "right"], ["--here"]):
+            with self.subTest(flags=flags):
+                self.assert_refused(self.start("coderay", *flags), "inside Rex")
+                self.assert_refused(self.start("coderay", *flags, REX_BLOCK="block:gone"), "inside Rex")
+
+    def test_a_new_session_does_not_need_a_live_rex_terminal(self):
+        self.assert_ok(self.start("coderay", REX_BLOCK="block:gone"))
+        self.assertEqual(len(self.calls("rex", "new")), 1)
 
     def test_here_renames_this_session_and_runs_the_command_in_the_project(self):
         self.assert_ok(self.start("coderay", "--here", in_rex=True))
@@ -289,9 +357,19 @@ class WfStartTest(unittest.TestCase):
         self.assert_ok(self.start("coderay", "--here", in_rex=True))
         self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
 
-    def test_here_works_outside_rex(self):
-        self.assert_ok(self.start("coderay", "--here"))
-        self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+    def test_here_keeps_the_name_of_another_roles_session(self):
+        for label in ("alpha-coordinator", "coderay-advisor", "alpha-build-task-7"):
+            with self.subTest(label=label):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((label, "session:me"))
+                self.assert_ok(self.start("coderay", "--here", in_rex=True))
+                self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
+    def test_here_changes_nothing_when_it_cannot_enter_the_folder(self):
+        repo = self.tmp / "code" / "coderay"
+        repo.chmod(0o000)
+        self.addCleanup(repo.chmod, 0o755)
+        self.assert_refused(self.start("coderay", "--here", in_rex=True), "code/coderay")
 
     def test_only_one_place_at_a_time(self):
         result = self.start("coderay", "--here", "--window", in_rex=True)
@@ -312,18 +390,46 @@ class WfStartTest(unittest.TestCase):
                     self.changes(), [["rex", "-C", "client:app", "do", "session.select", "session_id=session:open"]]
                 )
                 self.assertIn("already open", result.stdout)
-                self.assertIn("wf-start --here", result.stdout)
+                self.assertIn("`wf-start coderay --here`", result.stdout)
 
-    def test_reads_a_bare_session_list_too(self):
-        self.sessions.write_text(json.dumps([{"label": "coderay-coordinator", "session_id": "session:open"}]))
-        result = self.start("coderay")
+    def test_only_the_exact_name_counts_as_open(self):
+        self.set_sessions(("coderay-coordinator-old", "session:a"), ("my-coderay-coordinator", "session:b"))
+        self.assert_ok(self.start("coderay"))
+        self.assertEqual(len(self.calls("rex", "new")), 1)
+
+    def test_a_session_named_before_setup_chose_another_prefix_counts_as_open(self):
+        # A project's first session is named after its folder. The prefix is
+        # chosen during setup, and the coordinator never renames its session.
+        self.add_project("homelab", prefix="holocron")
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        result = self.start("holocron")
         self.assert_ok(result)
-        self.assertIn("already open", result.stdout)
+        self.assertIn("homelab-coordinator is already open", result.stdout)
+        self.assertEqual(self.calls("rex", "new"), [])
+        self.assertEqual(self.calls("rex", "-C")[0][-1], "session_id=session:open")
+
+    def test_another_projects_session_with_this_folders_name_does_not_count(self):
+        self.add_project("shared", prefix="mine")
+        self.add_project("elsewhere", prefix="shared")
+        self.set_sessions(("shared-coordinator", "session:open"))
+        self.assert_ok(self.start("mine"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "mine-coordinator")
+
+    def test_a_dry_run_does_not_switch_to_an_open_session(self):
+        self.set_sessions(("coderay-coordinator", "session:open"))
+        self.assert_ok(self.start("coderay", "--dry-run"))
+        self.assertEqual(self.changes(), [])
+
+    def test_the_way_to_start_again_repeats_what_the_profile_does_not_know(self):
+        new = self.tmp / "code" / "my recipes"
+        new.mkdir()
+        self.set_sessions(("coderay-coordinator", "session:a"), ("my recipes-coordinator", "session:b"))
+        self.assertIn("`wf-start coderay --here --kit main`", self.start("coderay", "--kit", "main").stdout)
+        self.assertIn(f"`wf-start '{new}' --here --kit addy`", self.start("--kit", "addy", cwd=new).stdout)
 
     def test_here_refuses_when_another_session_is_the_coordinator(self):
         self.set_sessions(("coderay-coordinator", "session:open"))
         self.assert_refused(self.start("coderay", "--here", in_rex=True), "already open")
-        self.assert_refused(self.start("coderay", "--here"), "already open")
 
     # The first message
 
@@ -350,7 +456,7 @@ class WfStartTest(unittest.TestCase):
         for clients in ([CLI], [APP, {**APP, "client_id": "client:two"}]):
             with self.subTest(clients=len(clients)):
                 self.log.unlink(missing_ok=True)
-                self.clients.write_text(json.dumps(clients))
+                self.set_clients(*clients)
                 result = self.start("coderay")
                 self.assert_ok(result)
                 self.assertEqual(self.calls("rex", "-C"), [])
@@ -375,6 +481,14 @@ class WfStartTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("wf-start: rex new failed: Error: fake failure", result.stderr)
         self.assertEqual(self.calls("rex", "send"), [])
+
+    def test_a_command_that_could_not_be_typed_says_how_to_try_again(self):
+        result = self.start("coderay", FAKE_REX_FAIL="send -s")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rex kill coderay-coordinator", result.stderr)
+        result = self.start("coderay", "--window", in_rex=True, FAKE_REX_FAIL="send -s")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("rex kill", result.stderr)
 
     def test_unreadable_rex_output_is_one_line_not_a_traceback(self):
         self.sessions.write_text("not json")

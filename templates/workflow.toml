@@ -7,7 +7,7 @@ product_repo = $product_repo
 spec_files = ["SPEC.md", "tasks/todo.md", "tasks/plan.md"]   # files in product_repo; the first one wins
 state_dir = ".claude/advisor"          # in product_repo: handoff.md, carry-forward.md, rulings.md, prompts/, reports/
 decision_log = $decision_log
-kit = "<kit>"                          # builders start with claude-kit <kit>
+kit = "<kit>"                          # wf-start, the advisor and the builders use claude-kit <kit>
 session_prefix = "<prefix>"            # Rex labels: <prefix>-advisor, <prefix>-build-task-<id>
 
 [commands]                             # "" means the project has none
