@@ -62,7 +62,7 @@ Check your context with `/context`. When the window is 70% full, start no new st
 
 # Driving sessions
 
-Sessions run in Rex. List them with `rex session ls --json`. Labels are `<session_prefix>-advisor` and `<session_prefix>-build-task-<id>`. Never kill your own session: its id matches `$REX_SESSION`. Never rename any session, your own included.
+Sessions run in Rex. List them with `rex session ls --json`. Labels are `<session_prefix>-advisor` and `<session_prefix>-build-task-<id>`. Never kill your own session: its id is the `session_id` that `rex whoami --json` prints. If it prints none, kill no session until you know which one is yours. Never rename any session, your own included.
 
 Drive them with `wf-session` (on your PATH while the plugin is enabled). Put `-b BLOCK` before the command to pick a terminal block.
 
