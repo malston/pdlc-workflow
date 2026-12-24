@@ -255,6 +255,14 @@ class NotBlockedTest(WfCheckTest):
         self.assertIn("can't open file", result.stdout)
         self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 2)
 
+    def test_a_refusal_with_another_exit_code_is_not_blocked(self):
+        # Claude Code blocks on exit 2, whatever the hook says.
+        for code in (0, 1):
+            with self.subTest(code=code):
+                command = f"echo 'Refused: this command names a protected folder' >&2; exit {code}; {self.guard_command}"
+                self.write_settings(self.kit_settings, [self.guard_group(command)])
+                self.assert_fails(self.run_check(), outcome("NOT BLOCKED", LS_CALL) + f" (exit {code})")
+
     def test_a_guard_that_hits_a_broken_registry_is_an_error(self):
         broken = self.tmp / "broken.toml"
         broken.write_text("not toml [")
