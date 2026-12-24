@@ -50,10 +50,24 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
 """
 
-# As Rex 1.0.1 lists them: an app on this machine connects over a unix socket.
-APP = {"client_id": "client:app", "info": {"kind": "app"}, "principal": {"transport": "unix"}}
+FAKE_PS = f"""#!{sys.executable}
+import json, os, sys
+if os.environ.get("FAKE_PS_FAIL"):
+    sys.exit("ps: fake failure")
+assert sys.argv[1:4] == ["-o", "comm=", "-p"], sys.argv
+found = json.loads(os.environ["FAKE_PS"]).get(sys.argv[4])
+print(found) if found else sys.exit(1)
+"""
+
+# As Rex 1.0.1 lists them. The Mac app opens a second client with no info, and
+# an app on another Mac, connected over ssh, shows the unix transport as well.
+REX_APP = "/Applications/Rex.app/Contents/MacOS/Rex"
+PROCESSES = {"11": REX_APP, "12": REX_APP, "21": "sshd-session: someone", "31": "rex"}
+APP = {"client_id": "client:app", "info": {"kind": "app"}, "principal": {"transport": "unix", "pid": 11}}
+NO_INFO = {"client_id": "client:none", "principal": {"transport": "unix", "pid": 11}}
+SSH_MAC = {"client_id": "client:ssh", "info": {"kind": "app"}, "principal": {"transport": "unix", "pid": 21}}
 PHONE = {"client_id": "client:phone", "info": {"kind": "app"}, "principal": {"transport": "tailscale"}}
-CLI = {"client_id": "client:cli", "info": {"kind": "cli"}, "principal": {"transport": "unix"}}
+CLI = {"client_id": "client:cli", "info": {"kind": "cli"}, "principal": {"transport": "unix", "pid": 31}}
 FIRST_MESSAGE = "Run your restart procedure."
 
 
@@ -66,12 +80,13 @@ class WfStartTest(unittest.TestCase):
         self.bin.mkdir()
         self.write_tool("rex", FAKE_REX)
         self.write_tool("claude-kit", FAKE_KIT)
+        self.write_tool("ps", FAKE_PS)
         self.log = self.tmp / "calls.log"
         self.registry = self.tmp / "profiles.toml"
         self.sessions = self.tmp / "sessions.json"
         self.set_sessions(("other", "session:other"))
         self.clients = self.tmp / "clients.json"
-        self.set_clients({"client_id": "client:none"}, APP, CLI)
+        self.set_clients(NO_INFO, APP, CLI)
         self.env = {
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "HOME": str(self.tmp),
@@ -79,6 +94,7 @@ class WfStartTest(unittest.TestCase):
             "FAKE_LOG": str(self.log),
             "FAKE_REX_SESSIONS": str(self.sessions),
             "FAKE_REX_CLIENTS": str(self.clients),
+            "FAKE_PS": json.dumps(PROCESSES),
         }
         self.add_project("coderay")
 
@@ -547,7 +563,9 @@ class WfStartTest(unittest.TestCase):
 
     def test_says_where_to_go_when_it_cannot_switch_the_app(self):
         no_principal = {"client_id": "client:old", "info": {"kind": "app"}}
-        for clients in ([CLI], [PHONE], [no_principal], [APP, {**APP, "client_id": "client:two"}]):
+        gone = {**APP, "client_id": "client:gone", "principal": {"transport": "unix", "pid": 99}}
+        second = {**APP, "client_id": "client:two", "principal": {"transport": "unix", "pid": 12}}
+        for clients in ([CLI], [PHONE], [SSH_MAC], [no_principal], [gone], [APP, second]):
             with self.subTest(clients=[c["client_id"] for c in clients]):
                 self.log.unlink(missing_ok=True)
                 self.set_clients(*clients)
@@ -556,8 +574,14 @@ class WfStartTest(unittest.TestCase):
                 self.assertEqual(self.calls("rex", "-C"), [])
                 self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
-    def test_switches_the_app_on_this_machine_and_leaves_a_phone_alone(self):
-        for clients in ([APP, PHONE], [PHONE, APP]):
+    def test_a_failed_ps_is_not_a_failed_start(self):
+        result = self.start("coderay", FAKE_PS_FAIL="1")
+        self.assert_ok(result)
+        self.assertEqual(self.calls("rex", "-C"), [])
+        self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_switches_the_app_on_this_machine_and_no_other(self):
+        for clients in ([APP, PHONE], [PHONE, APP], [APP, SSH_MAC], [SSH_MAC, APP], [NO_INFO, PHONE, SSH_MAC, APP]):
             with self.subTest(clients=[c["client_id"] for c in clients]):
                 self.log.unlink(missing_ok=True)
                 self.set_clients(*clients)

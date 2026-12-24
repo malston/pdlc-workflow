@@ -217,15 +217,23 @@ def check_kit(kit, source):
         raise StartError(f"there is no kit called {kit}. Yours are: {', '.join(kits)}.{fix}")
 
 
+def is_local_app(client):
+    """Whether this Rex client is the app on this machine, not on a phone or another Mac.
+
+    Rex lists a Mac connected over ssh with the unix transport too, so this
+    looks at the process behind the connection: there it is sshd, not Rex.
+    """
+    pid = (client.get("principal") or {}).get("pid")
+    if (client.get("info") or {}).get("kind") != "app" or not pid:
+        return False
+    found = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+    return Path(found.stdout.strip()).name == "Rex"
+
+
 def go_to(session, label):
     """Show the session in the Rex app, or say where to go if that cannot be done."""
     try:
-        # An app on this machine connects over a unix socket; a phone or another Mac does not.
-        apps = [
-            c["client_id"]
-            for c in rex_list("client")
-            if (c.get("info") or {}).get("kind") == "app" and (c.get("principal") or {}).get("transport") == "unix"
-        ]
+        apps = [c["client_id"] for c in rex_list("client") if is_local_app(c)]
         if len(apps) == 1:
             rex("-C", apps[0], "do", "session.select", f"session_id={session}")
             return
