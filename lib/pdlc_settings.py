@@ -1,0 +1,334 @@
+"""Finds the settings files that need the guard entry, and judges the entry in each.
+
+wf-check and `wf-init --install-guard` share it, so the two never disagree
+about whether a file is guarded. Import it by the rule in pdlc_profile.IMPORT_RULE.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pdlc_profile
+
+PLUGIN = Path(__file__).resolve().parent.parent
+GUARD_NAME = "protected_bash_guard.py"
+# The start of the guard's refusal. Exit 2 without it is a guard that blocks
+# for some other reason, such as a script python3 cannot open.
+REFUSAL = "Refused: this command names a protected folder"
+# Claude Code reads a matcher made only of these as exact tool names split on
+# | or , (with optional whitespace); any other matcher is a JavaScript regular
+# expression, which wf-check does not try to judge.
+EXACT_MATCHER = re.compile(r"[A-Za-z0-9_\- ,|]*")
+# The only keys a guard entry may have. Others, such as async, asyncRewake,
+# if, args and shell, can stop the hook blocking or change how it runs.
+HANDLER_KEYS = {"type", "command", "timeout", "statusMessage", "onFailure"}
+TIMEOUT = 30  # seconds, or the entry's own timeout if shorter; a hook that times out does not block
+# A value the template leaves for the owner to fill in, such as "<owner>": the
+# whole string is one <...>. Text that only contains < or > is a real value.
+PLACEHOLDER = re.compile(r"<[^<>]+>")
+
+
+@dataclass(frozen=True)
+class Unfound:
+    """A kit whose settings.json could not be found."""
+
+    kit: str  # which one, in words
+    reason: str
+
+
+@dataclass(frozen=True)
+class SettingsFile:
+    path: Path
+    guards: list[dict]  # the guard hooks Claude Code runs for Bash
+    problems: list[str]  # guard entries with a matcher that cannot be judged
+    other_matchers: list[str]  # the matchers of guard entries that leave Bash out
+    env: dict[str, str]
+    hooks_disabled: bool
+
+
+def first_line(text):
+    lines = text.strip().splitlines()
+    return lines[0] if lines else ""
+
+
+def read_regular(path):
+    """path's bytes. OSError if it is not a regular file, since a FIFO would hang the read."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise OSError(f"{path} is not a regular file")
+    return Path(path).read_bytes()
+
+
+def canary_calls(entries):
+    calls = []
+    for entry in entries:
+        if entry.needle is not None:
+            calls.append(f"ls {entry.needle}")
+        if entry.variable is not None:
+            calls.append(f"echo ${entry.variable}")
+    return list(dict.fromkeys(calls))
+
+
+def kit_folders(profiles):
+    """({kit: config folder}, [Unfound]) for the kits the profiles name, from `claude-kit kits`.
+
+    Raises ProfileError when a profile cannot be read or its kit is not a name.
+    """
+    wanted = {}
+    for profile in profiles:
+        source = profile.workflow_file
+        kit = pdlc_profile.load_workflow(profile).get("kit")
+        if kit is None:
+            continue
+        if isinstance(kit, str) and PLACEHOLDER.fullmatch(kit):
+            continue  # wf-check fails on it as a placeholder; looking it up would stop its other checks
+        if not isinstance(kit, str) or not kit:
+            raise pdlc_profile.ProfileError(f"{source}: kit must be a kit name, got {kit!r}")
+        wanted.setdefault(kit, source)
+    if not wanted:
+        return {}, []
+    names = ", ".join(wanted)
+
+    def none_found(reason):
+        return {}, [Unfound(f"kit {names}", reason)]
+
+    claude_kit = shutil.which("claude-kit")
+    if claude_kit is None:
+        return none_found(f"claude-kit is not on PATH, so the settings of kit {names} cannot be found")
+    try:
+        result = subprocess.run(
+            [claude_kit, "kits"], capture_output=True, text=True, errors="replace", timeout=TIMEOUT
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return none_found(f"cannot run `claude-kit kits`: {exc}")
+    if result.returncode != 0:
+        return none_found(f"`claude-kit kits` failed: {first_line(result.stderr)}")
+    # One line per kit: name, config folder, extra args, aliases, tab-separated.
+    listed = dict(line.split("\t")[:2] for line in result.stdout.splitlines() if "\t" in line)
+    folders, unfound = {}, []
+    for kit, source in wanted.items():
+        if kit not in listed:
+            unfound.append(Unfound(f"kit {kit}", f"kit {kit!r} (from {source}) is not listed by `claude-kit kits`"))
+        elif not Path(listed[kit]).is_absolute():
+            reason = f"`claude-kit kits` gives kit {kit!r} the folder {listed[kit]!r}, not an absolute path"
+            unfound.append(Unfound(f"kit {kit}", reason))
+        else:
+            folders[kit] = Path(listed[kit])
+    return folders, unfound
+
+
+def default_files(profiles):
+    """(settings files, [Unfound]): the user's settings.json and that of each kit the profiles name."""
+    folders, unfound = kit_folders(profiles)
+    return [folder / "settings.json" for folder in (pdlc_profile.pdlc_home(), *folders.values())], unfound
+
+
+def distinct(files):
+    """files without a second path to the same file."""
+    seen = {}
+    for path in files:
+        seen.setdefault(os.path.realpath(path), path)
+    return list(seen.values())
+
+
+def covers_bash(matcher):
+    """Whether Claude Code runs a group with this matcher for Bash. ValueError when wf-check cannot tell."""
+    if matcher is None or matcher in ("", "*"):
+        return True
+    if not isinstance(matcher, str):
+        raise ValueError(f"matcher {matcher!r} is not a string")
+    if EXACT_MATCHER.fullmatch(matcher):
+        return "Bash" in (name.strip() for name in re.split(r"[|,]", matcher))
+    raise ValueError(
+        f"matcher {matcher!r} is a regular expression, which Claude Code reads as JavaScript; "
+        "use an exact matcher such as Bash|Monitor"
+    )
+
+
+def is_guard(hook):
+    return (
+        isinstance(hook, dict)
+        and hook.get("type") == "command"
+        and isinstance(hook.get("command"), str)
+        and GUARD_NAME in hook["command"]
+    )
+
+
+def guard_hooks(settings):
+    """(guard hooks, matcher problems, matchers that leave Bash out) in a settings dict. ValueError on the wrong shape."""
+    if not isinstance(settings, dict):
+        raise ValueError("not a JSON object")
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError('"hooks" is not an object')
+    groups = hooks.get("PreToolUse", [])
+    if not isinstance(groups, list):
+        raise ValueError('"hooks.PreToolUse" is not a list')
+    found, problems, other_matchers = [], [], []
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks", []), list):
+            raise ValueError('a "hooks.PreToolUse" entry is not an object with a "hooks" list')
+        guards = [hook for hook in group.get("hooks", []) if is_guard(hook)]
+        if not guards:
+            continue
+        try:
+            if covers_bash(group.get("matcher")):
+                found.extend(guards)
+            else:
+                other_matchers.append(group["matcher"])
+        except ValueError as exc:
+            problems.append(str(exc))
+    return found, problems, other_matchers
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not valid JSON; Claude Code skips a settings file it cannot parse, hooks and all")
+
+
+def settings_env(settings):
+    """A settings file's env block. Claude Code puts it in its own environment, which hooks inherit."""
+    env = settings.get("env", {})
+    if not isinstance(env, dict) or not all(isinstance(value, str) for value in env.values()):
+        raise ValueError('"env" must be an object of string values')
+    return env
+
+
+def expand(word, env):
+    """word with $VAR, ${VAR} and a leading ~/ expanded from env over this process's own environment,
+    as the hook's shell would; an unset variable is left as written."""
+    merged = {**os.environ, **env}
+    word = re.sub(r"\$(\w+)|\$\{(\w+)\}", lambda m: merged.get(m.group(1) or m.group(2), m.group(0)), word)
+    if word == "~" or word.startswith("~/"):
+        return Path(merged.get("HOME", "~") + word[1:])
+    return Path(os.path.expanduser(word))  # ~user
+
+
+def called_guards(command, env):
+    """Every guard file a command names, expanded with env, or [] if no word of it does."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return []
+    return [expand(w, env) for w in words if w.endswith(GUARD_NAME)]
+
+
+def guard_mismatch(guard):
+    """Why a guard file a command runs, with the lib/ it imports, is not the plugin's; None if it is."""
+    if not guard.is_absolute():
+        return f"{guard} is a relative path, which Claude Code would look up from the session's folder"
+    try:
+        base = guard.resolve().parent.parent  # the guard imports lib/ from beside its real path
+    except (OSError, RuntimeError) as exc:
+        return f"cannot resolve {guard}: {exc}"
+    for folder, name in pdlc_profile.GUARD_FILES:
+        copy, source = base / folder / name, PLUGIN / folder / name
+        try:
+            if read_regular(copy) != read_regular(source):
+                return f"{copy} differs from {source}"
+        except OSError as exc:
+            return f"cannot compare {copy} with {source}: {exc}"
+    return None
+
+
+def run_call(report, command, call, limit, env):
+    payload = json.dumps(
+        {
+            "session_id": "wf-check",
+            "cwd": os.getcwd(),
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": call},
+        }
+    )
+    try:
+        result = subprocess.run(
+            ["/bin/sh", "-c", command],
+            input=payload,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env={**os.environ, **env},
+            timeout=limit,
+        )
+    except subprocess.TimeoutExpired:
+        report.call("NOT BLOCKED", call, f" (timed out after {limit}s)")
+        return
+    if result.returncode == 2 and result.stderr.startswith(REFUSAL):
+        report.call("blocked", call)
+    elif result.returncode == 2:
+        report.call("ERROR", call, f" exit 2 without the guard's refusal: {first_line(result.stderr)}")
+    else:
+        report.call("NOT BLOCKED", call, f" (exit {result.returncode})")
+
+
+def entry_problem(hook):
+    """Why wf-check cannot run this guard entry the way Claude Code would, or None."""
+    extra = sorted(set(hook) - HANDLER_KEYS)
+    if extra:
+        return (
+            f"has {extra[0]!r}; a guard entry may have only {', '.join(sorted(HANDLER_KEYS))}, "
+            "since keys such as async, if, args and shell can stop it blocking or change how it runs"
+        )
+    timeout = hook.get("timeout", TIMEOUT)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        return f"timeout must be a positive number of seconds, got {timeout!r}"
+    return None
+
+
+def load_settings(path):
+    """The SettingsFile at path. ValueError, saying why, if it cannot be read."""
+    try:
+        settings = json.loads(read_regular(path).decode("utf-8"), parse_constant=reject_constant)
+        guards, problems, other_matchers = guard_hooks(settings)
+        env = settings_env(settings)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from exc
+    return SettingsFile(path, guards, problems, other_matchers, env, bool(settings.get("disableAllHooks")))
+
+
+def check_guards(report, settings, calls, plugin_root=None, env=None, env_source=None):
+    """Check a SettingsFile's guard entries, run with env (default: the file's own env block).
+
+    report gets fail(text) for each problem, entry(text) for each entry it runs,
+    and call(word, call, detail) for each canary, where word is "blocked" if it was.
+    """
+    path = settings.path
+    if settings.hooks_disabled:
+        report.fail(f"{path}: disableAllHooks is set, so Claude Code runs none of its hooks")
+        return
+    if env is None:
+        env = settings.env
+    for problem in settings.problems:
+        report.fail(f"{path}: {problem}")
+    if not settings.guards and not settings.problems:
+        report.fail(f"{path}: no PreToolUse guard entry for Bash (a command hook that names {GUARD_NAME})")
+    for hook in settings.guards:
+        command = hook["command"]
+        if plugin_root is not None:
+            command = command.replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_root))
+        if hook.get("onFailure") != "block":
+            # Reported before entry_problem's early continue, so an entry with two problems shows both.
+            # The entry still blocks when it runs, so its canaries run too.
+            shown = json.dumps(hook["onFailure"]) if "onFailure" in hook else "missing"
+            report.fail(
+                f'{path}: {command}: onFailure is {shown}; set "onFailure": "block" '
+                "so Claude Code blocks the call when the guard cannot start"
+            )
+        problem = entry_problem(hook)
+        if problem is not None:
+            report.fail(f"{path}: {command}: {problem}")
+            continue
+        report.entry(f"{path}: {command}" + (f" (with the env of {env_source})" if env_source else ""))
+        guards = called_guards(command, env)
+        mismatches = [guard_mismatch(guard) for guard in guards] if guards else [f"cannot find the {GUARD_NAME} it runs"]
+        installed = pdlc_profile.guard_install_dir() / "hooks" / GUARD_NAME
+        for mismatch in filter(None, mismatches):
+            report.fail(f"{path}: {mismatch}; point the entry at {installed} (`wf-init --install-guard`)")
+        limit = min(hook.get("timeout", TIMEOUT), TIMEOUT)
+        for call in calls:
+            run_call(report, command, call, limit, env)

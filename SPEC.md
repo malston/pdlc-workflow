@@ -25,6 +25,7 @@ hooks/protected_bash_guard.py    refuses commands that name a protected folder; 
 hooks/print_rules.py             prints the session's workflow-rules.md, or nothing outside a profile
 hooks/clean_room_guard.py        limits a clean-room session to its folder; writable files from arguments
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
+lib/pdlc_settings.py             finds the settings files that need the guard entry and judges it (shared by wf-check and wf-init)
 lib/pdlc_names.py                finds forbidden words by keyed hash (shared by wf-names and the tests)
 lib/forbidden-words.hmac         the keyed hashes of the forbidden words
 templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md,
