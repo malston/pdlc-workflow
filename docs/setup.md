@@ -106,7 +106,7 @@ Fill in the profile:
 
 1. Fill in every `<...>` placeholder in `workflow.toml`.
 2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
-3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan. If security matters in this project, copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.
+3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan. If security matters in this project, write down its principles. This step is the owner's, since only the owner can say which risks are acceptable. Copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo (make `docs/` if it is not there) and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.
 4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
@@ -189,7 +189,7 @@ The coordinator does nothing until you type a message. Follow "Before your first
 
 A scheduled session can look for dead code, flaky or slow tests, stale docs and old dependencies once a week, and write a report of at most five proposed tasks. It changes no code. At its next restart the coordinator tells the owner about the report, and the owner picks what becomes a task. Each report ends with the earlier proposals that are still open, until the owner picks them or turns them down.
 
-Set it up in the Claude desktop app, once per project. The app starts sessions under your main config, `~/.claude`, unless your shell profile sets `CLAUDE_CONFIG_DIR`, so that config needs the plugin, the guard entry and the project's Read deny rules (steps 1, 2 and 4).
+Set it up in the Claude desktop app, once per project, on the computer where the project's coordinator runs. The state folder is not shared between computers, so a report made elsewhere would miss the coordinator's notes, and the coordinator would not see it. The app starts sessions under your main config, `~/.claude`, unless your shell profile sets `CLAUDE_CONFIG_DIR`, so that config needs the plugin, the guard entry and the project's Read deny rules (steps 1, 2 and 4).
 
 1. In the **Code** tab, open **Scheduled** and start a new task. Name it after the project, for example `coderay-upkeep`.
 2. Paste all of `templates/upkeep.md` as the instructions.
@@ -224,7 +224,7 @@ If a registered profile folder is missing, the guard blocks every Bash call in e
 
 `--remove` changes only the registry. The guard stops protecting that project's `[[protected]]` folders, and the profile folder, the state folder and the Read deny rules stay until you delete them. After a move, run `wf-init --profile` with the new folder and the same roots, and correct any path in `workflow.toml` that pointed into the old one, such as `decision_log` or a command.
 
-If the product repo moves, its sessions stop finding the profile, and the coordinator offers to set the project up as if it were new. Say no. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path.
+If the product repo moves, its sessions stop finding the profile, and the coordinator offers to set the project up as if it were new. Say no. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path. If the project has a weekly upkeep task, pick the new folder in the task's **Edit** form.
 
 ## Upgrades
 

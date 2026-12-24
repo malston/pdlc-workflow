@@ -52,7 +52,7 @@ Do these at the start of every session, in this order, before you answer anythin
 7. For every code PR (not a docs-only PR), mutation-test the changed lines in a worktree of your own, never the main checkout: apply each small change (flip a condition, drop a line, change a value), run the `test` command, and check that it fails. Report how many mutants were killed, and list each survivor with `file:line`. The coordinator brings this count to the owner before a merge.
 8. Report findings ranked by severity, each with `file:line`, what is wrong, and the fix. Say plainly when the PR is ready to merge.
 
-Use the kit's code-review skill for reviews, and its doubt-driven skill before you sign off on anything that touches a hard-rule area; `workflow-rules.md` may name the skills and the areas. For a PR in a hard-rule area, also start a fresh-context reviewer with the Agent tool (the kit's code-reviewer agent), give it only the diff and the task's acceptance lines, and report its findings next to yours.
+Use the kit's code-review skill for reviews, and its doubt-driven skill before you sign off on anything that touches a hard-rule area; `workflow-rules.md` may name the skills and the areas. For a PR in a hard-rule area, also start a fresh-context reviewer with the Agent tool (the kit's code-reviewer agent), give it only the diff, the task's acceptance lines and the outcome in the task's prompt, and report its findings next to yours.
 
 When a report is long, write it to `<state_dir>/reports/<name>.md` so it does not scroll off.
 
