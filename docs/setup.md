@@ -13,7 +13,7 @@ Most of this page is done for you:
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
-- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. The advisor and the builders start under one.
+- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. `wf-start`, the advisor and the builders use one.
 
 The steps use `<pdlc>` for your clone of this repo, `~/code/pdlc-workflow` if you follow step 1. From a terminal, run the `bin/` scripts by path. Inside a Claude Code session with the plugin enabled, they are on the Bash tool's PATH.
 
@@ -36,6 +36,12 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
 `claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
+
+`wf-start` starts a project's coordinator. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
+
+```sh
+ln -s <pdlc>/bin/wf-start ~/bin/wf-start
+```
 
 ## 2. Install the user-level guard
 
@@ -61,7 +67,7 @@ Run it again after a plugin update that changes the guard; `wf-check` fails whil
 
 ## Set up a project
 
-Start the coordinator in the project's folder, as in ["Start the day"](user-guide.md#start-the-day), and type `Run your restart procedure.` When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
+In the project's folder, run `wf-start --kit <kit>`, with a kit from step 1. It opens the coordinator in Rex and has it run its restart procedure. When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
 
 Two things stay with you, because the coordinator leaves anything that names a private folder to you:
 
@@ -115,7 +121,7 @@ It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile n
 
 ## 6. Start each role
 
-You only need this to start a role by hand. The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
+You only need this to start a role by hand. `wf-start` starts the coordinator (`wf-start --help` has its options). The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
 
 The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
 
@@ -126,7 +132,7 @@ rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-k
 
 `--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
 
-To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. A coordinator started from a shell, as the user guide shows, can quit and start again in the same window.
+To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. One started with `wf-start` runs in a shell, so it can quit with `/exit` and start again in the same window with `wf-start <prefix> --here`. If you gave it a `--kit`, give it again.
 
 Check which Python a session started this way finds:
 
@@ -170,7 +176,7 @@ If the product repo moves, its sessions stop finding the profile, and the coordi
 Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.
 
 1. Pull the new version: `git -C <pdlc> pull`.
-2. Run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
+2. If `wf-start` is not on your PATH yet, make the link from step 1. Then run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
 3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
 4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows.
 5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.

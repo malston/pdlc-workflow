@@ -36,23 +36,27 @@ They are plain text files in your project. You can ask Claude to help you write 
 
 Each project has its own coordinator, named after the project. For a project called `coderay`, it's `coderay-coordinator`.
 
-1. Open a new session in Rex. In a terminal, `rex new` makes one too.
-2. Run these, with your own project's folder and name:
+In any terminal, run this with your own project's name:
 
-   ```sh
-   cd ~/code/coderay
-   rex session rename coderay-coordinator
-   claude-kit addy --agent pdlc:coordinator --effort high -n coderay-coordinator
-   ```
+```sh
+wf-start coderay
+```
 
-   `addy` is a kit, a named set of Claude Code settings. Use the one pdlc is installed in. `claude-kit kits` lists yours.
-3. Type `Run your restart procedure.`
+It opens the coordinator in Rex, takes you there, and types the first message for you. The coordinator loads your project's rules, runs the safety check, reads its notes, and tells you where things stand. Then it waits for you.
 
-The coordinator then loads your project's rules, runs the safety check, reads its notes, and tells you where things stand. It waits for you before doing anything else.
+If you opened the coordinator that way and it's still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
-If the coordinator is still open from yesterday, go to its session in Rex and start at step 3.
+Inside Rex, you can add one of these to open it somewhere else:
 
-**First time in this project?** Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
+| Add | Where it opens |
+|---|---|
+| `--window` | A new tab in this Rex session |
+| `--split right` | Beside this one. `left`, `above` and `below` work too |
+| `--here` | In the terminal you're in. This also names the Rex session after your project |
+
+`wf-start` can't find a coordinator you opened with `--window` or `--split`. Go back to that tab or pane yourself. If you run `wf-start` again, you get a second coordinator on the same project.
+
+**First time in this project?** Go to its folder and say which kit to use: `wf-start --kit addy`. A kit is a named set of Claude Code settings. Use one that pdlc is installed in; `claude-kit kits` lists yours. Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
 You don't start the other helpers. The coordinator starts the advisor and the builders when it needs them.
 
@@ -74,7 +78,7 @@ Before you say yes to a merge, you can ask the coordinator:
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window (if you started it as shown above), run the `claude-kit` line from [Start the day](#start-the-day) again, and type `Run your restart procedure.`
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run `wf-start coderay --here`, with your own project's name.
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
 - **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 

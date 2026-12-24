@@ -225,9 +225,9 @@ class StartCommandTest(unittest.TestCase):
                     found += 1
                     with self.subTest(path=path.name, line=line[:60]):
                         self.assertRegex(line, passes)
-        # docs/setup.md's coordinator and advisor commands, the user guide's
-        # coordinator command, and the coordinator's advisor and builder commands.
-        self.assertGreaterEqual(found, 5)
+        # docs/setup.md's coordinator and advisor commands, and the coordinator's
+        # advisor and builder commands. test_wf_start.py checks wf-start's.
+        self.assertGreaterEqual(found, 4)
 
 
 class DoneFileTest(unittest.TestCase):

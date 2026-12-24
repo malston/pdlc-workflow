@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""wf-start: start a project's coordinator in Rex, with its first message.
+
+Use it from a terminal at the start of the day, or after the coordinator asks
+for a restart. It reads the kit, folder and session name from the project's
+profile, so there is nothing to remember. Run `wf-start --help` for the options.
+"""
+
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("wf-start needs Python 3.11 or later, found %d.%d.\n" % tuple(sys.version_info[:2]))
+    sys.exit(1)
+
+import argparse  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import pdlc_profile  # noqa: E402
+
+FIRST_MESSAGE = "Run your restart procedure."
+# macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
+TYPED_LIMIT = 1000
+ROLE_LABEL = re.compile(r"-(coordinator|advisor)$|-build-task-")
+
+DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure."
+EPILOG = """\
+PROJECT is the project's session prefix, the name of its folder, or a path. With
+none, it is the project the current folder is in. A registered project's name
+wins over a folder of that name here, so write ./NAME for the folder.
+
+A project that is not set up yet needs --kit. The coordinator then offers to set
+it up.
+
+examples:
+  wf-start coderay                 a new Rex session, and the app goes to it
+  wf-start coderay --window        a new tab in this session
+  wf-start coderay --split right   a pane beside this one
+  wf-start coderay --here          this terminal, such as to start again after /exit
+  cd ~/code/new-app && wf-start --kit work
+
+If the coordinator's session is already open, wf-start goes to it and starts
+nothing. It finds that session by its name, so it does not see a coordinator
+started with --window or --split, or with --here in another role's session, which
+keeps its name: started in another project's coordinator session, that project's
+wf-start still goes there. In the coordinator's own session, --here starts Claude
+even if a coordinator still runs in another tab or pane.
+"""
+
+
+class StartError(Exception):
+    """Something the user can fix. The message says what."""
+
+
+def rex(*args):
+    """Run rex and return what it printed. Raises StartError if it fails."""
+    result = subprocess.run(["rex", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        said = " ".join((result.stderr or result.stdout).split()) or f"exit {result.returncode}"
+        raise StartError(f"rex {args[0]} failed: {said}")
+    return result.stdout
+
+
+def rex_json(*args):
+    out = rex(*args, "--json")
+    try:
+        return json.loads(out)
+    except ValueError as exc:
+        raise StartError(f"cannot read what rex {args[0]} printed: {exc}") from exc
+
+
+def rex_list(kind):
+    """The Rex sessions or clients. Rex can give null for an empty list."""
+    return rex_json(kind, "ls").get(f"{kind}s") or []
+
+
+def filled(value):
+    """A profile value, or None if it is missing or still a <placeholder>."""
+    return value if isinstance(value, str) and value and not value.startswith("<") else None
+
+
+def prefix_of(profile):
+    """A profile's session prefix, or None if it has none or cannot be read."""
+    try:
+        return filled(pdlc_profile.load_workflow(profile).get("session_prefix"))
+    except pdlc_profile.ProfileError:
+        return None  # another project's broken profile must not stop this one
+
+
+def names(profile):
+    """What a project answers to: its folder, its profile folder and its session prefix."""
+    return {profile.roots[0].name, profile.path.name, prefix_of(profile)} - {None}
+
+
+def top_folder(folder):
+    """The top of the git repo that folder is in, or folder itself outside one."""
+    # GIT_DIR and friends would make git describe some other repo.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    command = ["git", "-C", str(folder), "rev-parse", "--show-toplevel"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+    except OSError:  # no git on PATH
+        return folder
+    return Path(result.stdout.strip()) if result.returncode == 0 else folder
+
+
+def real_folder(value, problem):
+    """The folder at value with ~ and links followed, or StartError(problem) if there is none."""
+    try:
+        folder = Path(value).expanduser().resolve()
+        if folder.is_dir():
+            return folder
+    except (OSError, RuntimeError, ValueError):  # an unknown ~user, a link loop, no permission, a NUL
+        pass
+    raise StartError(problem)
+
+
+def check_name(name, folder):
+    """Refuse a name that would give the session a label rex reads as an option."""
+    if not name:
+        raise StartError(f"{folder} has no name to call its session by.")
+    if name.startswith("-"):
+        raise StartError(f"{name} cannot name a session, since rex reads a name that starts with a dash as an option.")
+
+
+def only_one(profiles, what):
+    if len(profiles) > 1:
+        repos = ", ".join(str(p.roots[0]) for p in profiles)
+        raise StartError(f"more than one project {what}: {repos}. Name the one you want, or give its path.")
+    return profiles[0] if profiles else None
+
+
+def profile_for(folder, profiles):
+    """The profile for a folder. Refuses a folder that two projects share."""
+    # Projects can share a root that holds their profile folders, so a
+    # project's own profile folder is checked first.
+    for profile in profiles:
+        if folder.is_relative_to(profile.path):
+            return profile
+    found = pdlc_profile.find_profile(folder, profiles)
+    shared = [root for root in found.roots if folder.is_relative_to(root)] if found else []
+    if shared:
+        root = max(shared, key=lambda r: len(r.parts))
+        only_one([p for p in profiles if root in p.roots], f"covers {root}")
+    return found
+
+
+@dataclass
+class Project:
+    folder: Path
+    prefix: str
+    kit: str | None
+    source: Path | None  # its workflow.toml, or None before setup
+    labels: list[str]  # what its coordinator's session may be called, the usual name first
+
+
+def find_project(wanted):
+    """The Project that `wanted` names, or the one the current folder is in."""
+    profiles = pdlc_profile.load_registry()
+    profile = only_one([p for p in profiles if wanted in names(p)], f"answers to {wanted}")
+    if profile is None:
+        known = ", ".join(sorted(set().union(*map(names, profiles)))) or "none"
+        folder = real_folder(
+            wanted or ".",
+            f"no project or folder called {wanted}. Projects that are set up: {known}."
+            if wanted
+            else f"cannot find the current folder. Name a project instead: {known}.",
+        )
+        profile = profile_for(folder, profiles)
+    others = [p for p in profiles if p is not profile]
+    if profile is None:
+        folder = top_folder(folder)
+        check_name(folder.name, folder)
+        taken = next((p for p in others if folder.name in (prefix_of(p), p.roots[0].name)), None)
+        if taken:
+            raise StartError(
+                f"{folder} is not set up, and a project called {folder.name} already is, at {taken.roots[0]}. If you "
+                'moved it, see "Removing or moving a project" in docs/setup.md. If not, rename this folder first.'
+            )
+        return Project(folder, folder.name, None, None, [f"{folder.name}-coordinator"])
+    source = profile.workflow_file
+    workflow = pdlc_profile.load_workflow(profile)
+    repo = filled(workflow.get("product_repo")) or str(profile.roots[0])
+    problem = f"{source}: product_repo {repo} is not the full path of a folder."
+    if not repo.startswith(("/", "~")):
+        raise StartError(problem)
+    folder = real_folder(repo, problem)
+    prefix = filled(workflow.get("session_prefix")) or folder.name
+    check_name(prefix, folder)
+    taken = next((p for p in others if prefix == (prefix_of(p) or p.roots[0].name)), None)
+    if taken:
+        raise StartError(f"{source}: session_prefix {prefix} is also used by {taken.roots[0]}. Give each project its own.")
+    labels = [f"{prefix}-coordinator"]
+    # The first session is named after the folder, before setup chooses a
+    # prefix, and the coordinator never renames its own session. When another
+    # project has that folder name too, the session could be either one's.
+    if folder.name != prefix and not any(folder.name in (prefix_of(p), p.roots[0].name) for p in others):
+        labels.append(f"{folder.name}-coordinator")
+    return Project(folder, prefix, filled(workflow.get("kit")), source, labels)
+
+
+def check_kit(kit, source):
+    """Refuse a kit claude-kit does not list, before a session is opened for it."""
+    result = subprocess.run(["claude-kit", "kits"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise StartError(f"`claude-kit kits` failed: {' '.join(result.stderr.split())}")
+    kits = [line.split("\t")[0] for line in result.stdout.splitlines() if "\t" in line]
+    if kit not in kits:
+        fix = f" Fix `kit` in {source}, or use --kit." if source else ""
+        raise StartError(f"there is no kit called {kit}. Yours are: {', '.join(kits)}.{fix}")
+
+
+def go_to(session, label):
+    """Show the session in the Rex app, or say where to go if that cannot be done."""
+    try:
+        clients = rex_list("client")
+        apps = [c["client_id"] for c in clients if (c.get("info") or {}).get("kind") == "app"]
+        if len(apps) == 1:
+            rex("-C", apps[0], "do", "session.select", f"session_id={session}")
+            return
+    except StartError:
+        pass  # the coordinator is running, so this is not a failure
+    print(f"Go to {label} in Rex.")
+
+
+def start(args):
+    if args.prompt.startswith("-"):
+        raise StartError("--prompt cannot start with a dash, since Claude Code would read it as an option.")
+    if not args.prompt.isprintable():
+        raise StartError("--prompt must be one line, with no tabs or control characters, since it is typed into a terminal.")
+    for tool in ("rex", "claude-kit"):
+        if not shutil.which(tool):
+            raise StartError(f"cannot find {tool} on PATH. docs/setup.md says where to get it.")
+    project = find_project(args.project)
+    kit = args.kit or project.kit
+    if not kit:
+        raise StartError(
+            f"{project.prefix} is not set up yet, so say which kit to use: --kit NAME. `claude-kit kits` lists yours."
+        )
+    check_kit(kit, None if args.kit else project.source)
+    block = os.environ.get("REX_BLOCK")
+    # Rex names no session when REX_BLOCK is left over from a block that is gone.
+    own = rex_json("whoami").get("session_id") if block else None
+    if not own and (args.window or args.split or args.here):
+        raise StartError("--window, --split and --here work only inside Rex. Leave them out to open a new session.")
+
+    label = project.labels[0]
+    command = ["claude-kit", kit, "--agent", "pdlc:coordinator", "--effort", "high", "-n", label]
+    if args.prompt:
+        command.append(args.prompt)
+    typed = shlex.join(command)
+    if not args.here and len(typed.encode()) > TYPED_LIMIT:
+        raise StartError(f"--prompt is too long to type into a terminal: keep the whole command under {TYPED_LIMIT} bytes.")
+    again = ["wf-start", project.prefix if project.source else str(project.folder), "--here"]
+    if args.kit:
+        again += ["--kit", args.kit]
+    where = (
+        "a new tab in this session" if args.window
+        else f"a pane, {args.split} of this one" if args.split in ("left", "right")
+        else f"a pane {args.split} this one" if args.split
+        else "this terminal" if args.here
+        else f"a new Rex session, {label}"
+    )
+
+    sessions = {s["session_id"]: s.get("label") or "" for s in rex_list("session")}
+    already = next((sid for name in project.labels for sid, found in sessions.items() if found == name), None)
+    if already and args.here and already != own:
+        name = sessions[already]
+        raise StartError(f"{name} is already open in another Rex session. Go there, or end it first with `rex kill {name}`.")
+    if already and not args.here:
+        print(f"{sessions[already]} is already open. If Claude has quit there, run `{shlex.join(again)}` in it.")
+        if not args.dry_run:
+            go_to(already, sessions[already])
+        return
+    if args.dry_run:
+        print(f"Where:  {where}\nFolder: {project.folder}\nRuns:   {typed}")
+        return
+
+    folder = str(project.folder)
+    if args.here:
+        try:
+            os.chdir(folder)
+        except OSError as exc:
+            raise StartError(f"cannot enter {folder}: {exc.strerror}") from exc
+        # Another role's session keeps its name: the agents find each other by it.
+        if not ROLE_LABEL.search(sessions.get(own, "")):
+            rex("session", "rename", own, label)
+        os.execvp(command[0], command)
+    # The command is typed into a shell, not passed to rex. A shell Rex opens
+    # itself finds the user's own python3, and is still there after /exit.
+    # Rex finds a block only when its session is named too.
+    session = own
+    if args.window:
+        opened = rex_json("window", "new", label, "-s", own, "-c", folder)["block_ids"][0]
+    elif args.split:
+        opened = rex_json("split", "-s", own, "-b", block, "--split", args.split, "-c", folder)["block_ids"][0]
+    else:
+        new = rex_json("new", label, "-c", folder)
+        session, opened = new["session_id"], new["initial_windows"][0]["block_ids"][0]
+    try:
+        rex("send", "-s", session, "-b", opened, "--", typed + "\r")
+    except StartError as exc:
+        if session == own:
+            raise
+        raise StartError(f"{exc}. The session is empty: end it with `{shlex.join(['rex', 'kill', label])}`, then try again.") from exc
+    print(f"Started {label} in {where}.")
+    if session != own:
+        go_to(session, label)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="wf-start", description=DESCRIPTION, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("project", nargs="?", metavar="PROJECT", help="the project to start (default: the current folder's)")
+    place = parser.add_mutually_exclusive_group()
+    place.add_argument("-w", "--window", "--tab", action="store_true", help="open it in a new tab of this Rex session (only inside Rex)")
+    place.add_argument("-s", "--split", choices=("right", "left", "above", "below"), help="open it in a pane beside this one (only inside Rex)")
+    place.add_argument("--here", action="store_true", help="run it in this terminal, and name this Rex session after it (another role's session keeps its name)")
+    parser.add_argument("-k", "--kit", metavar="NAME", help="the claude-kit kit (default: the project's own)")
+    parser.add_argument(
+        "-p", "--prompt", metavar="TEXT", default=FIRST_MESSAGE, help='the first message (default: "%(default)s"); "" for none'
+    )
+    parser.add_argument("-n", "--dry-run", action="store_true", help="show what it would do, and do nothing")
+    try:
+        start(parser.parse_args())
+    except (StartError, pdlc_profile.ProfileError) as exc:
+        sys.exit(f"wf-start: {exc}")
+
+
+if __name__ == "__main__":
+    main()

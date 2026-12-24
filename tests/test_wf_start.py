@@ -1,0 +1,610 @@
+"""Tests for bin/wf-start, with a fake rex and claude-kit on PATH that record their arguments.
+
+The real rex needs the Rex app, so the fake serves a session list from a file
+and logs every call. The registry, profiles and product repos are temp folders.
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+WF_START = REPO / "bin" / "wf-start"
+
+FAKE_REX = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["rex", *args]) + "\\n")
+if os.environ.get("FAKE_REX_FAIL") and os.environ["FAKE_REX_FAIL"] in " ".join(args):
+    sys.exit("Error: fake failure")
+if "-b" in args and "-s" not in args:  # the real rex looks for the block only in one session
+    sys.exit("Error: block target " + args[args.index("-b") + 1] + " not found")
+if args[:2] == ["session", "ls"]:
+    print(Path(os.environ["FAKE_REX_SESSIONS"]).read_text())
+elif args[:2] == ["client", "ls"]:
+    print(Path(os.environ["FAKE_REX_CLIENTS"]).read_text())
+elif args[0] == "whoami":
+    # The real rex leaves session_id out when REX_BLOCK names a block that is gone.
+    print(json.dumps({{"session_id": "session:me"}} if os.environ["REX_BLOCK"] == "block:mine" else {{"pid": 1}}))
+elif args[0] == "new":
+    print(json.dumps({{"session_id": "session:new", "initial_windows": [{{"window_id": "window:1", "block_ids": ["block:new"]}}]}}))
+elif args[:2] == ["window", "new"]:
+    print(json.dumps({{"window_id": "window:2", "block_ids": ["block:window"]}}))
+elif args[0] == "split":
+    print(json.dumps({{"anchor_id": "block:mine", "block_ids": ["block:split"]}}))
+"""
+
+FAKE_KIT = f"""#!{sys.executable}
+import json, os, sys
+if sys.argv[1:] == ["kits"]:
+    print("main\\t/home/.claude\\t\\tc\\naddy\\t/home/.claude-addy\\t\\tcadd")
+    sys.exit(os.environ.get("FAKE_KITS_FAIL"))
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
+"""
+
+APP = {"client_id": "client:app", "info": {"kind": "app"}}
+CLI = {"client_id": "client:cli", "info": {"kind": "cli"}}
+FIRST_MESSAGE = "Run your restart procedure."
+
+
+class WfStartTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.write_tool("rex", FAKE_REX)
+        self.write_tool("claude-kit", FAKE_KIT)
+        self.log = self.tmp / "calls.log"
+        self.registry = self.tmp / "profiles.toml"
+        self.sessions = self.tmp / "sessions.json"
+        self.set_sessions(("other", "session:other"))
+        self.clients = self.tmp / "clients.json"
+        self.set_clients({"client_id": "client:none"}, APP, CLI)
+        self.env = {
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "HOME": str(self.tmp),
+            "PDLC_REGISTRY": str(self.registry),
+            "FAKE_LOG": str(self.log),
+            "FAKE_REX_SESSIONS": str(self.sessions),
+            "FAKE_REX_CLIENTS": str(self.clients),
+        }
+        self.add_project("coderay")
+
+    def write_tool(self, name, text):
+        (self.bin / name).write_text(text)
+        (self.bin / name).chmod(0o755)
+
+    def set_sessions(self, *pairs):
+        self.sessions.write_text(json.dumps({"sessions": [{"label": label, "session_id": sid} for label, sid in pairs]}))
+
+    def set_clients(self, *clients):
+        self.clients.write_text(json.dumps({"clients": clients}))
+
+    def add_project(self, folder, prefix=None, kit="addy", profile=None):
+        repo = self.tmp / "code" / folder
+        repo.mkdir(parents=True)
+        home = self.tmp / "profiles" / (profile or folder)
+        home.mkdir(parents=True)
+        (home / "workflow.toml").write_text(
+            f'product_repo = {json.dumps(str(repo))}\nkit = "{kit}"\nsession_prefix = "{prefix or folder}"\n'
+        )
+        with self.registry.open("a") as out:
+            out.write(f"[[profile]]\npath = {json.dumps(str(home))}\nroots = [{json.dumps(str(repo))}]\n")
+        return repo
+
+    def start(self, *args, cwd=None, in_rex=False, **env):
+        full = {**self.env, **env, **({"REX_BLOCK": "block:mine"} if in_rex else {})}
+        return subprocess.run(
+            [sys.executable, str(WF_START), *args], capture_output=True, text=True, env=full, cwd=cwd or self.tmp, timeout=60
+        )
+
+    def calls(self, *start):
+        """The logged calls that begin with these words."""
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        return [c for c in map(json.loads, lines) if c[: len(start)] == list(start)]
+
+    def changes(self):
+        """The calls that open, type into, rename or switch anything."""
+        reads = (["rex", "session", "ls"], ["rex", "client", "ls"], ["rex", "whoami"])
+        return [c for c in self.calls() if not any(c[: len(r)] == r for r in reads)]
+
+    def assert_ok(self, result):
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+
+    def assert_refused(self, result, *texts):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue(result.stderr.startswith("wf-start: "), result.stderr)
+        for text in texts:
+            self.assertIn(text, result.stderr)
+        self.assertEqual(self.changes(), [])
+
+    def command(self, name="coderay", kit="addy", message=FIRST_MESSAGE):
+        words = ["claude-kit", kit, "--agent", "pdlc:coordinator", "--effort", "high", "-n", f"{name}-coordinator"]
+        return words + ([message] if message else [])
+
+    def assert_typed(self, session, block, command):
+        (call,) = self.calls("rex", "send")
+        self.assertEqual(call[:7], ["rex", "send", "-s", session, "-b", block, "--"])
+        self.assertEqual(call[7][-1], "\r")
+        self.assertEqual(shlex.split(call[7][:-1]), command)
+
+    # Which project
+
+    def test_a_name_opens_a_session_types_the_command_and_goes_there(self):
+        result = self.start("coderay")
+        self.assert_ok(result)
+        repo = str(self.tmp / "code" / "coderay")
+        self.assertEqual(self.calls("rex", "new"), [["rex", "new", "coderay-coordinator", "-c", repo, "--json"]])
+        self.assert_typed("session:new", "block:new", self.command())
+        self.assertEqual(
+            self.calls("rex", "-C"), [["rex", "-C", "client:app", "do", "session.select", "session_id=session:new"]]
+        )
+        self.assertEqual(self.changes(), self.calls("rex", "new") + self.calls("rex", "send") + self.calls("rex", "-C"))
+        self.assertEqual(result.stdout, "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n")
+
+    def test_with_no_project_uses_the_one_the_current_folder_is_in(self):
+        inside = self.tmp / "code" / "coderay" / "src" / "deep"
+        inside.mkdir(parents=True)
+        self.assert_ok(self.start(cwd=inside))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], ["coderay-coordinator", "-c", str(self.tmp / "code" / "coderay")])
+
+    def test_a_folder_works_too(self):
+        self.assert_ok(self.start("code/coderay"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "coderay-coordinator")
+
+    def test_a_project_answers_to_its_folder_its_profile_and_its_prefix(self):
+        self.add_project("homelab", prefix="holocron", kit="main", profile="holocron-connector")
+        for name in ("homelab", "holocron", "holocron-connector"):
+            with self.subTest(name=name):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start(name))
+                self.assertEqual(
+                    self.calls("rex", "new")[0][2:5], ["holocron-coordinator", "-c", str(self.tmp / "code" / "homelab")]
+                )
+                self.assert_typed("session:new", "block:new", self.command("holocron", "main"))
+
+    def test_a_registered_name_wins_over_a_folder_of_that_name_here(self):
+        (self.tmp / "coderay").mkdir()
+        self.assert_ok(self.start("coderay"))
+        self.assertEqual(self.calls("rex", "new")[0][4], str(self.tmp / "code" / "coderay"))
+
+    def test_the_first_root_names_and_places_a_project_with_several(self):
+        self.add_project("homelab", prefix="holocron", profile="connector")
+        (self.tmp / "code" / "notes").mkdir()
+        entry = f"roots = [{json.dumps(str(self.tmp / 'code' / 'homelab'))}"
+        self.registry.write_text(self.registry.read_text().replace(entry, f"{entry}, {json.dumps(str(self.tmp / 'code' / 'notes'))}"))
+        workflow = self.tmp / "profiles" / "connector" / "workflow.toml"
+        workflow.write_text('kit = "main"\nsession_prefix = "holocron"\n')  # no product_repo
+        for args, cwd in ((["homelab"], None), ([], self.tmp / "code" / "notes")):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start(*args, cwd=cwd))
+                self.assertEqual(self.calls("rex", "new")[0][4], str(self.tmp / "code" / "homelab"))
+        self.add_project("other", prefix="homelab")
+        self.log.unlink()
+        self.assert_refused(self.start("homelab"), "code/homelab", "code/other")
+
+    def test_a_name_two_projects_share_is_refused(self):
+        self.add_project("other", prefix="coderay")
+        self.assert_refused(self.start("coderay"), "more than one project", "code/coderay", "code/other")
+
+    def test_an_unknown_name_is_refused_and_lists_the_known_ones(self):
+        self.add_project("homelab", prefix="holocron")
+        self.assert_refused(self.start("nope"), "nope", "coderay", "holocron")
+
+    def test_another_projects_broken_profile_does_not_get_in_the_way(self):
+        self.add_project("broken")
+        (self.tmp / "profiles" / "broken" / "workflow.toml").write_text("not toml")
+        self.assert_ok(self.start("coderay"))
+        self.log.unlink()
+        self.assert_refused(self.start("broken"), "workflow.toml")
+
+    def test_a_broken_registry_is_one_line_not_a_traceback(self):
+        self.registry.write_text("not toml")
+        self.assert_refused(self.start("coderay"), "profiles.toml")
+
+    def test_a_missing_product_repo_is_refused(self):
+        (self.tmp / "code" / "coderay").rmdir()
+        self.assert_refused(self.start("coderay"), "product_repo", "code/coderay")
+
+    def test_product_repo_comes_before_the_first_root_and_may_start_with_a_tilde(self):
+        real = self.tmp / "elsewhere"
+        real.mkdir()
+        workflow = self.tmp / "profiles" / "coderay" / "workflow.toml"
+        workflow.write_text('product_repo = "~/elsewhere"\nkit = "addy"\nsession_prefix = "coderay"\n')
+        self.assert_ok(self.start("coderay"))
+        self.assertEqual(self.calls("rex", "new")[0][4], str(real))
+
+    def test_a_product_repo_that_is_not_a_full_path_is_refused(self):
+        workflow = self.tmp / "profiles" / "coderay" / "workflow.toml"
+        for repo in ("code/coderay", "~nosuchuser/x", "/a\\u0000b"):
+            with self.subTest(repo=repo):
+                workflow.write_text(f'product_repo = "{repo}"\nkit = "addy"\nsession_prefix = "coderay"\n')
+                self.assert_refused(self.start("coderay"), "product_repo", "is not the full path")
+
+    def test_a_path_with_an_unknown_user_is_refused(self):
+        self.assert_refused(self.start("~nosuchuser/x"), "~nosuchuser/x")
+
+    def test_a_name_that_rex_would_read_as_an_option_is_refused(self):
+        self.add_project("odd", prefix="-x")
+        self.assert_refused(self.start("odd"), "-x", "dash")
+        new = self.tmp / "code" / "-y"
+        new.mkdir()
+        self.assert_refused(self.start("--kit", "addy", cwd=new), "-y", "dash")
+        self.assert_refused(self.start("--kit", "addy", cwd="/"), "no name")
+
+    def test_a_name_may_start_with_a_dot(self):
+        repo = self.add_project(".dotfiles")
+        self.assert_ok(self.start(".dotfiles"))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], [".dotfiles-coordinator", "-c", str(repo)])
+
+    def test_a_linked_product_repo_is_known_by_its_real_name(self):
+        repo = self.add_project("homelab", prefix="holocron")
+        link = self.tmp / "link"
+        link.symlink_to(repo)
+        workflow = self.tmp / "profiles" / "homelab" / "workflow.toml"
+        workflow.write_text(f'product_repo = "{link}"\nkit = "main"\nsession_prefix = "holocron"\n')
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        self.assertIn("homelab-coordinator is already open", self.start("holocron").stdout)
+
+    def test_a_path_that_cannot_be_followed_is_refused(self):
+        loop = self.tmp / "loop"
+        loop.symlink_to(loop)
+        self.assert_refused(self.start("./loop"), "loop")
+        closed = self.tmp / "closed"
+        closed.mkdir()
+        closed.chmod(0o000)
+        self.addCleanup(closed.chmod, 0o755)
+        self.assert_refused(self.start("closed/inside"), "closed/inside")
+
+    def test_a_deleted_current_folder_is_refused(self):
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        script = f"cd {shlex.quote(str(gone))} && rmdir {shlex.quote(str(gone))} && exec {shlex.quote(sys.executable)} {shlex.quote(str(WF_START))}"
+        result = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, env=self.env, timeout=60)
+        self.assert_refused(result, "current folder")
+
+    def test_inside_a_profile_folder_uses_that_profile(self):
+        # Projects can share a second root, such as the repo that holds their profiles.
+        shared = self.tmp / "profiles"
+        self.add_project("beta")
+        self.registry.write_text(self.registry.read_text().replace('"]', f'", {json.dumps(str(shared))}]'))
+        self.assert_ok(self.start(cwd=shared / "beta"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        (shared / "beta" / "notes").mkdir()
+        self.assert_ok(self.start(cwd=shared / "beta" / "notes"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        self.assert_ok(self.start(cwd=self.tmp / "code" / "beta"))  # its own repo is not shared
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        self.assert_refused(self.start(cwd=shared), "more than one project", "code/coderay", "code/beta")
+
+    # A project that is not set up yet
+
+    def test_a_new_folder_with_a_registered_projects_name_is_refused(self):
+        moved = self.tmp / "moved" / "coderay"
+        moved.mkdir(parents=True)
+        self.assert_refused(self.start("--kit", "addy", cwd=moved), "coderay", "code/coderay", "docs/setup.md")
+        self.add_project("homelab", prefix="holocron")
+        moved = self.tmp / "moved" / "homelab"
+        moved.mkdir()
+        self.assert_refused(self.start("--kit", "addy", cwd=moved), "homelab", "code/homelab", "docs/setup.md")
+
+    def test_a_new_project_works_without_git(self):
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        self.assert_ok(self.start("--kit", "addy", cwd=new, PATH=str(self.bin)))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], ["recipes-coordinator", "-c", str(new)])
+
+    def test_an_unknown_kit_is_refused_and_lists_the_known_ones(self):
+        for kit in ("ady", "add"):
+            with self.subTest(kit=kit):
+                self.assert_refused(self.start("coderay", "--kit", kit), f"kit called {kit}.", "main, addy")
+        self.add_project("old", kit="gone")
+        self.assert_refused(self.start("old"), "gone", "old/workflow.toml")
+
+    def test_a_failed_kit_list_is_reported(self):
+        self.assert_refused(self.start("coderay", FAKE_KITS_FAIL="no kits.conf"), "claude-kit kits", "no kits.conf")
+
+    def test_a_half_filled_profile_is_named_after_its_repo_not_its_profile_folder(self):
+        self.add_project("half", prefix="<prefix>", kit="<kit>", profile="half-profile")
+        self.assert_ok(self.start("half", "--kit", "addy"))
+        self.assert_typed("session:new", "block:new", self.command("half"))
+
+    def test_a_new_project_needs_a_kit_and_is_named_after_its_folder(self):
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        self.assert_refused(self.start(cwd=new), "--kit", "recipes")
+        self.assert_ok(self.start("--kit", "addy", cwd=new))
+        self.assertEqual(self.calls("rex", "new"), [["rex", "new", "recipes-coordinator", "-c", str(new), "--json"]])
+        self.assert_typed("session:new", "block:new", self.command("recipes"))
+
+    def test_a_new_project_in_a_subfolder_of_a_repo_starts_at_the_top(self):
+        new = self.tmp / "code" / "recipes"
+        (new / "src").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(new)], check=True)
+        self.assert_ok(self.start("--kit", "addy", cwd=new / "src"))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], ["recipes-coordinator", "-c", str(new)])
+
+    def test_git_variables_for_another_repo_are_ignored(self):
+        new, other = self.tmp / "code" / "recipes", self.tmp / "code" / "other"
+        for repo in (new, other):
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        self.assert_ok(self.start("--kit", "addy", cwd=new, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other)))
+        self.assertEqual(self.calls("rex", "new")[0][2], "recipes-coordinator")
+
+    def test_works_with_no_registry_at_all(self):
+        self.registry.unlink()
+        self.assert_ok(self.start("code/coderay", "--kit", "addy"))
+        self.assert_typed("session:new", "block:new", self.command())
+
+    def test_a_half_filled_profile_counts_as_not_set_up(self):
+        repo = self.add_project("half", prefix="<prefix>", kit="<kit>")
+        self.assert_refused(self.start(cwd=repo), "--kit", "half")
+        self.assert_ok(self.start("--kit", "addy", cwd=repo))
+        self.assert_typed("session:new", "block:new", self.command("half"))
+
+    def test_kit_overrides_the_profiles(self):
+        self.assert_ok(self.start("coderay", "--kit", "main"))
+        self.assert_typed("session:new", "block:new", self.command(kit="main"))
+
+    # Where it opens
+
+    def test_window_opens_a_tab_in_this_session(self):
+        for flag in ("--window", "--tab", "-w"):
+            with self.subTest(flag=flag):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start("coderay", flag, in_rex=True))
+                repo = str(self.tmp / "code" / "coderay")
+                self.assertEqual(
+                    self.calls("rex", "window"),
+                    [["rex", "window", "new", "coderay-coordinator", "-s", "session:me", "-c", repo, "--json"]],
+                )
+                self.assert_typed("session:me", "block:window", self.command())
+                self.assertEqual(self.calls("rex", "new") + self.calls("rex", "-C") + self.calls("rex", "session", "rename"), [])
+
+    def test_split_opens_a_pane_beside_this_one(self):
+        for side in ("right", "left", "above", "below"):
+            with self.subTest(side=side):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start("coderay", "--split", side, in_rex=True))
+                repo = str(self.tmp / "code" / "coderay")
+                self.assertEqual(
+                    self.calls("rex", "split"), [["rex", "split", "-s", "session:me", "-b", "block:mine", "--split", side, "-c", repo, "--json"]]
+                )
+                self.assert_typed("session:me", "block:split", self.command())
+
+    def test_window_split_and_here_need_a_live_rex_terminal(self):
+        # Outside Rex, --here would run a coordinator with no session to name,
+        # so the next wf-start would start a second one.
+        for flags in (["--window"], ["--split", "right"], ["--here"]):
+            with self.subTest(flags=flags):
+                self.assert_refused(self.start("coderay", *flags), "inside Rex")
+                self.assert_refused(self.start("coderay", *flags, REX_BLOCK="block:gone"), "inside Rex")
+
+    def test_a_new_session_does_not_need_a_live_rex_terminal(self):
+        self.assert_ok(self.start("coderay", REX_BLOCK="block:gone"))
+        self.assertEqual(len(self.calls("rex", "new")), 1)
+
+    def test_here_renames_this_session_and_runs_the_command_in_the_project(self):
+        self.assert_ok(self.start("coderay", "--here", in_rex=True))
+        self.assertEqual(
+            self.changes(),
+            [
+                ["rex", "session", "rename", "session:me", "coderay-coordinator"],
+                ["claude-kit", str(self.tmp / "code" / "coderay"), *self.command()[1:]],
+            ],
+        )
+
+    def test_here_starts_again_in_a_session_that_already_has_the_name(self):
+        self.set_sessions(("coderay-coordinator", "session:me"))
+        self.assert_ok(self.start("coderay", "--here", in_rex=True))
+        self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
+    def test_here_keeps_the_name_of_another_roles_session(self):
+        for label in ("alpha-coordinator", "coderay-advisor", "alpha-build-task-7"):
+            with self.subTest(label=label):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((label, "session:me"))
+                self.assert_ok(self.start("coderay", "--here", in_rex=True))
+                self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
+    def test_here_changes_nothing_when_it_cannot_enter_the_folder(self):
+        repo = self.tmp / "code" / "coderay"
+        repo.chmod(0o000)
+        self.addCleanup(repo.chmod, 0o755)
+        self.assert_refused(self.start("coderay", "--here", in_rex=True), "code/coderay")
+
+    def test_only_one_place_at_a_time(self):
+        result = self.start("coderay", "--here", "--window", in_rex=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not allowed with", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    # Already open
+
+    def test_a_coordinator_that_is_already_open_is_shown_not_started_twice(self):
+        self.set_sessions(("coderay-coordinator", "session:open"))
+        for flags in ([], ["--window"], ["--split", "right"]):
+            with self.subTest(flags=flags):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", *flags, in_rex=True)
+                self.assert_ok(result)
+                self.assertEqual(
+                    self.changes(), [["rex", "-C", "client:app", "do", "session.select", "session_id=session:open"]]
+                )
+                self.assertIn("already open", result.stdout)
+                self.assertIn("`wf-start coderay --here`", result.stdout)
+
+    def test_only_the_exact_name_counts_as_open(self):
+        self.set_sessions(("coderay-coordinator-old", "session:a"), ("my-coderay-coordinator", "session:b"))
+        self.assert_ok(self.start("coderay"))
+        self.assertEqual(len(self.calls("rex", "new")), 1)
+
+    def test_a_session_named_before_setup_chose_another_prefix_counts_as_open(self):
+        # A project's first session is named after its folder. The prefix is
+        # chosen during setup, and the coordinator never renames its session.
+        self.add_project("homelab", prefix="holocron")
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        result = self.start("holocron")
+        self.assert_ok(result)
+        self.assertIn("homelab-coordinator is already open", result.stdout)
+        self.assertEqual(self.calls("rex", "new"), [])
+        self.assertEqual(self.calls("rex", "-C")[0][-1], "session_id=session:open")
+
+    def test_another_projects_session_with_this_folders_name_does_not_count(self):
+        self.add_project("shared", prefix="mine")
+        self.add_project("elsewhere", prefix="shared")
+        self.set_sessions(("shared-coordinator", "session:open"))
+        self.assert_ok(self.start("mine"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "mine-coordinator")
+
+    def test_two_repos_with_one_folder_name_are_never_mixed_up(self):
+        self.add_project("a/app", prefix="a-app", profile="a-app")
+        self.add_project("b/app", prefix="b-app", profile="b-app")
+        self.set_sessions(("app-coordinator", "session:unclear"))
+        self.assert_ok(self.start("b-app"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "b-app-coordinator")
+        self.log.unlink()
+        self.assert_ok(self.start("b-app", "--here", in_rex=True))
+        self.assertEqual([c[0] for c in self.changes()], ["rex", "claude-kit"])
+
+    def test_a_prefix_two_projects_use_is_refused(self):
+        self.add_project("b/coderay", prefix="<prefix>", profile="second")  # half set up, so named after its folder
+        self.assert_refused(self.start(cwd=self.tmp / "code" / "coderay"), "session_prefix", "code/b/coderay")
+        self.add_project("third", prefix="coderay")
+        for name in ("second", "third"):
+            with self.subTest(name=name):
+                self.assert_refused(self.start(name), "session_prefix", "coderay")
+
+    def test_a_dry_run_does_not_switch_to_an_open_session(self):
+        self.set_sessions(("coderay-coordinator", "session:open"))
+        self.assert_ok(self.start("coderay", "--dry-run"))
+        self.assertEqual(self.changes(), [])
+
+    def test_the_way_to_start_again_repeats_what_the_profile_does_not_know(self):
+        new = self.tmp / "code" / "my recipes"
+        new.mkdir()
+        self.set_sessions(("coderay-coordinator", "session:a"), ("my recipes-coordinator", "session:b"))
+        self.assertIn("`wf-start coderay --here --kit main`", self.start("coderay", "--kit", "main").stdout)
+        self.assertIn(f"`wf-start '{new}' --here --kit addy`", self.start("--kit", "addy", cwd=new).stdout)
+
+    def test_here_refuses_when_another_session_is_the_coordinator(self):
+        self.set_sessions(("coderay-coordinator", "session:open"))
+        self.assert_refused(self.start("coderay", "--here", in_rex=True), "already open", "`rex kill coderay-coordinator`")
+        self.add_project("homelab", prefix="holocron")
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        self.assert_refused(self.start("holocron", "--here", in_rex=True), "already open", "`rex kill homelab-coordinator`")
+
+    # The first message
+
+    def test_prompt_replaces_the_first_message(self):
+        message = "Run your restart procedure, then tell me what's next; cost < $5 & \"done\"?"
+        self.assert_ok(self.start("coderay", "--prompt", message))
+        self.assert_typed("session:new", "block:new", self.command(message=message))
+
+    def test_an_empty_prompt_sends_no_first_message(self):
+        self.assert_ok(self.start("coderay", "--prompt", ""))
+        self.assert_typed("session:new", "block:new", self.command(message=None))
+
+    def test_a_prompt_that_starts_with_a_dash_is_refused(self):
+        self.assert_refused(self.start("coderay", "--prompt=--version"), "--prompt")
+
+    def test_a_prompt_with_a_line_break_or_control_character_is_refused(self):
+        for message in ("one\ntwo", "tab\there", "\x1b[A"):
+            with self.subTest(message=message):
+                self.assert_refused(self.start("coderay", "--prompt", message), "one line")
+
+    def test_a_prompt_too_long_to_type_is_refused(self):
+        # A terminal can drop the end of a line of over 1,024 bytes typed before the shell is ready.
+        self.assert_refused(self.start("coderay", "--prompt", "x" * 950), "too long")
+        self.assert_ok(self.start("coderay", "--prompt", "x" * 700))
+        self.assert_ok(self.start("coderay", "--here", "--prompt", "x" * 950, in_rex=True))
+
+    # Going there, dry runs and failures
+
+    def test_empty_lists_from_rex_are_not_a_crash(self):
+        self.sessions.write_text('{"sessions": null}')
+        self.clients.write_text('{"clients": null}')
+        result = self.start("coderay")
+        self.assert_ok(result)
+        self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_says_where_to_go_when_it_cannot_switch_the_app(self):
+        for clients in ([CLI], [APP, {**APP, "client_id": "client:two"}]):
+            with self.subTest(clients=len(clients)):
+                self.log.unlink(missing_ok=True)
+                self.set_clients(*clients)
+                result = self.start("coderay")
+                self.assert_ok(result)
+                self.assertEqual(self.calls("rex", "-C"), [])
+                self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_a_failed_switch_is_not_a_failed_start(self):
+        result = self.start("coderay", FAKE_REX_FAIL="session.select")
+        self.assert_ok(result)
+        self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_dry_run_shows_the_plan_and_changes_nothing(self):
+        for flags in ([], ["--window"], ["--split", "below"], ["--here"]):
+            with self.subTest(flags=flags):
+                result = self.start("coderay", "--dry-run", *flags, in_rex=True)
+                self.assert_ok(result)
+                self.assertIn(shlex.join(self.command()), result.stdout)
+                self.assertIn(str(self.tmp / "code" / "coderay"), result.stdout)
+                self.assertEqual(self.changes(), [])
+
+    def test_a_rex_failure_is_reported_in_its_own_words(self):
+        result = self.start("coderay", FAKE_REX_FAIL="new coderay")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("wf-start: rex new failed: Error: fake failure", result.stderr)
+        self.assertEqual(self.calls("rex", "send"), [])
+
+    def test_a_command_that_could_not_be_typed_says_how_to_try_again(self):
+        result = self.start("coderay", FAKE_REX_FAIL="send -s")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rex kill coderay-coordinator", result.stderr)
+        result = self.start("coderay", "--window", in_rex=True, FAKE_REX_FAIL="send -s")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("rex kill", result.stderr)
+
+    def test_unreadable_rex_output_is_one_line_not_a_traceback(self):
+        self.sessions.write_text("not json")
+        self.assert_refused(self.start("coderay"), "cannot read what rex session printed")
+
+    def test_a_missing_tool_is_named(self):
+        for tool in ("claude-kit", "rex"):
+            with self.subTest(tool=tool):
+                text = (self.bin / tool).read_text()
+                (self.bin / tool).unlink()
+                self.assert_refused(self.start("coderay"), tool, "PATH")
+                self.write_tool(tool, text)
+
+    def test_runs_through_a_link_on_path(self):
+        link = self.bin / "wf-start"
+        link.symlink_to(WF_START)
+        result = subprocess.run([sys.executable, str(link), "coderay", "-n"], capture_output=True, text=True, env=self.env, cwd=self.tmp)
+        self.assert_ok(result)
+
+    def test_help_names_every_option(self):
+        result = self.start("--help")
+        self.assert_ok(result)
+        for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run"):
+            self.assertIn(option, result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
