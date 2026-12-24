@@ -40,6 +40,8 @@ elif sys.argv[1] == "capture":
 
 IDLE = "line 1\n\nline 2\n  \nline 3\n> \n\n  ? for shortcuts\n \n"
 BUSY = "line 1\nline 2\n* Working... (esc to interrupt)\n"
+# A prompt that opened while the input box held text: its usual last line is gone.
+OVER_A_DRAFT = " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n Send or clear your message to answer \u00b7 ctrl+s to stash\n\u2500\u2500\u2500 build \u2500\n\u276f ok\n\u2500\u2500\u2500\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)\n"
 # The last lines of real prompts, from Claude Code 2.1.358.
 PROMPTS = {
     "merge": " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\n",
@@ -48,6 +50,10 @@ PROMPTS = {
     "plan": "   \u276f 1. Yes, and use auto mode\n   ctrl+g to edit in Vim \u00b7 a-plan.md \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
     "trust": " Trust this folder?\n \u276f No, exit\n   Yes, I trust this folder\n enter to confirm \u00b7 esc to cancel\n",
     "capital letter": " Do you want to proceed?\n   2. No\n Esc to cancel\n",
+    "new MCP server": " \u276f 1. Use this server\n enter to confirm \u00b7 esc to reject\n",
+    "new MCP servers": " \u276f [ ] one\n   [ ] two\n space to select \u00b7 esc to reject all\n",
+    "eight lines up": " tab to amend \u00b7 esc to cancel\n" + "".join(f" row {n}\n" for n in range(7)),
+    "typed text in the box": OVER_A_DRAFT,
     "narrow pane": " \u276f 1. Yes\n   2. No\n tab to amend \u00b7 ctrl+x r to report\n unwanted prompt \u00b7 esc to\n cancel\n",
 }
 
@@ -222,15 +228,15 @@ class CommandTest(WfSessionTest):
                 result = self.run_session("send", "build", "ok")
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "")
-                self.assertEqual(result.stderr, "wf-session: a prompt is open in build, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered.\n")
+                self.assertEqual(result.stderr, "wf-session: a prompt is open in build, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered. If the screen shows no prompt, ask the owner to send it.\n")
                 self.assertEqual(self.sends(), [])
 
     def test_send_does_not_press_enter_if_a_prompt_opens_while_it_types(self):
         (self.tmp / "count").unlink(missing_ok=True)
-        self.set_screens(IDLE, PROMPTS["merge"])
+        self.set_screens(IDLE, OVER_A_DRAFT)
         result = self.run_session("send", "build", "ok")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "wf-session: a prompt opened in build while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box.\n")
+        self.assertEqual(result.stderr, "wf-session: a prompt opened in build while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box. If the screen shows no prompt, ask the owner to send it.\n")
         self.assertEqual(self.sends(), [["send", "-s", "S2", "--", "ok"]])
 
     def test_send_reads_the_block_it_types_into(self):
@@ -241,13 +247,27 @@ class CommandTest(WfSessionTest):
 
     def test_send_works_while_the_session_is_busy_or_only_mentions_the_words(self):
         old = "press esc to cancel the prompt\n" + "".join(f"line {n}\n" for n in range(8))
-        for name, screen in {"busy": BUSY, "a shell with nothing on it": "", "words higher up": old}.items():
+        for name, screen in {"busy": BUSY, "a shell with nothing on it": "", "words higher up": old, "cancel on its own": "the build was cancelled\ncancel to stop\n"}.items():
             with self.subTest(screen=name):
                 self.log.unlink(missing_ok=True)
                 self.set_screens(screen)
                 result = self.run_session("send", "build", "hi")
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
                 self.assertEqual(len(self.sends()), 2)
+
+    def test_send_refuses_text_that_quotes_a_prompt(self):
+        # On screen it would look like an open prompt, to this send and to later ones.
+        for text in ("Press Esc to cancel it.", "esc to\nreject", "Send or clear your message to answer"):
+            with self.subTest(text=text):
+                self.log.unlink(missing_ok=True)
+                result = self.run_session("send", "build", text)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr, "wf-session: the text quotes words that mark an open prompt, such as \"esc to cancel\", so nothing was typed. Put the text in a file and send its path.\n")
+                self.assertEqual(self.sends(), [])
+
+    def test_the_help_says_send_refuses_while_a_prompt_is_open(self):
+        text = " ".join(self.run_session("--help").stdout.split())
+        self.assertIn("send types nothing and exits 1 while a prompt is open in LABEL", text)
 
     def test_send_types_nothing_if_the_screen_cannot_be_read(self):
         self.env["FAKE_REX_FAIL_AT"] = "1"

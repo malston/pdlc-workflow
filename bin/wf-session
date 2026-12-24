@@ -95,24 +95,30 @@ show() { [[ -z "$screen" ]] || printf '%s\n' "$screen"; }
 dot=$'\xc2\xb7'  # the middle dot in Claude Code's footer, kept out of this ASCII file
 busy() { show | tail -8 | grep -Eq "esc to interrupt|still running|[0-9]+ shells? $dot|[0-9]+ agents? $dot|[0-9]+ background tasks?|Waiting for [0-9]+ background"; }
 
-# Every Claude Code prompt (permission, edit, question, plan, folder trust) ends
-# with "esc to cancel", split over two lines in a narrow pane.
-prompt_open() { [[ "$(show | tail -8 | tr -s '[:space:]' ' ' | tr '[:upper:]' '[:lower:]')" == *"esc to cancel"* ]]; }
+# A Claude Code prompt ends with "esc to cancel" (permission, edit, question, plan,
+# folder trust) or "esc to reject" (a new MCP server). With text in the input box it
+# ends with "Send or clear your message to answer". A narrow pane splits these lines.
+prompt_words='esc to (cancel|reject)|clear your message to answer'
+quotes_a_prompt() { [[ "$(tr -s '[:space:]' ' ' | tr '[:upper:]' '[:lower:]')" =~ $prompt_words ]]; }
+prompt_open() { show | tail -8 | quotes_a_prompt; }
 
 case "$cmd" in
   tail) read_screen; show | tail -n "${3:-40}" ;;
   busy) read_screen; busy ;;
   send)
     # --: rex reads flags with pflag, so text starting with - would be taken as flags.
+    if printf '%s\n' "$3" | quotes_a_prompt; then
+      echo "wf-session: the text quotes words that mark an open prompt, such as \"esc to cancel\", so nothing was typed. Put the text in a file and send its path." >&2; exit 1
+    fi
     read_screen
     if prompt_open; then
-      echo "wf-session: a prompt is open in $label, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered." >&2; exit 1
+      echo "wf-session: a prompt is open in $label, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered. If the screen shows no prompt, ask the owner to send it." >&2; exit 1
     fi
     rex send -s "$sid" ${block[@]+"${block[@]}"} -- "$3"; sleep 1
     # Checked again, since a prompt can open while the text is typed.
     read_screen
     if prompt_open; then
-      echo "wf-session: a prompt opened in $label while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box." >&2; exit 1
+      echo "wf-session: a prompt opened in $label while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box. If the screen shows no prompt, ask the owner to send it." >&2; exit 1
     fi
     rex send -s "$sid" ${block[@]+"${block[@]}"} -- $'\r'
     ;;
