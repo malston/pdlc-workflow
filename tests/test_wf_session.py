@@ -41,16 +41,17 @@ elif sys.argv[1] == "capture":
 IDLE = "line 1\n\nline 2\n  \nline 3\n> \n\n  ? for shortcuts\n \n"
 BUSY = "line 1\nline 2\n* Working... (esc to interrupt)\n"
 # A prompt that opened while the input box held text: its usual last line is gone.
-OVER_A_DRAFT = " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n Send or clear your message to answer \u00b7 ctrl+s to stash\n\u2500\u2500\u2500 build \u2500\n\u276f ok\n\u2500\u2500\u2500\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)\n"
-# The last lines of real prompts, from Claude Code 2.1.358.
+OVER_A_DRAFT = " Do you want to proceed?\n   1. Yes\n   2. No\n\n  Send or clear your message to answer \u00b7 ctrl+s to stash\n\u2500\u2500\u2500 build \u2500\n\u276f ok\n\u2500\u2500\u2500\n  \u23f5\u23f5 auto mode on (shift+tab to cycle)\n"
+# Prompts from Claude Code 2.1.358. The closing words, which are what send looks for, are
+# real in each one; some answers above them are shortened.
 PROMPTS = {
-    "merge": " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\n",
-    "edit": " \u276f 1. Yes\n   3. No\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
-    "question": "  \u276f 1. Red\n    3. Type something else\n  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
-    "plan": "   \u276f 1. Yes, and use auto mode\n   ctrl+g to edit in Vim \u00b7 a-plan.md \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "merge": " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\n",
+    "edit": " Do you want to make this edit to a.txt?\n \u276f 1. Yes\n   3. No\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "question": "  Do you prefer red or blue?\n  \u276f 1. Red\n       You prefer red.\n    2. Blue\n       You prefer blue.\n    3. Type something else\n  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "plan": "   Would you like to proceed?\n   \u276f 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n        shift+tab to approve with this feedback\n   ctrl+g to edit in Vim \u00b7 a-plan.md \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
     "trust": " Trust this folder?\n \u276f No, exit\n   Yes, I trust this folder\n enter to confirm \u00b7 esc to cancel\n",
     "capital letter": " Do you want to proceed?\n   2. No\n Esc to cancel\n",
-    "new MCP server": " \u276f 1. Use this server\n enter to confirm \u00b7 esc to reject\n",
+    "new MCP server": "    Use this MCP server\n    Use this and all future MCP servers in this project\n  \u276f Continue without using this MCP server\n  enter to confirm \u00b7 esc to reject\n",
     "new MCP servers": " \u276f [ ] one\n   [ ] two\n space to select \u00b7 esc to reject all\n",
     "eight lines up": " tab to amend \u00b7 esc to cancel\n" + "".join(f" row {n}\n" for n in range(7)),
     "typed text in the box": OVER_A_DRAFT,
@@ -268,6 +269,7 @@ class CommandTest(WfSessionTest):
     def test_the_help_says_send_refuses_while_a_prompt_is_open(self):
         text = " ".join(self.run_session("--help").stdout.split())
         self.assertIn("send types nothing and exits 1 while a prompt is open in LABEL", text)
+        self.assertIn('It also refuses TEXT that quotes the words that end a prompt, such as "esc to cancel": put that text in a file and send its path.', text)
 
     def test_send_types_nothing_if_the_screen_cannot_be_read(self):
         self.env["FAKE_REX_FAIL_AT"] = "1"

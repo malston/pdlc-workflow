@@ -316,8 +316,12 @@ class TargetTest(unittest.TestCase):
         _, body = split(read("advisor"))
         self.assertIn("\n2. Check each acceptance line and each verify line of the task in the task list, and the outcome in the task's prompt (`<state_dir>/prompts/task-<id>.txt`). Name any line the PR does not meet.\n", section(body, "How to review"))
 
+    def test_the_second_reviewer_gets_the_target_too(self):
+        _, body = split(read("advisor"))
+        self.assertIn("give it only the diff, the task's acceptance lines and the outcome in the task's prompt, and report its findings next to yours.", section(body, "How to review"))
+
     def test_the_spec_covers_the_target(self):
-        self.assertIn("(each prompt names the outcome and the check that shows it; any number in it was set by the owner, the spec or the task list, and the advisor asks the owner when a needed one is missing)", (ROOT / "SPEC.md").read_text())
+        self.assertIn("(each prompt names the outcome and the check that shows it, and the principles file and section when the task touches one; any number in it was set by the owner, the spec or the task list, and the advisor asks the owner when a needed one is missing)", (ROOT / "SPEC.md").read_text())
 
 
 class RulingsTest(unittest.TestCase):
@@ -449,11 +453,11 @@ class PrinciplesFileTest(unittest.TestCase):
                 self.assertIn("security-principles.md", (ROOT / name).read_text())
 
     def test_the_setup_guide_says_wf_check_misses_an_unfilled_security_file(self):
-        self.assertIn("a placeholder left in `docs/security-principles.md`", (ROOT / "docs" / "setup.md").read_text())
+        self.assertIn("`wf-check` finds a placeholder you missed, but not an empty command, a spec file that does not exist, or a placeholder left in `docs/security-principles.md`.", (ROOT / "docs" / "setup.md").read_text())
 
     def test_the_setup_guide_says_how_to_add_the_security_file(self):
         self.assertIn(
-            '''If security matters in this project, copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.''',
+            '''If security matters in this project, write down its principles. This step is the owner's, since only the owner can say which risks are acceptable. Copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo (make `docs/` if it is not there) and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.''',
             (ROOT / "docs" / "setup.md").read_text(),
         )
 
@@ -469,7 +473,7 @@ class UpkeepReportTest(unittest.TestCase):
 
     def test_the_prompt_finds_the_profile_itself_and_stops_without_one(self):
         self.assertIn(
-            "\n1. Find this project's profile: the folder of the file on the `pdlc: project rules from <path>` line in your context. If that line is missing, say so and stop. Follow those rules, and read `workflow.toml` beside them for `product_repo`, `state_dir`, `spec_files` and `[[protected]]`. Never open or search a `[[protected]]` folder.\n",
+            "\n1. Find this project's profile: the folder of the file on the `pdlc: project rules from <path>` line in your context. If that line is missing, say so and stop. Follow those rules, and read `workflow.toml` beside them for `product_repo`, `state_dir`, `spec_files` and `[[protected]]`. Never open or search a `[[protected]]` folder, or name one in a command.\n",
             self.prompt,
         )
         # The line the hook prints.
@@ -480,7 +484,7 @@ class UpkeepReportTest(unittest.TestCase):
         self.assertIn("\n3. Back each proposal with evidence: a file and line, a CI run, or a version number. Do not run the app or the tests, and make no paid calls.\n", self.prompt)
 
     def test_the_prompt_writes_one_short_report_and_changes_nothing_else(self):
-        self.assertIn("\n4. Write at most five proposed tasks, most useful first, to `<product_repo>/<state_dir>/reports/upkeep-<YYYY-MM-DD>.md`. If that file exists, add `-2` to the new name and leave the first one alone. Give each one its evidence and acceptance lines. If nothing new is worth doing, say that in the report. End with \"Still open\": one line for each proposal in an earlier report that still holds and is not on the task list, in an open PR, or marked declined. Name the report it came from, and put security ones first.\n", self.prompt)
+        self.assertIn("\n4. Write at most five proposed tasks, most useful first, to `<product_repo>/<state_dir>/reports/upkeep-<YYYY-MM-DD>.md`. If that file exists, add `-2`, or the next free number, to the new name and leave the earlier ones alone. Give each one its evidence and acceptance lines. If nothing new is worth doing, say that in the report. End with \"Still open\": one line for each proposal in an earlier report that still holds and is not on the task list, in an open PR, or marked declined. Name the report it came from, and put security ones first.\n", self.prompt)
         self.assertTrue(self.prompt.endswith("\n5. Change nothing else: no code, no branches, no PRs or issues, no other sessions.\n"))
 
     def test_the_coordinator_mentions_a_new_report_and_the_owner_picks(self):
@@ -493,9 +497,14 @@ class UpkeepReportTest(unittest.TestCase):
     def test_the_setup_guide_says_how_to_schedule_it(self):
         guide = (ROOT / "docs" / "setup.md").read_text()
         text = guide[guide.index("## Optional: a weekly upkeep report"):guide.index("## Adding another project")]
-        for words in ("`templates/upkeep.md`", "**Only on this computer**", "**Weekly**", "**Auto**", "Leave **Worktree** off", "**Run now**", "`~/.claude`", "still open", "**Edit** form", "**History** list", "paste it in again"):
+        for words in ("Paste all of `templates/upkeep.md` as the instructions.", "Set it up in the Claude desktop app, once per project, on the computer where the project's coordinator runs. The state folder is not shared between computers, so a report made elsewhere would miss the coordinator's notes, and the coordinator would not see it.", "**Only on this computer**", "**Weekly**", "**Auto**", "Leave **Worktree** off", "**Run now**", "`~/.claude`", "still open", "**Edit** form", "**History** list", "paste it in again"):
             with self.subTest(words=words):
                 self.assertIn(words, text)
+
+    def test_the_setup_guide_covers_a_project_that_moves(self):
+        guide = (ROOT / "docs" / "setup.md").read_text()
+        moving = guide[guide.index("## Removing or moving a project"):guide.index("## Upgrades")]
+        self.assertIn("If the project has a weekly upkeep task, pick the new folder in the task's **Edit** form.", moving)
 
     def test_the_docs_that_list_the_templates_list_the_prompt(self):
         for name in ("SPEC.md", "docs/reference.md"):

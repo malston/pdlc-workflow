@@ -28,7 +28,9 @@ does not count as done. It exits 2 if MAX_SECONDS (default 3600) runs out. A
 failed rex call is an error (exit 1), never an idle screen.
 
 send types nothing and exits 1 while a prompt is open in LABEL, such as a
-permission prompt: Enter would choose the highlighted answer, usually Yes.
+permission prompt: Enter would choose the highlighted answer, usually Yes. It
+also refuses TEXT that quotes the words that end a prompt, such as "esc to
+cancel": put that text in a file and send its path.
 
 Use wait-for with a session told to create FILE as its last step whenever it
 stops, done or needing an answer: a working session's screen can read as idle,
@@ -106,7 +108,6 @@ case "$cmd" in
   tail) read_screen; show | tail -n "${3:-40}" ;;
   busy) read_screen; busy ;;
   send)
-    # --: rex reads flags with pflag, so text starting with - would be taken as flags.
     if printf '%s\n' "$3" | quotes_a_prompt; then
       echo "wf-session: the text quotes words that mark an open prompt, such as \"esc to cancel\", so nothing was typed. Put the text in a file and send its path." >&2; exit 1
     fi
@@ -114,6 +115,7 @@ case "$cmd" in
     if prompt_open; then
       echo "wf-session: a prompt is open in $label, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered. If the screen shows no prompt, ask the owner to send it." >&2; exit 1
     fi
+    # --: rex reads flags with pflag, so text starting with - would be taken as flags.
     rex send -s "$sid" ${block[@]+"${block[@]}"} -- "$3"; sleep 1
     # Checked again, since a prompt can open while the text is typed.
     read_screen
