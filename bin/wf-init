@@ -345,29 +345,50 @@ def settings_to_check():
     """(settings files, canary calls, what was not checked and why) from the registry.
 
     Any failure goes in the third, since --install-guard is the fix for a broken setup.
+    The calls are None when the registry or a profile is broken, since the guard then
+    blocks every call, and [] when nothing is protected.
     """
+    calls = None
     try:
         registry = pdlc_profile.registry_path()
         if not os.path.lexists(registry):
+            calls = []
             raise Failure(f"there is no registry at {registry}, so no project names a kit yet")
         profiles = pdlc_profile.load_registry()
         calls = pdlc_settings.canary_calls(pdlc_profile.protected_entries(profiles))
         files, unfound = pdlc_settings.default_files(profiles)
     except (Failure, pdlc_profile.ProfileError, OSError, ValueError, RecursionError) as exc:
-        return [pdlc_profile.pdlc_home() / "settings.json"], [], [f"any kit's settings.json: {exc}"]
+        return [pdlc_profile.pdlc_home() / "settings.json"], calls, [f"any kit's settings.json: {exc}"]
     return pdlc_settings.distinct(files), calls, [f"the settings.json of {u.kit}: {u.reason}" for u in unfound]
 
 
-def judge(path, calls, python):
-    """("good", "add" or "fix", what to say about it) for the settings file at path.
+def harmless_call_problem(hook, env):
+    """Why this guard entry would stop a call that names no protected folder, or None."""
+    limit = pdlc_settings.time_limit(hook)
+    result = pdlc_settings.run_hook(hook["command"], "true", limit, env)
+    if result is not None and result.returncode == 0:
+        return None
+    why = f"timed out after {limit}s" if result is None else f"exit {result.returncode}: {pdlc_settings.first_line(result.stderr)}"
+    return f"{hook['command']}: does not let a harmless call through ({why})"
 
-    It is good when wf-check would pass its guard entry and, if python is given,
-    the entry calls that interpreter.
+
+def judge(path, calls, python):
+    """("good", "add", "fix" or "untested", what to say about it) for the settings file at path.
+
+    It is good when wf-check would pass its guard entry, the entry lets a harmless
+    call through when there are no canary calls to try, and, if python is given, it
+    calls that interpreter.
     """
     problems = Problems()
     try:
         settings = pdlc_settings.load_settings(path)
-        pdlc_settings.check_guards(problems, settings, calls)
+        pdlc_settings.check_guards(problems, settings, calls or [])
+        if calls == [] and not problems:
+            problems.extend(filter(None, (harmless_call_problem(hook, settings.env) for hook in settings.guards)))
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError):  # from os.getcwd
+            return "untested", "the folder you are in no longer exists, so its guard entry could not be run"
+        return "untested", f"its guard entry could not be run: {exc}"
     except ValueError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
             return "add", "there is no such file, so create it"
@@ -391,17 +412,23 @@ def calls_python(command, env, python):
 def report_settings(entry, python):
     """Say which settings files need the guard entry, and print it unless none does."""
     files, calls, unchecked = settings_to_check()
-    found = {"good": [], "add": [], "fix": []}
+    kits_unchecked = bool(unchecked)
+    found = {"good": [], "add": [], "fix": [], "untested": []}
     say("Settings files checked:")
     for path in files:
         verdict, text = judge(path, calls, python)
         found[verdict].append(str(path))
-        say(f"  {path}: {text}")
+        if verdict == "untested":
+            unchecked.append(f"{path}: {text}")
+        else:
+            say(f"  {path}: {text}")
     for what in unchecked:
         say(f"Not checked: {what}")
     say("A kit that no registered profile names yet is not in this list. Its settings.json needs the entry too, before a role starts under it.")
     say()
-    add = found["add"] + (["the settings.json of each kit not checked, if it lacks the entry"] if unchecked else [])
+    add = found["add"] + [f"{path}, if it lacks the entry" for path in found["untested"]]
+    if kits_unchecked:
+        add.append("the settings.json of each kit not checked, if it lacks the entry")
     if not add and not found["fix"]:
         say("Nothing needs adding to these files. For a kit that is not listed, copy the guard entry from one of them.")
         return

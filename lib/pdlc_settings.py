@@ -235,7 +235,12 @@ def guard_mismatch(guard):
     return None
 
 
-def run_call(report, command, call, limit, env):
+def time_limit(hook):
+    return min(hook.get("timeout", TIMEOUT), TIMEOUT)
+
+
+def run_hook(command, call, limit, env):
+    """The result of a hook command given a Bash call, run as Claude Code runs it, or None if it timed out."""
     payload = json.dumps(
         {
             "session_id": "wf-check",
@@ -246,7 +251,7 @@ def run_call(report, command, call, limit, env):
         }
     )
     try:
-        result = subprocess.run(
+        return subprocess.run(
             ["/bin/sh", "-c", command],
             input=payload,
             capture_output=True,
@@ -256,9 +261,14 @@ def run_call(report, command, call, limit, env):
             timeout=limit,
         )
     except subprocess.TimeoutExpired:
+        return None
+
+
+def run_call(report, command, call, limit, env):
+    result = run_hook(command, call, limit, env)
+    if result is None:
         report.call("NOT BLOCKED", call, f" (timed out after {limit}s)")
-        return
-    if result.returncode == 2 and result.stderr.startswith(REFUSAL):
+    elif result.returncode == 2 and result.stderr.startswith(REFUSAL):
         report.call("blocked", call)
     elif result.returncode == 2:
         report.call("ERROR", call, f" exit 2 without the guard's refusal: {first_line(result.stderr)}")
@@ -329,6 +339,5 @@ def check_guards(report, settings, calls, plugin_root=None, env=None, env_source
         installed = pdlc_profile.guard_install_dir() / "hooks" / GUARD_NAME
         for mismatch in filter(None, mismatches):
             report.fail(f"{path}: {mismatch}; point the entry at {installed} (`wf-init --install-guard`)")
-        limit = min(hook.get("timeout", TIMEOUT), TIMEOUT)
         for call in calls:
-            run_call(report, command, call, limit, env)
+            run_call(report, command, call, time_limit(hook), env)

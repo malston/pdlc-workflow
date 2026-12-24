@@ -922,6 +922,71 @@ class SettingsLookupTest(WfInitTest):
         self.assert_nothing_to_add(result)
         self.assertNotIn(str(self.kit_settings), result.stdout)
 
+    def kit_line(self, result):
+        [line] = [line for line in result.stdout.splitlines() if line.startswith(f"  {self.kit_settings}: ")]
+        return line
+
+    def test_a_bad_kit_value_does_not_stop_entries_being_tested(self):
+        self.add_profile("two", "kit = 5\n")
+        self.write_settings(self.user_settings, self.group(python=self.tmp / "gone"))
+        result = self.install()
+        self.assert_entry(result, fix=["user"])
+        self.assertIn("NOT BLOCKED ls vault-x (exit 127)", result.stdout)
+
+    def test_with_nothing_protected_an_entry_that_stops_a_harmless_call_does_not_count(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        self.assert_nothing_to_add(self.install())
+        refuses = self.write_script(self.tmp / "refuses", "#!/bin/sh\necho too old >&2\nexit 2\n")
+        slow = self.write_script(self.tmp / "slow", "#!/bin/sh\nexec sleep 5\n")
+        cases = {
+            "exit 127": self.group(python=self.tmp / "gone"),
+            "exit 2: too old": self.group(python=refuses),
+            "timed out after 1s": self.group(python=slow, timeout=1),
+        }
+        for reason, group in cases.items():
+            with self.subTest(reason=reason):
+                self.write_settings(self.kit_settings, group)
+                result = self.install()
+                self.assert_entry(result, fix=["kit"])
+                self.assertIn("does not let a harmless call through", self.kit_line(result))
+                self.assertIn(reason, self.kit_line(result))
+
+    def test_with_nothing_protected_every_guard_entry_is_tried(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        self.write_settings(self.kit_settings, self.group(), self.group(python=self.tmp / "gone"))
+        self.assert_entry(self.install(), fix=["kit"])
+
+    def test_with_no_registry_a_dead_entry_does_not_count(self):
+        # The guard allows every call then, so a harmless one shows whether it runs.
+        self.registry.unlink()
+        self.write_settings(self.user_settings, self.group(python=self.tmp / "gone"))
+        self.assert_entry(self.install(), fix=["user"])
+
+    def test_a_broken_profile_does_not_make_a_good_entry_one_to_fix(self):
+        # The guard blocks every call on purpose then.
+        self.workflow.write_text("not toml")
+        self.assertIn(f"  {self.user_settings}: has the guard entry\n", self.install().stdout)
+
+    def test_from_a_deleted_folder_it_still_prints_the_entry(self):
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        self.kit_settings.write_text("{}")
+        code = f"import os, sys; os.rmdir({str(gone)!r}); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(WF_INIT), "--install-guard"],
+            capture_output=True,
+            text=True,
+            env=self.env(),
+            cwd=gone,
+            timeout=60,
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        self.assertEqual(self.settings_entry(result), self.group())
+        self.assertEqual(self.told_to("Add this entry", result), ["user", "kit"])
+        self.assertIn(f"Not checked: {self.user_settings}: the folder you are in no longer exists", result.stdout)
+        self.assertNotIn(f"{self.user_settings}: has the guard entry", result.stdout)
+        self.assertIn(f"in {self.user_settings}, if it lacks the entry", result.stdout)
+
     def test_python_prints_the_entry_for_a_file_that_calls_another_one(self):
         python = self.write_script(self.tmp / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
         self.write_settings(self.kit_settings, self.group(python=python))
