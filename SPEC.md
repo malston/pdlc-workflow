@@ -27,7 +27,8 @@ hooks/clean_room_guard.py        limits a clean-room session to its folder; writ
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
 lib/pdlc_names.py                finds forbidden words by keyed hash (shared by wf-names and the tests)
 lib/forbidden-words.hmac         the keyed hashes of the forbidden words
-templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md
+templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md,
+                                 and SECURITY.md, which the user copies into a product repo by hand
 tests/                           the suite; standard library only
 README.md                        what the plugin is for, in plain words
 docs/user-guide.md               day-to-day use, in plain words

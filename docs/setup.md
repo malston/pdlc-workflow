@@ -106,7 +106,7 @@ Fill in the profile:
 
 1. Fill in every `<...>` placeholder in `workflow.toml`.
 2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
-3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan.
+3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan. If security matters in this project, copy `templates/SECURITY.md` to `docs/SECURITY.md` in the product repo, fill it in, commit it to `main`, and add it to the end of `spec_files`.
 4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").

@@ -401,6 +401,41 @@ class RunTheAppTest(unittest.TestCase):
         self.assertIn("- Claude can start it: leave `disable-model-invocation` out of its frontmatter.", step)
 
 
+class PrinciplesFileTest(unittest.TestCase):
+    def test_the_advisor_names_the_principles_file_in_the_prompt(self):
+        _, body = split(read("advisor"))
+        steps = section(body, "How to write a task prompt")
+        first = steps[steps.index("1. "):steps.index("\n2. ")]
+        self.assertTrue(
+            first.endswith(
+                " When the task touches an area that a principles file in `spec_files` covers, such as `docs/SECURITY.md`, name the file and the section. The builder does not read that file unless the prompt names it."
+            ),
+            first,
+        )
+
+    def test_the_builder_reads_only_the_first_spec_file_and_the_task_list_unprompted(self):
+        # The advisor's reason for naming the file. If this changes, change the advisor too.
+        _, body = split(read("builder"))
+        self.assertIn("Read the first spec file (usually `SPEC.md`), then your task in the task list (usually `tasks/todo.md`), then the code and tests it touches.", body)
+
+    def test_the_security_template_has_the_four_headings_each_with_a_line_to_fill_in(self):
+        text = (ROOT / "templates" / "SECURITY.md").read_text()
+        parts = text.split("\n## ")
+        self.assertEqual(
+            [part.split("\n", 1)[0] for part in parts],
+            ["# Security principles", "What we protect", "Who we protect it from", "What we accept", "What always needs the owner"],
+        )
+        for part in parts[1:]:
+            with self.subTest(heading=part.split("\n", 1)[0]):
+                self.assertRegex(part, r"\n- `<[^>]+>`\n")
+
+    def test_the_setup_guide_says_how_to_add_the_security_file(self):
+        self.assertIn(
+            "If security matters in this project, copy `templates/SECURITY.md` to `docs/SECURITY.md` in the product repo, fill it in, commit it to `main`, and add it to the end of `spec_files`.",
+            (ROOT / "docs" / "setup.md").read_text(),
+        )
+
+
 class MergePromptTest(unittest.TestCase):
     """An ask rule in the owner's settings makes Claude Code itself ask before a merge."""
 
