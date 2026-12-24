@@ -663,6 +663,19 @@ class CommandLineTest(WfInitTest):
             with self.subTest(args=args):
                 self.assertEqual(self.run_init(*args).returncode, 2)
 
+    def test_no_arguments_point_a_new_project_to_wf_start(self):
+        result = self.run_init()
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn("one of the arguments --profile --install-guard --remove is required", result.stderr)
+        self.assertIn("To set up a new project, run `wf-start --kit <kit>` in its folder.", result.stderr)
+
+    def test_other_wrong_arguments_do_not_mention_wf_start(self):
+        for args in (["--root", "/x"], ["--python", "/x"], ["--profile", "/x"], ["--nope"]):
+            with self.subTest(args=args):
+                result = self.run_init(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertNotIn("wf-start", result.stderr)
+
     def test_profile_needs_a_root(self):
         self.assertEqual(self.run_init("--profile", str(self.profile)).returncode, 2)
 

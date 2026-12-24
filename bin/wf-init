@@ -34,7 +34,12 @@ STATE_TEMPLATES = ["handoff.md", "carry-forward.md", "rulings.md"]
 MIN_PYTHON = (3, 11)
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
-HELP = """\
+NEW_PROJECT = "To set up a new project, run `wf-start --kit <kit>` in its folder."
+
+HELP = f"""\
+{NEW_PROJECT} It opens the
+coordinator, which offers to do the setup and runs wf-init for you.
+
 Modes (pick one):
   --profile FOLDER --root PATH [--root PATH ...]
       Set up a project. Creates FOLDER from the templates if files are missing
@@ -330,6 +335,9 @@ def parse_args(argv):
     mode.add_argument("--remove", metavar="FOLDER", help="remove this profile folder's registry entry")
     parser.add_argument("--root", action="append", metavar="PATH", help="a folder the profile covers; first is the product repo")
     parser.add_argument("--python", metavar="PATH", help="the interpreter the guard entry calls (with --install-guard)")
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        parser.error(f"one of the arguments --profile --install-guard --remove is required\n{NEW_PROJECT}")
     args = parser.parse_args(argv)
     if args.profile is not None and not args.root:
         parser.error("--profile needs at least one --root; the first is the product repo")
