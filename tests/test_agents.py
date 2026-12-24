@@ -408,7 +408,7 @@ class PrinciplesFileTest(unittest.TestCase):
         first = steps[steps.index("1. "):steps.index("\n2. ")]
         self.assertTrue(
             first.endswith(
-                " When the task touches an area that a principles file in `spec_files` covers, such as `docs/SECURITY.md`, name the file and the section. The builder does not read that file unless the prompt names it."
+                " When the task touches an area that a principles file in `spec_files` covers, such as `docs/security-principles.md`, name the file and the section. The builder does not read that file unless the prompt names it."
             ),
             first,
         )
@@ -419,7 +419,7 @@ class PrinciplesFileTest(unittest.TestCase):
         self.assertIn("Read the first spec file (usually `SPEC.md`), then your task in the task list (usually `tasks/todo.md`), then the code and tests it touches.", body)
 
     def test_the_security_template_has_the_four_headings_each_with_a_line_to_fill_in(self):
-        text = (ROOT / "templates" / "SECURITY.md").read_text()
+        text = (ROOT / "templates" / "security-principles.md").read_text()
         parts = text.split("\n## ")
         self.assertEqual(
             [part.split("\n", 1)[0] for part in parts],
@@ -429,9 +429,17 @@ class PrinciplesFileTest(unittest.TestCase):
             with self.subTest(heading=part.split("\n", 1)[0]):
                 self.assertRegex(part, r"\n- `<[^>]+>`\n")
 
+    def test_the_docs_that_list_the_templates_list_this_one(self):
+        for name in ("SPEC.md", "docs/reference.md"):
+            with self.subTest(file=name):
+                self.assertIn("security-principles.md", (ROOT / name).read_text())
+
+    def test_the_setup_guide_says_wf_check_misses_an_unfilled_security_file(self):
+        self.assertIn("a placeholder left in `docs/security-principles.md`", (ROOT / "docs" / "setup.md").read_text())
+
     def test_the_setup_guide_says_how_to_add_the_security_file(self):
         self.assertIn(
-            "If security matters in this project, copy `templates/SECURITY.md` to `docs/SECURITY.md` in the product repo, fill it in, commit it to `main`, and add it to the end of `spec_files`.",
+            '''If security matters in this project, copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.''',
             (ROOT / "docs" / "setup.md").read_text(),
         )
 
