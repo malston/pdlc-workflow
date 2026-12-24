@@ -197,7 +197,7 @@ class SetupTest(unittest.TestCase):
             "1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.",
             "2. Open a shell for it: `rex new <session_prefix>-advisor -c <product_repo>`.",
             "3. Type the start command into that shell, first message included: `wf-session send <session_prefix>-advisor \"claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor '<message>'\"`, where `<message>` is `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`",
-            "4. Read its screen with `wf-session tail`. If it shows a startup question, such as whether to trust the folder, leave that to the owner: the message goes in once it is answered. Wait for the done file and read the result before you send anything else.",
+            "4. Wait for the done file, for 60 seconds the first time. If it is not there by then, read the screen with `wf-session tail`. If that shows a startup question, such as whether to trust the folder, leave that to the owner: the message goes in once it is answered. Then wait again, and read the result before you send anything else.",
         )
 
     def test_the_coordinator_gets_the_task_prompt_before_it_starts_a_builder(self):
@@ -265,7 +265,7 @@ class StartInAShellTest(unittest.TestCase):
     def test_the_coordinator_types_the_builder_start_command_into_a_shell(self):
         _, body = split(read("coordinator"))
         self.assertIn(
-            "3. Open a shell for it: `rex new LABEL -c <worktree>`, with LABEL `<session_prefix>-build-task-<id>`.\n"
+            "3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
             "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
             section(body, "Driving sessions"),
         )
