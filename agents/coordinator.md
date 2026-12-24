@@ -77,9 +77,9 @@ End every prompt to a session, answers to its questions included, with: `Wheneve
 To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running:
 
 1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.
-2. Run `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`.
-3. Read its screen with `wf-session tail`. If it asks whether to trust the folder, leave that to the owner.
-4. Send `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Wait for that file and read the result before you send anything else.
+2. Open a shell for it: `rex new <session_prefix>-advisor -c <product_repo>`.
+3. Type the start command into that shell, first message included: `wf-session send <session_prefix>-advisor "claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor '<message>'"`, where `<message>` is `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
+4. Read its screen with `wf-session tail`. If it shows a startup question, such as whether to trust the folder, leave that to the owner: the message goes in once it is answered. Wait for the done file and read the result before you send anything else.
 
 Before you start a builder, check that `<state_dir>/prompts/task-<id>.txt` exists. If it does not, ask the advisor to write it, and wait for its done file.
 
@@ -87,10 +87,10 @@ To start a builder:
 
 1. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
 2. Link the state folder into the worktree from the main checkout. It is excluded from git, so make its parent first: `mkdir -p "$(dirname <worktree>/<state_dir>)"`, then `ln -s <product_repo>/<state_dir> <worktree>/<state_dir>`.
-3. Start the builder: `rex new LABEL -c <worktree> --keep-open --interactive -- claude-kit <kit> --agent pdlc:builder --effort high -n LABEL`, with LABEL `<session_prefix>-build-task-<id>`.
-4. Send `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
+3. Open a shell for it: `rex new LABEL -c <worktree>`, with LABEL `<session_prefix>-build-task-<id>`.
+4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL "claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
 
-If the Bash guard refuses a builder's commands because its `python3` is older than 3.11, the session has the wrong PATH. End that session with `rex kill LABEL`. Repeat step 3 with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, then step 4 with a new `<name>`. If it is the advisor's commands that are refused, do the same with the advisor's own steps.
+Never pass the start command to `rex new` itself: a command started that way can find a `python3` older than 3.11, and then the project rules do not load and the guard refuses every Bash command. If a session still reports an old `python3`, end it with `rex kill LABEL` and start it again with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, and a new `<name>`.
 
 Keep builders out of the main checkout. Docs branches and mutation runs happen only in a worktree of their own, never in the main checkout.
 

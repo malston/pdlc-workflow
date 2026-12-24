@@ -195,9 +195,9 @@ class SetupTest(unittest.TestCase):
             section(body, "Driving sessions"),
             "To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running:",
             "1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.",
-            "2. Run `rex new <session_prefix>-advisor -c <product_repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor`.",
-            "3. Read its screen with `wf-session tail`. If it asks whether to trust the folder, leave that to the owner.",
-            "4. Send `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Wait for that file and read the result before you send anything else.",
+            "2. Open a shell for it: `rex new <session_prefix>-advisor -c <product_repo>`.",
+            "3. Type the start command into that shell, first message included: `wf-session send <session_prefix>-advisor \"claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor '<message>'\"`, where `<message>` is `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`",
+            "4. Read its screen with `wf-session tail`. If it shows a startup question, such as whether to trust the folder, leave that to the owner: the message goes in once it is answered. Wait for the done file and read the result before you send anything else.",
         )
 
     def test_the_coordinator_gets_the_task_prompt_before_it_starts_a_builder(self):
@@ -259,16 +259,29 @@ class OwnSessionTest(unittest.TestCase):
                 self.assertNotIn("REX_SESSION", read(role))
 
 
-class OldPythonTest(unittest.TestCase):
-    def test_the_coordinator_restarts_a_builder_the_guard_blocks(self):
-        # The guard refuses every Bash call under an old python3, so a builder
-        # with the wrong PATH can do nothing until its session is restarted.
+class StartInAShellTest(unittest.TestCase):
+    """A command passed to `rex new` can find macOS's own Python 3.9, and a startup question swallows a message sent later."""
+
+    def test_the_coordinator_types_the_builder_start_command_into_a_shell(self):
         _, body = split(read("coordinator"))
-        driving = section(body, "Driving sessions")
-        self.assertIn("`python3` is older than 3.11, the session has the wrong PATH. End that session with `rex kill LABEL`.", driving)
-        # Step 3 only starts the session; step 4 sends the task.
-        self.assertIn("Repeat step 3 with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, then step 4 with a new `<name>`.", driving)
-        self.assertIn("If it is the advisor's commands that are refused, do the same with the advisor's own steps.", driving)
+        self.assertIn(
+            "3. Open a shell for it: `rex new LABEL -c <worktree>`, with LABEL `<session_prefix>-build-task-<id>`.\n"
+            "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
+            section(body, "Driving sessions"),
+        )
+
+    def test_no_start_command_is_passed_to_rex_new(self):
+        for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted(AGENTS.glob("*.md"))]:
+            for line in path.read_text().splitlines():
+                with self.subTest(path=path.name, line=line[:60]):
+                    self.assertNotRegex(line, r"rex new [^`]* -- ")
+
+    def test_the_coordinator_knows_what_an_old_python_looks_like(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "Never pass the start command to `rex new` itself: a command started that way can find a `python3` older than 3.11, and then the project rules do not load and the guard refuses every Bash command. If a session still reports an old `python3`, end it with `rex kill LABEL` and start it again with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, and a new `<name>`.",
+            section(body, "Driving sessions"),
+        )
 
 
 class RulingsTest(unittest.TestCase):
@@ -337,7 +350,7 @@ class RunTheAppTest(unittest.TestCase):
     def test_the_advisor_runs_the_app_itself(self):
         _, body = split(read("advisor"))
         self.assertIn(
-            "\n6. If the PR changes what the app does, or the verify skill itself, follow the project's verify skill (`.claude/skills/verify/`) yourself, in a worktree of your own on the PR branch, and report what you saw. If you skip this step, say why. Do not rely on the builder's result. A failure is a finding. If the project has none, or its skill only runs the tests, report that nobody ran the app. Ask before any step that costs money.\n7. For every code PR",
+            "\n6. If the PR changes what the app does, or the verify skill itself, follow the project's verify skill (`.claude/skills/verify/`) yourself, in a worktree of your own on the PR branch, and report what you saw. Read the skill from that worktree, since the PR may have changed it. If you skip this step, say why. Do not rely on the builder's result. A failure is a finding. If the project has none, or its skill only runs the tests, report that nobody ran the app. Ask before any step that costs money.\n7. For every code PR",
             section(body, "How to review"),
         )
 

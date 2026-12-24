@@ -7,6 +7,7 @@ and logs every call. The registry, profiles and product repos are temp folders.
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,7 +63,8 @@ print(found) if found else sys.exit(1)
 # As Rex 1.0.1 lists them. The Mac app opens a second client with no info, and
 # an app on another Mac, connected over ssh, shows the unix transport as well.
 REX_APP = "/Applications/Rex.app/Contents/MacOS/Rex"
-PROCESSES = {"11": REX_APP, "12": REX_APP, "21": "sshd-session: someone", "31": "rex"}
+REX_CLI = "/Applications/Rex Server.app/Contents/MacOS/rex"
+PROCESSES = {"11": REX_APP, "12": REX_APP, "21": "sshd-session: someone", "31": REX_CLI}
 APP = {"client_id": "client:app", "info": {"kind": "app"}, "principal": {"transport": "unix", "pid": 11}}
 NO_INFO = {"client_id": "client:none", "principal": {"transport": "unix", "pid": 11}}
 SSH_MAC = {"client_id": "client:ssh", "info": {"kind": "app"}, "principal": {"transport": "unix", "pid": 21}}
@@ -565,7 +567,8 @@ class WfStartTest(unittest.TestCase):
         no_principal = {"client_id": "client:old", "info": {"kind": "app"}}
         gone = {**APP, "client_id": "client:gone", "principal": {"transport": "unix", "pid": 99}}
         second = {**APP, "client_id": "client:two", "principal": {"transport": "unix", "pid": 12}}
-        for clients in ([CLI], [PHONE], [SSH_MAC], [no_principal], [gone], [APP, second]):
+        relayed = {**APP, "client_id": "client:relayed", "principal": {"transport": "unix", "pid": 31}}
+        for clients in ([CLI], [PHONE], [SSH_MAC], [no_principal], [gone], [relayed], [APP, second]):
             with self.subTest(clients=[c["client_id"] for c in clients]):
                 self.log.unlink(missing_ok=True)
                 self.set_clients(*clients)
@@ -576,6 +579,15 @@ class WfStartTest(unittest.TestCase):
 
     def test_a_failed_ps_is_not_a_failed_start(self):
         result = self.start("coderay", FAKE_PS_FAIL="1")
+        self.assert_ok(result)
+        self.assertEqual(self.calls("rex", "-C"), [])
+        self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
+
+    def test_a_missing_ps_is_not_a_failed_start(self):
+        # A PATH with no ps: only the fakes, and the git that finding a project needs.
+        (self.bin / "ps").unlink()
+        (self.bin / "git").symlink_to(shutil.which("git"))
+        result = self.start("coderay", PATH=str(self.bin))
         self.assert_ok(result)
         self.assertEqual(self.calls("rex", "-C"), [])
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
