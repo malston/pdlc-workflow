@@ -69,7 +69,7 @@ Drive them with `wf-session` (on your PATH while the plugin is enabled). Put `-b
 - `wf-session wait LABEL [MAX_SECONDS]`: block until idle, print the last 40 lines, exit 2 on timeout (default 3600 s).
 - `wf-session wait-for LABEL FILE [MAX_SECONDS]`: block until FILE exists and the session is idle, print FILE and the last 40 lines, exit 2 on timeout (default 3600 s).
 - `wf-session tail LABEL [LINES]`: print the last lines (default 40).
-- `wf-session send LABEL TEXT`: type TEXT and press Enter.
+- `wf-session send LABEL TEXT`: type TEXT and press Enter. It refuses while a prompt is open in that session, because Enter would choose the highlighted answer. Leave the prompt to the owner, tell them which session it is in, and send again once it is answered. Never answer it or type past it with `rex send`.
 - `wf-session busy LABEL`: exit 0 if working, 1 if idle.
 
 End every prompt to a session, answers to its questions included, with: `Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.` Use a new `<name>` for each prompt, since an old file counts as done. Watch for it with `wf-session wait-for LABEL <product_repo>/<state_dir>/reports/<name>.done`, with the full path and no `~`, never by searching the screen for a done line. If it exits 2, read the screen with `wf-session tail LABEL` before you wait again.

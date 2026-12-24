@@ -40,6 +40,16 @@ elif sys.argv[1] == "capture":
 
 IDLE = "line 1\n\nline 2\n  \nline 3\n> \n\n  ? for shortcuts\n \n"
 BUSY = "line 1\nline 2\n* Working... (esc to interrupt)\n"
+# The last lines of real prompts, from Claude Code 2.1.358.
+PROMPTS = {
+    "merge": " Do you want to proceed?\n \u276f 1. Yes\n   2. No\n\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\n",
+    "edit": " \u276f 1. Yes\n   3. No\n tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "question": "  \u276f 1. Red\n    3. Type something else\n  \u2191/\u2193 to navigate \u00b7 enter to select \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "plan": "   \u276f 1. Yes, and use auto mode\n   ctrl+g to edit in Vim \u00b7 a-plan.md \u00b7 esc to cancel\n\u2500\u2500\u2500 build \u2500\n",
+    "trust": " Trust this folder?\n \u276f No, exit\n   Yes, I trust this folder\n enter to confirm \u00b7 esc to cancel\n",
+    "capital letter": " Do you want to proceed?\n   2. No\n Esc to cancel\n",
+    "narrow pane": " \u276f 1. Yes\n   2. No\n tab to amend \u00b7 ctrl+x r to report\n unwanted prompt \u00b7 esc to\n cancel\n",
+}
 
 
 class WfSessionTest(unittest.TestCase):
@@ -200,10 +210,56 @@ class HelpTest(WfSessionTest):
 
 
 class CommandTest(WfSessionTest):
+    def sends(self):
+        return [call for call in self.calls_except_ls() if call[0] == "send"]
+
+    def test_send_types_nothing_while_a_prompt_is_open(self):
+        # Enter would choose the highlighted answer, which is Yes at a merge prompt.
+        for name, prompt in PROMPTS.items():
+            with self.subTest(prompt=name):
+                self.log.unlink(missing_ok=True)
+                self.set_screens("line 1\nline 2\n" + prompt)
+                result = self.run_session("send", "build", "ok")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "wf-session: a prompt is open in build, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered.\n")
+                self.assertEqual(self.sends(), [])
+
+    def test_send_does_not_press_enter_if_a_prompt_opens_while_it_types(self):
+        (self.tmp / "count").unlink(missing_ok=True)
+        self.set_screens(IDLE, PROMPTS["merge"])
+        result = self.run_session("send", "build", "ok")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "wf-session: a prompt opened in build while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box.\n")
+        self.assertEqual(self.sends(), [["send", "-s", "S2", "--", "ok"]])
+
+    def test_send_reads_the_block_it_types_into(self):
+        self.run_session("-b", "B7", "send", "build", "hi")
+        self.assertEqual([call[0] for call in self.calls_except_ls()], ["capture", "send", "capture", "send"])
+        for call in self.calls_except_ls():
+            self.assertEqual(call[3:5], ["-b", "B7"])
+
+    def test_send_works_while_the_session_is_busy_or_only_mentions_the_words(self):
+        old = "press esc to cancel the prompt\n" + "".join(f"line {n}\n" for n in range(8))
+        for name, screen in {"busy": BUSY, "a shell with nothing on it": "", "words higher up": old}.items():
+            with self.subTest(screen=name):
+                self.log.unlink(missing_ok=True)
+                self.set_screens(screen)
+                result = self.run_session("send", "build", "hi")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(len(self.sends()), 2)
+
+    def test_send_types_nothing_if_the_screen_cannot_be_read(self):
+        self.env["FAKE_REX_FAIL_AT"] = "1"
+        result = self.run_session("send", "build", "hi")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rex capture failed for build", result.stderr)
+        self.assertEqual(self.sends(), [])
+
     def test_send_types_the_text_then_presses_enter(self):
         result = self.run_session("send", "build", "do the task")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls_except_ls(), [["send", "-s", "S2", "--", "do the task"], ["send", "-s", "S2", "--", "\r"]])
+        self.assertEqual(self.sends(), [["send", "-s", "S2", "--", "do the task"], ["send", "-s", "S2", "--", "\r"]])
 
     def test_send_passes_the_block_to_both_calls(self):
         for flag in ("-b", "--block"):
@@ -212,7 +268,7 @@ class CommandTest(WfSessionTest):
                 result = self.run_session(flag, "B7", "send", "build", "do the task")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.calls_except_ls(),
+                    self.sends(),
                     [["send", "-s", "S2", "-b", "B7", "--", "do the task"], ["send", "-s", "S2", "-b", "B7", "--", "\r"]],
                 )
 
@@ -223,7 +279,7 @@ class CommandTest(WfSessionTest):
             with self.subTest(text=text):
                 self.log.unlink(missing_ok=True)
                 self.run_session("send", "build", text)
-                self.assertEqual(self.calls_except_ls()[0], ["send", "-s", "S2", "--", text])
+                self.assertEqual(self.sends()[0], ["send", "-s", "S2", "--", text])
 
     def test_send_pauses_a_second_before_pressing_enter(self):
         self.run_session("send", "build", "hi")
