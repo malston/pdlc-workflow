@@ -237,7 +237,7 @@ def go_to(session, label):
         if len(apps) == 1:
             rex("-C", apps[0], "do", "session.select", f"session_id={session}")
             return
-    except StartError:
+    except (StartError, OSError):
         pass  # the coordinator is running, so this is not a failure
     print(f"Go to {label} in Rex.")
 

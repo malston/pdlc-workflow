@@ -93,7 +93,7 @@ Fill in the profile:
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
 
-Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`: the steps that build the app, run it, and check what it shows. The builder and the advisor follow it on every change to what the app does. Without one, they report that nobody ran the app. The coordinator offers to make writing it the project's first task.
+Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`: the steps that build the app, run it, and check what it shows. The builder and the advisor follow it on every change to what the app does, or to the skill itself. Without one, they report that nobody ran the app. The coordinator offers to make writing it the project's first task.
 
 - It runs the app, not only the test suite, which the agents run anyway.
 - It is quick and makes no paid calls. Claude Code tells a session that starts with the skill in place to run it before each commit, except for changes to docs or tests (code.claude.com/docs/en/skills.md).
@@ -131,24 +131,37 @@ It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile n
 
 You only need this to start a role by hand. `wf-start` starts the coordinator (`wf-start --help` has its options). The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
 
-The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
+The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. Open a shell there with `rex new`, then start Claude in that shell. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
+
+For the coordinator:
 
 ```sh
-rex new <prefix>-coordinator -c <product repo> --keep-open --interactive -- claude --agent pdlc:coordinator --effort high -n <prefix>-coordinator
-rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
+rex new <prefix>-coordinator -c <product repo>
 ```
 
-`--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
-
-To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. One started with `wf-start` runs in a shell, so it can quit with `/exit` and start again in the same window with `wf-start <prefix> --here`. If you gave it a `--kit`, give it again.
-
-Check which Python a session started this way finds:
+In the shell that opened:
 
 ```sh
-rex new python-check -c <product repo> --keep-open --interactive -- python3 --version
+claude --agent pdlc:coordinator --effort high -n <prefix>-coordinator
 ```
 
-It must print 3.11 or later, or the guard refuses every Bash call. An older version means a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. Put the version manager's own launcher in front of the command, for example `-- mise exec -- claude-kit <kit> ...`. End the check with `rex kill python-check`.
+For the advisor:
+
+```sh
+rex new <prefix>-advisor -c <product repo>
+```
+
+In the shell that opened:
+
+```sh
+claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
+```
+
+`--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. If your shell's startup files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions").
+
+To restart a role, quit Claude with `/exit` and run its command again in the same shell. For a coordinator started with `wf-start`, that command is `wf-start <prefix> --here`. If you gave it a `--kit`, give it again.
+
+`python3 --version` in that shell must print 3.11 or later, or the project rules do not load and the guard refuses every Bash call. Do not pass the start command to `rex new` itself. A command started that way can find an older Python, because a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. If the shell finds an older version too, put the version manager's own launcher in front of the command, for example `mise exec -- claude-kit <kit> ...`.
 
 ## 7. Run the first task
 
@@ -186,8 +199,8 @@ Every config loads the plugin from `<pdlc>`, so upgrading means updating that fo
 1. Pull the new version: `git -C <pdlc> pull`.
 2. If `wf-start` is not on your PATH yet, make the link from step 1. Then run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
 3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
-4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill, write one: [Set up each project](#3-set-up-each-project) says what it must do.
-5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
+4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill that runs the app, write one: [Set up each project](#3-set-up-each-project) says what it must do.
+5. Restart the running sessions so they pick up the new agent text. A session started with a command after `rex new ... --` has no shell to go back to, so end it with `rex kill <label>` and start it again as in [Start each role](#6-start-each-role). The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
 
 All of this rests on each config loading the plugin in place from `<pdlc>`, as the docs say. A live check confirmed it on Claude Code 2.1.347: the agent text, `bin/` and the hooks all came from `<pdlc>`, though the install record names a copy under `plugins/cache/`.
 
