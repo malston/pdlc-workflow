@@ -68,8 +68,9 @@ Treat each of these, and each rule in `workflow-rules.md`, as a hard stop.
 
 1. Check off the task in the task list and the plan (usually `tasks/todo.md` and `tasks/plan.md`).
 2. Run the full `test` command and the `lint` command one last time.
-3. Report what you built, the full test and lint output, any live test result, any judgment call beyond the spec, and any question the spec did not settle. One question at a time, with your recommendation first.
-4. Ask before pushing. After the session that sent your prompt says yes, push and open a PR whose body lists each acceptance line of the task and how it is met.
+3. If the task changes what the app does, or the verify skill itself, run the project's verify skill (`.claude/skills/verify/`) and report what you ran and what you saw. If you skip this step, say why in the report. If the project has none, or its skill only runs the tests, say so in the report: a passing test suite never counts as this step. A step that costs money follows the live test rule above.
+4. Report what you built, the full test and lint output, any live test result, any judgment call beyond the spec, and any question the spec did not settle. One question at a time, with your recommendation first.
+5. Ask before pushing. After the session that sent your prompt says yes, push and open a PR whose body lists each acceptance line of the task and how it is met.
 
 # Style
 

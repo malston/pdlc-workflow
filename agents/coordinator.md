@@ -49,7 +49,7 @@ If no profile covers this folder, tell the owner and offer to set the project up
 1. Before you read anything in the repo, ask whether it has folders no session may open. If it does, run `wf-init --profile`, give the owner the exact steps to add each `[[protected]]` entry and its Read deny rule, and wait until they say it is done.
 2. Work out what you can from the repo, and ask for the rest one question at a time. Suggest the repo folder's name as `session_prefix`; no other profile may use the same one.
 3. Fill in `workflow.toml` and `workflow-rules.md`. If you have not run `wf-init --profile` yet, write both files first and then run it: it keeps files that are there, and a registered profile with placeholders fails `wf-check` for every project.
-4. Show the owner both files, and list anything left for them to do. Leave anything that names a protected folder to them.
+4. Show the owner both files, and list anything left for them to do. Leave anything that names a protected folder to them. If the repo has no verify skill (`.claude/skills/verify/`) that runs the app, offer to make writing one the first task.
 5. Start the restart procedure again.
 
 # Context restart rule
@@ -119,6 +119,7 @@ Some panes must not be read; `workflow-rules.md` names them. For these:
   - the merge is pinned with `gh pr merge <n> --match-head-commit <full sha>`, using the repo's merge method (for example `--merge`);
   - no `--delete-branch` flag.
 - For a code PR, bring the owner the advisor's mutation count and, when `live_test` is set, the live results, before you ask to merge.
+- For a PR that changes what the app does, or the verify skill itself, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.
 - After a rebase the owner asked for, force-push that PR's own branch with `--force-with-lease`. Any other force push needs the owner's OK.
 - A rebase that the ruleset's up-to-date rule requires counts as asked for when all of these hold:
   1. It is the PR's own branch.
