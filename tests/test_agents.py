@@ -5,6 +5,7 @@ system prompts. A frontmatter field plugin agents ignore would silently do
 nothing, a project fact would leak one project's rules into every project, and
 a dropped restart step would leave a session without its profile checks.
 """
+import json
 import re
 import unittest
 from pathlib import Path
@@ -265,6 +266,14 @@ class StartInAShellTest(unittest.TestCase):
     def test_the_coordinator_types_the_builder_start_command_into_a_shell(self):
         _, body = split(read("coordinator"))
         self.assertIn(
+            "1. If the worktree is already there, skip this step. Create a worktree from `origin/main`",
+            section(body, "Driving sessions"),
+        )
+        self.assertIn(
+            "2. If `<worktree>/<state_dir>` is not there, link the state folder into the worktree from the main checkout. It is excluded from git",
+            section(body, "Driving sessions"),
+        )
+        self.assertIn(
             "3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
             "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
             section(body, "Driving sessions"),
@@ -392,6 +401,45 @@ class RunTheAppTest(unittest.TestCase):
         self.assertIn("- Claude can start it: leave `disable-model-invocation` out of its frontmatter.", step)
 
 
+class MergePromptTest(unittest.TestCase):
+    """An ask rule in the owner's settings makes Claude Code itself ask before a merge."""
+
+    def test_the_coordinator_expects_the_prompt_and_never_avoids_it(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "  - no `--delete-branch` flag.\n"
+            "- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Tell them Esc declines, and that typing no and pressing Enter approves. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.\n",
+            section(body, "Git, CI, and merging"),
+        )
+
+    def test_the_coordinator_knows_how_a_blocked_push_is_retried(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "hand the builder the output and any kept temp path. The owner can also approve a retry: `/permissions` in the builder's session, on the **Recently blocked** tab.\n",
+            section(body, "Known quirks"),
+        )
+
+    def test_setup_gives_a_rule_that_matches_the_coordinators_command(self):
+        text = (ROOT / "docs" / "setup.md").read_text()
+        step = text.split("\n### Have Claude Code ask before a merge\n")[1].split("\n## ")[0]
+        block = re.search(r"(?ms)^```json\n(.*?)^```$", step).group(1)
+        self.assertEqual(json.loads(block), {"permissions": {"ask": ["Bash(gh pr merge *)"]}})
+        _, body = split(read("coordinator"))
+        self.assertIn("`gh pr merge <n> --match-head-commit <full sha>`", body)
+        # RTK's hook rewrites the command before the rule is matched, so the
+        # rule above never fires where RTK runs.
+        self.assertIn('add `"Bash(rtk gh pr merge *)"`', step)
+
+
+class RefuseAtThePromptTest(unittest.TestCase):
+    def test_the_guides_say_how_to_refuse_a_merge(self):
+        # Enter picks the highlighted Yes, whatever was typed before it.
+        guide = (ROOT / "docs" / "user-guide.md").read_text()
+        self.assertIn("Check that it names the pull request you agreed to, then choose Yes. If you didn't agree to a merge, press Esc. Don't type `no`: pressing Enter after it chooses Yes.", guide)
+        setup = (ROOT / "docs" / "setup.md").read_text()
+        self.assertIn("You should see a prompt that names the rule. Press Esc to decline it.", setup)
+
+
 class SafetyTest(unittest.TestCase):
     """Rules whose loss would let a session cross a line the owner holds."""
 
@@ -425,6 +473,18 @@ class SafetyTest(unittest.TestCase):
             with self.subTest(role=role):
                 _, body = split(read(role))
                 self.assertIn("One question at a time, with your recommendation first.", body)
+
+
+class LinkTest(unittest.TestCase):
+    def test_every_link_to_a_heading_has_that_heading(self):
+        def anchors(path):
+            heads = re.findall(r"(?m)^#+ (.+)$", re.sub(r"(?ms)^```.*?^```$", "", path.read_text()))
+            return {re.sub(r"[^a-z0-9 _-]", "", head.lower()).replace(" ", "-") for head in heads}
+
+        for path in [ROOT / "README.md", ROOT / "SPEC.md", *sorted((ROOT / "docs").glob("*.md"))]:
+            for file, anchor in re.findall(r"\]\(([^)#:\s]*)#([^)\s]+)\)", path.read_text()):
+                with self.subTest(path=path.name, link=f"{file}#{anchor}"):
+                    self.assertIn(anchor, anchors(path.parent / file if file else path))
 
 
 class TextTest(unittest.TestCase):
