@@ -37,6 +37,12 @@ Do this for each kit the coordinator, the advisor or a builder starts under. For
 
 `claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
+`wf-start` starts a project's coordinator. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
+
+```sh
+ln -s <pdlc>/bin/wf-start ~/bin/wf-start
+```
+
 ## 2. Install the user-level guard
 
 Plugin hooks run only where the plugin is enabled, so the protected-folder guard is also installed at user level:
@@ -61,7 +67,7 @@ Run it again after a plugin update that changes the guard; `wf-check` fails whil
 
 ## Set up a project
 
-Start the coordinator in the project's folder, as in ["Start the day"](user-guide.md#start-the-day), and type `Run your restart procedure.` When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
+In the project's folder, run `wf-start --kit <kit>`, with a kit from step 1. It opens the coordinator in Rex and has it run its restart procedure. When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
 
 Two things stay with you, because the coordinator leaves anything that names a private folder to you:
 
@@ -115,7 +121,7 @@ It checks `~/.claude/settings.json`, the `settings.json` of each kit a profile n
 
 ## 6. Start each role
 
-You only need this to start a role by hand. The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
+You only need this to start a role by hand. `wf-start` starts the coordinator (`wf-start --help` has its options). The coordinator starts the advisor when you give it work and no advisor is running, and it starts each builder.
 
 The coordinator drives the other sessions through Rex, so start each role in a Rex session, in a folder the profile covers. `<prefix>` is `session_prefix` and `<kit>` is `kit` in `workflow.toml`.
 
@@ -126,7 +132,7 @@ rex new <prefix>-advisor -c <product repo> --keep-open --interactive -- claude-k
 
 `--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions"). `--interactive` reads your shell's startup files, so `claude-kit` and `rex` are on PATH. If those files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config.
 
-To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. A coordinator started from a shell, as the user guide shows, can quit and start again in the same window.
+To restart a role started this way, end its session first with `rex kill <prefix>-<role>`, since quitting Claude leaves the Rex session and its label behind. One started with `wf-start` runs in a shell, so it can quit with `/exit` and start again in the same window with `wf-start --here`.
 
 Check which Python a session started this way finds:
 

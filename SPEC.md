@@ -14,6 +14,7 @@ Plugin name: `pdlc` (agents load as `pdlc:coordinator` and so on; rename before 
 agents/coordinator.md            drives the sessions through Rex; the only role that merges
 agents/advisor.md                writes task prompts and reviews PRs
 agents/builder.md                builds one task, test first
+bin/wf-start                     starts a project's coordinator in Rex, for the owner
 bin/wf-session                   Rex driver (wait, wait-for, tail, send, busy), each with -b BLOCK
 bin/wf-init                      sets up a project: profile, registry entry, memory files, excludes
 bin/wf-check                     runs a canary Bash call through the guard per protected entry; prints blocked or NOT BLOCKED
@@ -108,6 +109,8 @@ The generic agents keep everything that is not project-specific: restart procedu
 **Templates carry the logging rule.** `handoff.md` holds current state only and is rewritten, never appended; older state moves to a dated `handoff-archive-YYYY-MM-DD.md`. `decisions.md` holds real decisions and the owner's rulings that span tasks (time, context, decision, why), never merges, branch deletions or cleanup. A ruling about one change goes in that commit's body.
 
 **Plugin version in use.** The plugin loads in place, so editing it changes agent text at the next session start, and two sessions can run different text. The coordinator's restart procedure writes the plugin repo's commit (`git -C ${CLAUDE_PLUGIN_ROOT} rev-parse --short HEAD`, the path substituted in the agent text) into the handoff. A change to an agent file mid-milestone gets a decision log entry.
+
+**Starting the coordinator.** The owner runs `wf-start` from a terminal. It finds the project by name or folder, reads `kit` and `session_prefix` from its profile, and types the `claude-kit` command, first message included, into a shell that Rex opens. It types the command because a shell Rex opens itself has the owner's usual PATH, while a command handed to `rex new` can find an older `python3`, which the guard refuses. The shell also outlives `/exit`, so `wf-start --here` can start the coordinator again in place. A session labelled `<session_prefix>-coordinator` that is already open is shown, not started twice. It does not see one started with `--window` or `--split`, whose session keeps its own label.
 
 **Waiting for a session.** `wf-session wait` judges only the screen, and a screen can mislead: a session showing a shell's detail reads as idle while it works, and a done line can be indented, bulleted or scrolled out of view. So whenever a session stops, done or needing an answer, it creates a done file, `<state_dir>/reports/<name>.done`, as its last step, and `wf-session wait-for LABEL FILE [MAX_SECONDS]` blocks until that file exists and the session is idle, by the same two idle readings in a row as `wait`, both taken once the file exists. It then prints the file and the session's last 40 lines. Exit codes match `wait`: 2 on a timeout (default 3600 s), saying whether the file or the two idle readings were missing, and 1 on a failed rex call.
 
