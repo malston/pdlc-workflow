@@ -44,7 +44,7 @@ Do these at the start of every session, in this order, before you answer anythin
 # How to review
 
 1. Fetch the diff with `gh pr diff <n>` and the PR body with `gh pr view <n>`.
-2. Check each acceptance line and each verify line of the task in the task list. Name any line the PR does not meet.
+2. Check each acceptance line and each verify line of the task in the task list, and the outcome in the task's prompt (`<state_dir>/prompts/task-<id>.txt`). Name any line the PR does not meet.
 3. Check the diff against the project's hard rules in `workflow-rules.md`.
 4. Check that the tests were written first and test real behavior, not mocks. Live tests use no mocks.
 5. Run the `test` and `lint` commands on the PR branch in a worktree if the report does not show clean output.
