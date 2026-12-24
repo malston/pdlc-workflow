@@ -221,7 +221,10 @@ class WfStartTest(unittest.TestCase):
 
     def test_an_unknown_name_is_refused_and_lists_the_known_ones(self):
         self.add_project("homelab", prefix="holocron")
-        self.assert_refused(self.start("nope"), "nope", "coderay", "holocron")
+        self.assert_refused(self.start("nope"), "nope", "Projects that are set up: coderay, holocron, homelab.")
+
+    def test_an_unknown_name_says_how_to_set_up_a_new_project(self):
+        self.assert_refused(self.start("nope"), "To set up a new one, run `wf-start --kit <kit>` in its folder.")
 
     def test_another_projects_broken_profile_does_not_get_in_the_way(self):
         self.add_project("broken")
@@ -339,6 +342,20 @@ class WfStartTest(unittest.TestCase):
     def test_a_failed_kit_list_is_reported(self):
         self.assert_refused(self.start("coderay", FAKE_KITS_FAIL="no kits.conf"), "claude-kit kits", "no kits.conf")
 
+    def test_a_failed_kit_list_is_reported_when_a_new_project_has_no_kit(self):
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        with_kit = self.start("--kit", "addy", cwd=new, FAKE_KITS_FAIL="no kits.conf")
+        without = self.start(cwd=new, FAKE_KITS_FAIL="no kits.conf")
+        self.assert_refused(without, "`claude-kit kits` failed: no kits.conf")
+        self.assertEqual(without.stderr, with_kit.stderr)
+
+    def test_a_new_project_with_no_kits_to_choose_from_says_so(self):
+        self.write_tool("claude-kit", "#!/bin/sh\n")
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        self.assert_refused(self.start(cwd=new), "Your kits: none.")
+
     def test_a_half_filled_profile_is_named_after_its_repo_not_its_profile_folder(self):
         self.add_project("half", prefix="<prefix>", kit="<kit>", profile="half-profile")
         self.assert_ok(self.start("half", "--kit", "addy"))
@@ -347,7 +364,9 @@ class WfStartTest(unittest.TestCase):
     def test_a_new_project_needs_a_kit_and_is_named_after_its_folder(self):
         new = self.tmp / "code" / "recipes"
         new.mkdir()
-        self.assert_refused(self.start(cwd=new), "--kit", "recipes")
+        self.assert_refused(
+            self.start(cwd=new), "recipes is not set up yet", "run `wf-start --kit <kit>` in its folder", "Your kits: main, addy."
+        )
         self.assert_ok(self.start("--kit", "addy", cwd=new))
         self.assertEqual(self.calls("rex", "new"), [["rex", "new", "recipes-coordinator", "-c", str(new), "--json"]])
         self.assert_typed("session:new", "block:new", self.command("recipes"))
@@ -373,7 +392,9 @@ class WfStartTest(unittest.TestCase):
 
     def test_a_half_filled_profile_counts_as_not_set_up(self):
         repo = self.add_project("half", prefix="<prefix>", kit="<kit>")
-        self.assert_refused(self.start(cwd=repo), "--kit", "half")
+        self.assert_refused(
+            self.start(cwd=repo), "half is not set up yet", "run `wf-start --kit <kit>` in its folder", "Your kits: main, addy."
+        )
         self.assert_ok(self.start("--kit", "addy", cwd=repo))
         self.assert_typed("session:new", "block:new", self.command("half"))
 
