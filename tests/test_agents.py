@@ -431,6 +431,15 @@ class MergePromptTest(unittest.TestCase):
         self.assertIn('add `"Bash(rtk gh pr merge *)"`', step)
 
 
+class OpenPromptTest(unittest.TestCase):
+    def test_the_coordinator_leaves_an_open_prompt_to_the_owner(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "- `wf-session send LABEL TEXT`: type TEXT and press Enter. It refuses while a prompt is open in that session, because Enter would choose the highlighted answer. Leave the prompt to the owner, tell them which session it is in, and send again once it is answered. Never answer it or type past it with `rex send`.\n",
+            section(body, "Driving sessions"),
+        )
+
+
 class RefuseAtThePromptTest(unittest.TestCase):
     def test_the_guides_say_how_to_refuse_a_merge(self):
         # Enter picks the highlighted Yes, whatever was typed before it.
