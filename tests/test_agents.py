@@ -306,6 +306,15 @@ class StartInAShellTest(unittest.TestCase):
         )
 
 
+class TargetTest(unittest.TestCase):
+    def test_the_advisor_gives_the_builder_an_agreed_target(self):
+        _, body = split(read("advisor"))
+        self.assertIn('\n2. State the outcome, and the command or check that will show it is met. Use the number the spec, the task list or the owner has set, when there is one ("the suite finishes in under 60 seconds"). If the task needs a number and has none, ask the owner first, with your suggestion. Never put a number in the prompt that nobody agreed to. Restate the acceptance and verify lines that are easy to miss. Leave how to build it to the builder, except where the spec or a hard rule fixes it.\n3. Say: test first', section(body, "How to write a task prompt"))
+
+    def test_the_spec_covers_the_target(self):
+        self.assertIn("a target the owner, the spec or the task list has set, never one the advisor made up", (ROOT / "SPEC.md").read_text())
+
+
 class RulingsTest(unittest.TestCase):
     """The owner's rulings on who asks, pushes, merges and reviews."""
 
