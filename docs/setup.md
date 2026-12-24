@@ -106,7 +106,7 @@ Fill in the profile:
 
 1. Fill in every `<...>` placeholder in `workflow.toml`.
 2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
-3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan.
+3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan. If security matters in this project, copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.
 4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
@@ -119,7 +119,7 @@ Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`: the 
 - It works from the command line and in a new worktree. The builder and the advisor have no MCP tools, such as a browser's, and a new worktree has none of the files git ignores, such as installed packages, so the skill says how to set those up.
 - Claude can start it: leave `disable-model-invocation` out of its frontmatter.
 
-`wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
+`wf-check` finds a placeholder you missed, but not an empty command, a spec file that does not exist, or a placeholder left in `docs/security-principles.md`. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
 
 ## 4. Add the Read deny rule by hand
 
