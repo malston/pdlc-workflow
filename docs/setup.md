@@ -194,10 +194,12 @@ Set it up in the Claude desktop app, once per project. The app starts sessions u
 1. In the **Code** tab, open **Scheduled** and start a new task. Name it after the project, for example `coderay-upkeep`.
 2. Paste all of `templates/upkeep.md` as the instructions.
 3. Turn on **Only on this computer** under **Advanced settings**, or choose **Local** if the app asks. A cloud task has none of your user-level plugins or settings, so it would have no guard and no profile.
-4. Pick the product repo as the folder, **Auto** as the permission mode, and **Weekly** as the schedule. Leave **Worktree** off: the report goes in the state folder, which git ignores, so a new worktree does not have it.
-5. Click **Run now** once. Check that a report is in `<state_dir>/reports/`, and that `git status` in the product repo shows nothing new.
+4. Pick the product repo as the folder, **Auto** as the permission mode, and **Weekly** as the schedule. Leave **Worktree** off (the switch is in the task's **Edit** form, once the task exists): the report goes in the state folder, which git ignores, so a new worktree does not have it.
+5. Click **Run now** once. Check that a report is in `<state_dir>/reports/`, and that `git status` in the product repo shows nothing new. If the run stops at a permission prompt, open it from the task's **History** list and answer there.
 
 The task runs only while the app is open and the computer is awake. After a missed week, the app starts one catch-up run (code.claude.com/docs/en/desktop-scheduled-tasks.md).
+
+The app keeps its own copy of the prompt. When `templates/upkeep.md` changes, paste it in again. When you remove the project from pdlc, delete the task too.
 
 ## Adding another project
 

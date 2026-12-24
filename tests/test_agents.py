@@ -450,9 +450,12 @@ class UpkeepReportTest(unittest.TestCase):
     def setUp(self):
         self.prompt = (ROOT / "templates" / "upkeep.md").read_text()
 
+    def test_the_prompt_says_what_to_look_for(self):
+        self.assertTrue(self.prompt.startswith("Find the upkeep work most worth doing in this repo: dead code, flaky or slow tests, stale docs, outdated dependencies.\n"))
+
     def test_the_prompt_finds_the_profile_itself_and_stops_without_one(self):
         self.assertIn(
-            "\n1. Find this project's profile: the folder of the file on the `pdlc: project rules from <path>` line in your context. If that line is missing, say so and stop. Follow those rules, and read `workflow.toml` beside them for `product_repo`, `state_dir` and `spec_files`.\n",
+            "\n1. Find this project's profile: the folder of the file on the `pdlc: project rules from <path>` line in your context. If that line is missing, say so and stop. Follow those rules, and read `workflow.toml` beside them for `product_repo`, `state_dir`, `spec_files` and `[[protected]]`. Never open or search a `[[protected]]` folder.\n",
             self.prompt,
         )
         # The line the hook prints.
@@ -463,20 +466,20 @@ class UpkeepReportTest(unittest.TestCase):
         self.assertIn("\n3. Back each proposal with evidence: a file and line, a CI run, or a version number. Do not run the app or the tests, and make no paid calls.\n", self.prompt)
 
     def test_the_prompt_writes_one_short_report_and_changes_nothing_else(self):
-        self.assertIn("\n4. Write at most five proposed tasks, most useful first, to `<product_repo>/<state_dir>/reports/upkeep-<YYYY-MM-DD>.md`. Give each one its evidence and acceptance lines. If nothing new is worth doing, say that in the report. End with \"Still open\": one line for each proposal in an earlier report that still holds and is not on the task list, in an open PR, or marked declined. Name the report it came from, and put security ones first.\n", self.prompt)
+        self.assertIn("\n4. Write at most five proposed tasks, most useful first, to `<product_repo>/<state_dir>/reports/upkeep-<YYYY-MM-DD>.md`. If that file exists, add `-2` to the new name and leave the first one alone. Give each one its evidence and acceptance lines. If nothing new is worth doing, say that in the report. End with \"Still open\": one line for each proposal in an earlier report that still holds and is not on the task list, in an open PR, or marked declined. Name the report it came from, and put security ones first.\n", self.prompt)
         self.assertTrue(self.prompt.endswith("\n5. Change nothing else: no code, no branches, no PRs or issues, no other sessions.\n"))
 
     def test_the_coordinator_mentions_a_new_report_and_the_owner_picks(self):
         _, body = split(read("coordinator"))
         self.assertIn(
-            "\n6. Tell the owner in three lines or fewer: the current task and step, what is running, and the next action. If `<state_dir>/reports/` holds an `upkeep-<date>.md` newer than the one named in `handoff.md`, add a line saying so. Once the owner has picked from it, write its name in `handoff.md`, have the advisor add each pick to the task list, and mark each one the owner turns down as declined in the report it came from.\n7. Stop.",
+            "\n6. Tell the owner in three lines or fewer: the current task and step, what is running, and the next action. If `<state_dir>/reports/` holds an `upkeep-*.md` newer than the one named in `handoff.md`, add a line saying so. Once the owner has answered, write its name in `handoff.md`, have the advisor add each pick to the task list, and mark each one the owner turns down as declined in the report it came from.\n7. Stop.",
             section(body, "Restart procedure"),
         )
 
     def test_the_setup_guide_says_how_to_schedule_it(self):
         guide = (ROOT / "docs" / "setup.md").read_text()
         text = guide[guide.index("## Optional: a weekly upkeep report"):guide.index("## Adding another project")]
-        for words in ("`templates/upkeep.md`", "**Only on this computer**", "**Weekly**", "**Auto**", "Leave **Worktree** off", "**Run now**", "`~/.claude`", "still open"):
+        for words in ("`templates/upkeep.md`", "**Only on this computer**", "**Weekly**", "**Auto**", "Leave **Worktree** off", "**Run now**", "`~/.claude`", "still open", "**Edit** form", "**History** list", "paste it in again"):
             with self.subTest(words=words):
                 self.assertIn(words, text)
 
