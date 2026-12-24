@@ -79,9 +79,9 @@ The coordinator merges only after your yes, but that is an instruction, and a se
 
 If a hook in that config rewrites shell commands, add the rewritten command too, because Claude Code checks the rule against what the hook returns. For example, [RTK](https://github.com/rtk-ai/rtk) turns `gh pr merge` into `rtk gh pr merge`, and then the rule above never matches. For RTK, add `"Bash(rtk gh pr merge *)"` to the list.
 
-`wf-check` does not check this rule. To try it, start `claude --permission-mode auto` under each config (`claude-kit <kit> --permission-mode auto` for a kit) in a repo on GitHub, and ask it to run `gh pr merge 999999 --merge`, a pull request that does not exist. You should see a prompt that names the rule. Choose No. If the command runs without a prompt and fails, the rule did not match. Do not use 0 as the number: `gh` then looks for the current branch's pull request.
+`wf-check` does not check this rule. To try it, start `claude --permission-mode auto` under each config (`claude-kit <kit> --permission-mode auto` for a kit) in a repo on GitHub, and ask it to run `gh pr merge 999999 --merge`, a pull request that does not exist. You should see a prompt that names the rule. Choose No. If the command runs without a prompt and fails, the rule did not match. Do not leave the number out: `gh` then uses the current branch's pull request.
 
-An `ask` rule wins over an `allow` rule for the same command. It matches the command as it is written, so a merge through `gh api`, or with an option before `pr`, such as `gh -R <repo> pr merge`, gets past it. Keep a ruleset on GitHub that requires the checks you rely on (code.claude.com/docs/en/permissions.md).
+An `ask` rule wins over an `allow` rule for the same command. It matches the command as it is written, so a merge through `gh api`, or with an option before `pr`, such as `gh -R <repo> pr merge`, gets past it (code.claude.com/docs/en/permissions.md). Keep a ruleset on GitHub that requires the checks you rely on.
 
 ## Set up a project
 
@@ -187,14 +187,14 @@ The coordinator does nothing until you type a message. Follow "Before your first
 
 ## Adding another project
 
-The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install and the guard entry are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry is already in each of their `settings.json` files, [start its coordinator](#set-up-a-project) and let it do the setup. To do it by hand, follow steps 3 to 7:
+The clone in step 1 and the guard copy in step 2 are made once per machine. The plugin install, the guard entry and the merge rule are done once per config, not once per project. When the plugin is already installed in every config the new project's roles start under, and the guard entry and the merge rule are already in each of their `settings.json` files, [start its coordinator](#set-up-a-project) and let it do the setup. To do it by hand, follow steps 3 to 7:
 
 1. Run `wf-init --profile` for the new repo and fill in its profile (step 3).
 2. Add a Read deny rule for each of its `[[protected]]` entries to every settings file from step 2 (step 4). Skip this when the project protects no folder.
 3. Run `wf-check` (step 5).
 4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`, and run the first task (step 7).
 
-If a role for the new project starts under a config that is missing the plugin or the guard entry, set that config up first: install the plugin there (step 1), add the guard entry and the merge rule to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules, so a missed one shows up nowhere.
+If a role for the new project starts under a config that is missing the plugin, the guard entry or the merge rule, set that config up first: install the plugin there (step 1), add the guard entry and the merge rule to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules or the merge rule, so a missed one shows up nowhere.
 
 ## Removing or moving a project
 

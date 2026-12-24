@@ -66,7 +66,7 @@ You don't start the other helpers. The coordinator starts the advisor and the bu
 2. **Leave it to work.** Check the coordinator's session now and then for questions.
 3. **Answer questions.** They come one at a time, with a recommendation first. If one isn't clear, type `Explain that in plain English.`
 4. **Say yes or no to the push.** The builder has finished and wants its work reviewed.
-5. **Say yes or no to the merge.** The advisor has said the change is ready, and the checks have passed. Your yes adds it to your project. Claude Code may then show the merge command and ask you once more. Choose Yes there too.
+5. **Say yes or no to the merge.** The advisor has said the change is ready, and the checks have passed. Your yes adds it to your project. Claude Code may then show the merge command and ask you once more. Check that it names the pull request you agreed to, then choose Yes. If you didn't agree to a merge, choose No.
 
 Before you say yes to a merge, you can ask the coordinator:
 

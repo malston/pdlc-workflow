@@ -85,8 +85,8 @@ Before you start a builder, check that `<state_dir>/prompts/task-<id>.txt` exist
 
 To start a builder:
 
-1. If the worktree is already there, go to step 3. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
-2. Link the state folder into the worktree from the main checkout. It is excluded from git, so make its parent first: `mkdir -p "$(dirname <worktree>/<state_dir>)"`, then `ln -s <product_repo>/<state_dir> <worktree>/<state_dir>`.
+1. If the worktree is already there, skip this step. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
+2. If `<worktree>/<state_dir>` is not there, link the state folder into the worktree from the main checkout. It is excluded from git, so make its parent first: `mkdir -p "$(dirname <worktree>/<state_dir>)"`, then `ln -s <product_repo>/<state_dir> <worktree>/<state_dir>`.
 3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.
 4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL "claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
 

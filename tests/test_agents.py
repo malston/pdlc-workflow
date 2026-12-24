@@ -266,7 +266,11 @@ class StartInAShellTest(unittest.TestCase):
     def test_the_coordinator_types_the_builder_start_command_into_a_shell(self):
         _, body = split(read("coordinator"))
         self.assertIn(
-            "1. If the worktree is already there, go to step 3. Create a worktree from `origin/main`",
+            "1. If the worktree is already there, skip this step. Create a worktree from `origin/main`",
+            section(body, "Driving sessions"),
+        )
+        self.assertIn(
+            "2. If `<worktree>/<state_dir>` is not there, link the state folder into the worktree from the main checkout. It is excluded from git",
             section(body, "Driving sessions"),
         )
         self.assertIn(
@@ -460,6 +464,18 @@ class SafetyTest(unittest.TestCase):
             with self.subTest(role=role):
                 _, body = split(read(role))
                 self.assertIn("One question at a time, with your recommendation first.", body)
+
+
+class LinkTest(unittest.TestCase):
+    def test_every_link_to_a_heading_has_that_heading(self):
+        def anchors(path):
+            heads = re.findall(r"(?m)^#+ (.+)$", re.sub(r"(?ms)^```.*?^```$", "", path.read_text()))
+            return {re.sub(r"[^a-z0-9 _-]", "", head.lower()).replace(" ", "-") for head in heads}
+
+        for path in [ROOT / "README.md", ROOT / "SPEC.md", *sorted((ROOT / "docs").glob("*.md"))]:
+            for file, anchor in re.findall(r"\]\(([^)#:\s]*)#([^)\s]+)\)", path.read_text()):
+                with self.subTest(path=path.name, link=f"{file}#{anchor}"):
+                    self.assertIn(anchor, anchors(path.parent / file if file else path))
 
 
 class TextTest(unittest.TestCase):
