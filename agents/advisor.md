@@ -44,7 +44,7 @@ Do these at the start of every session, in this order, before you answer anythin
 # How to review
 
 1. Fetch the diff with `gh pr diff <n>` and the PR body with `gh pr view <n>`.
-2. Check each acceptance line and each verify line of the task in the task list. Name any line the PR does not meet.
+2. Check each acceptance line and each verify line of the task in the task list, and the outcome in the task's prompt (`<state_dir>/prompts/task-<id>.txt`). Name any line the PR does not meet.
 3. Check the diff against the project's hard rules in `workflow-rules.md`.
 4. Check that the tests were written first and test real behavior, not mocks. Live tests use no mocks.
 5. Run the `test` and `lint` commands on the PR branch in a worktree if the report does not show clean output.
@@ -61,7 +61,7 @@ When a report is long, write it to `<state_dir>/reports/<name>.md` so it does no
 A build session starts with no context. The prompt must stand alone.
 
 1. Name the task and point at its entry in the task list, the spec sections it depends on, and the files it touches. When the task touches an area that a principles file in `spec_files` covers, such as `docs/security-principles.md`, name the file and the section. The builder does not read that file unless the prompt names it.
-2. Restate the acceptance and verify lines that are easy to miss.
+2. State the outcome, and the command or check that will show it is met. Use the number the spec, the task list or the owner has set, when there is one ("the suite finishes in under 60 seconds"). If the task needs a number and has none, ask the owner first, with your suggestion. Never put a number in the prompt that nobody agreed to. Restate the acceptance and verify lines that are easy to miss. Leave how to build it to the builder, except where the spec or a hard rule fixes it.
 3. Say: test first, run the full `test` command and the `lint` command, check off the task in the task list and the plan, work on a branch, never push `main`, and ask the session that sent the prompt before pushing the branch.
 4. Name the kit's skills for spec-driven work, incremental implementation and test-driven development, plus source-driven development when the task calls an SDK. `workflow-rules.md` may name them.
 5. Say what to report back: the PR link, the test and lint output, and any question the spec did not settle.
