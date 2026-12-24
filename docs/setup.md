@@ -98,6 +98,8 @@ Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`: the 
 - It runs the app, not only the test suite, which the agents run anyway.
 - It is quick and makes no paid calls. Claude Code tells a session that starts with the skill in place to run it before each commit, except for changes to docs or tests (code.claude.com/docs/en/skills.md).
 - It is committed to `main`, because each builder works in a new worktree of `main`.
+- It works from the command line and in a new worktree. The builder and the advisor have no MCP tools, such as a browser's, and a new worktree has none of the files git ignores, such as installed packages, so the skill says how to set those up.
+- Claude can start it: leave `disable-model-invocation` out of its frontmatter.
 
 `wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
 
@@ -184,7 +186,7 @@ Every config loads the plugin from `<pdlc>`, so upgrading means updating that fo
 1. Pull the new version: `git -C <pdlc> pull`.
 2. If `wf-start` is not on your PATH yet, make the link from step 1. Then run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
 3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
-4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows.
+4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill, write one: [Set up each project](#3-set-up-each-project) says what it must do.
 5. Restart the running sessions so they pick up the new agent text. The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
 
 All of this rests on each config loading the plugin in place from `<pdlc>`, as the docs say. A live check confirmed it on Claude Code 2.1.347: the agent text, `bin/` and the hooks all came from `<pdlc>`, though the install record names a copy under `plugins/cache/`.

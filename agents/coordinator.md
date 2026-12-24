@@ -119,7 +119,7 @@ Some panes must not be read; `workflow-rules.md` names them. For these:
   - the merge is pinned with `gh pr merge <n> --match-head-commit <full sha>`, using the repo's merge method (for example `--merge`);
   - no `--delete-branch` flag.
 - For a code PR, bring the owner the advisor's mutation count and, when `live_test` is set, the live results, before you ask to merge.
-- For a PR that changes what the app does, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.
+- For a PR that changes what the app does, or the verify skill itself, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.
 - After a rebase the owner asked for, force-push that PR's own branch with `--force-with-lease`. Any other force push needs the owner's OK.
 - A rebase that the ruleset's up-to-date rule requires counts as asked for when all of these hold:
   1. It is the PR's own branch.
