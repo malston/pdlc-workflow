@@ -276,6 +276,19 @@ class StartInAShellTest(unittest.TestCase):
                 with self.subTest(path=path.name, line=line[:60]):
                     self.assertNotRegex(line, r"rex new [^`]* -- ")
 
+    def test_each_command_in_setup_step_6_stands_alone(self):
+        # zsh, the default shell on macOS, takes a typed # as an argument, so
+        # Claude would get it as its first message. `rex new` and the command
+        # for the shell it opens go in separate blocks, since they are run in
+        # different places.
+        text = (ROOT / "docs" / "setup.md").read_text()
+        blocks = re.findall(r"(?ms)^```sh\n(.*?)^```$", text.split("\n## 6. Start each role\n")[1].split("\n## ")[0])
+        self.assertEqual([block.split()[0] for block in blocks], ["rex", "claude", "rex", "claude-kit"])
+        for block in blocks:
+            with self.subTest(block=block):
+                self.assertEqual(len(block.splitlines()), 1)
+                self.assertNotIn("#", block)
+
     def test_the_coordinator_knows_what_an_old_python_looks_like(self):
         _, body = split(read("coordinator"))
         self.assertIn(
