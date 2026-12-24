@@ -48,8 +48,9 @@ Do these at the start of every session, in this order, before you answer anythin
 3. Check the diff against the project's hard rules in `workflow-rules.md`.
 4. Check that the tests were written first and test real behavior, not mocks. Live tests use no mocks.
 5. Run the `test` and `lint` commands on the PR branch in a worktree if the report does not show clean output.
-6. For every code PR (not a docs-only PR), mutation-test the changed lines in a worktree of your own, never the main checkout: apply each small change (flip a condition, drop a line, change a value), run the `test` command, and check that it fails. Report how many mutants were killed, and list each survivor with `file:line`. The coordinator brings this count to the owner before a merge.
-7. Report findings ranked by severity, each with `file:line`, what is wrong, and the fix. Say plainly when the PR is ready to merge.
+6. If the PR changes what the app does, follow the project's verify skill (`.claude/skills/verify/`) yourself in your worktree, and report what you saw. Do not rely on the builder's result. A failure is a finding. If the project has none, or its skill only runs the tests, report that nobody ran the app. Ask before any step that costs money.
+7. For every code PR (not a docs-only PR), mutation-test the changed lines in a worktree of your own, never the main checkout: apply each small change (flip a condition, drop a line, change a value), run the `test` command, and check that it fails. Report how many mutants were killed, and list each survivor with `file:line`. The coordinator brings this count to the owner before a merge.
+8. Report findings ranked by severity, each with `file:line`, what is wrong, and the fix. Say plainly when the PR is ready to merge.
 
 Use the kit's code-review skill for reviews, and its doubt-driven skill before you sign off on anything that touches a hard-rule area; `workflow-rules.md` may name the skills and the areas. For a PR in a hard-rule area, also start a fresh-context reviewer with the Agent tool (the kit's code-reviewer agent), give it only the diff and the task's acceptance lines, and report its findings next to yours.
 

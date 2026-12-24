@@ -319,6 +319,48 @@ class RulingsTest(unittest.TestCase):
                 self.assertIn("removes its `[[protected]]` entry", body)
 
 
+class RunTheAppTest(unittest.TestCase):
+    """A change can pass every test and still fail when someone opens the app."""
+
+    def test_the_builder_runs_the_app_before_it_reports(self):
+        _, body = split(read("builder"))
+        self.assertIn(
+            "\n3. If the task changes what the app does, run the project's verify skill (`.claude/skills/verify/`) and report what you ran and what you saw. If the project has none, or its skill only runs the tests, say so in the report: a passing test suite never counts as this step. A step that costs money follows the live test rule above.\n4. Report what you built",
+            section(body, "When you finish"),
+        )
+        # "the live test rule above" has to point at something.
+        self.assertIn("Live tests call the real API and cost money.", section(body, "How you build"))
+
+    def test_the_advisor_runs_the_app_itself(self):
+        _, body = split(read("advisor"))
+        self.assertIn(
+            "\n6. If the PR changes what the app does, follow the project's verify skill (`.claude/skills/verify/`) yourself in your worktree, and report what you saw. Do not rely on the builder's result. A failure is a finding. If the project has none, or its skill only runs the tests, report that nobody ran the app. Ask before any step that costs money.\n7. For every code PR",
+            section(body, "How to review"),
+        )
+
+    def test_the_coordinator_offers_the_skill_as_the_first_task(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "Leave anything that names a protected folder to them. If the repo has no verify skill (`.claude/skills/verify/`) that runs the app, offer to make writing one the first task.\n5. ",
+            section(body, "Setting up a project"),
+        )
+
+    def test_the_coordinator_brings_the_owner_what_the_advisor_saw(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "\n- For a PR that changes what the app does, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.\n",
+            section(body, "Git, CI, and merging"),
+        )
+
+    def test_setup_says_what_the_skill_must_do(self):
+        text = (ROOT / "docs" / "setup.md").read_text()
+        step = text[text.index("\n## 3. Set up each project\n"):text.index("\n## 4. ")]
+        self.assertIn("Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`", step)
+        self.assertIn("- It runs the app, not only the test suite", step)
+        self.assertIn("- It is quick and makes no paid calls.", step)
+        self.assertIn("- It is committed to `main`", step)
+
+
 class SafetyTest(unittest.TestCase):
     """Rules whose loss would let a session cross a line the owner holds."""
 

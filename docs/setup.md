@@ -93,6 +93,12 @@ Fill in the profile:
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
 
+Give the product repo a `verify` skill at `.claude/skills/verify/SKILL.md`: the steps that build the app, run it, and check what it shows. The builder and the advisor follow it on every change to what the app does. Without one, they report that nobody ran the app. The coordinator offers to make writing it the project's first task.
+
+- It runs the app, not only the test suite, which the agents run anyway.
+- It is quick and makes no paid calls. Claude Code tells a session that starts with the skill in place to run it before each commit, except for changes to docs or tests (code.claude.com/docs/en/skills.md).
+- It is committed to `main`, because each builder works in a new worktree of `main`.
+
 `wf-check` finds a placeholder you missed, but not an empty command or a spec file that does not exist. ["Profiles"](reference.md#profiles) has the format; `bin/wf-init --help` has the details.
 
 ## 4. Add the Read deny rule by hand
