@@ -5,6 +5,7 @@ system prompts. A frontmatter field plugin agents ignore would silently do
 nothing, a project fact would leak one project's rules into every project, and
 a dropped restart step would leave a session without its profile checks.
 """
+import json
 import re
 import unittest
 from pathlib import Path
@@ -265,6 +266,10 @@ class StartInAShellTest(unittest.TestCase):
     def test_the_coordinator_types_the_builder_start_command_into_a_shell(self):
         _, body = split(read("coordinator"))
         self.assertIn(
+            "1. If the worktree is already there, go to step 3. Create a worktree from `origin/main`",
+            section(body, "Driving sessions"),
+        )
+        self.assertIn(
             "3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
             "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
             section(body, "Driving sessions"),
@@ -390,6 +395,36 @@ class RunTheAppTest(unittest.TestCase):
         self.assertIn("- It is committed to `main`", step)
         self.assertIn("- It works from the command line and in a new worktree.", step)
         self.assertIn("- Claude can start it: leave `disable-model-invocation` out of its frontmatter.", step)
+
+
+class MergePromptTest(unittest.TestCase):
+    """An ask rule in the owner's settings makes Claude Code itself ask before a merge."""
+
+    def test_the_coordinator_expects_the_prompt_and_never_avoids_it(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "  - no `--delete-branch` flag.\n"
+            "- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.\n",
+            section(body, "Git, CI, and merging"),
+        )
+
+    def test_the_coordinator_knows_how_a_blocked_push_is_retried(self):
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "hand the builder the output and any kept temp path. The owner can also approve a retry: `/permissions` in the builder's session, on the **Recently blocked** tab.\n",
+            section(body, "Known quirks"),
+        )
+
+    def test_setup_gives_a_rule_that_matches_the_coordinators_command(self):
+        text = (ROOT / "docs" / "setup.md").read_text()
+        step = text.split("\n### Have Claude Code ask before a merge\n")[1].split("\n## ")[0]
+        block = re.search(r"(?ms)^```json\n(.*?)^```$", step).group(1)
+        self.assertEqual(json.loads(block), {"permissions": {"ask": ["Bash(gh pr merge *)"]}})
+        _, body = split(read("coordinator"))
+        self.assertIn("`gh pr merge <n> --match-head-commit <full sha>`", body)
+        # RTK's hook rewrites the command before the rule is matched, so the
+        # rule above never fires where RTK runs.
+        self.assertIn('add `"Bash(rtk gh pr merge *)"`', step)
 
 
 class SafetyTest(unittest.TestCase):

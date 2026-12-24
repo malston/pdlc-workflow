@@ -85,7 +85,7 @@ Before you start a builder, check that `<state_dir>/prompts/task-<id>.txt` exist
 
 To start a builder:
 
-1. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
+1. If the worktree is already there, go to step 3. Create a worktree from `origin/main`, next to the product repo: `git -C <product_repo> fetch origin`, then `git -C <product_repo> worktree add --detach <worktree> origin/main`, with `<worktree>` named `<session_prefix>-build-<id>`.
 2. Link the state folder into the worktree from the main checkout. It is excluded from git, so make its parent first: `mkdir -p "$(dirname <worktree>/<state_dir>)"`, then `ln -s <product_repo>/<state_dir> <worktree>/<state_dir>`.
 3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.
 4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL "claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`
@@ -118,6 +118,7 @@ Some panes must not be read; `workflow-rules.md` names them. For these:
   - the advisor has reported ready, including for data and docs PRs;
   - the merge is pinned with `gh pr merge <n> --match-head-commit <full sha>`, using the repo's merge method (for example `--merge`);
   - no `--delete-branch` flag.
+- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.
 - For a code PR, bring the owner the advisor's mutation count and, when `live_test` is set, the live results, before you ask to merge.
 - For a PR that changes what the app does, or the verify skill itself, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.
 - After a rebase the owner asked for, force-push that PR's own branch with `--force-with-lease`. Any other force push needs the owner's OK.
@@ -170,7 +171,7 @@ An agent that has read the whole spec never writes or edits a file in a clean-ro
 # Known quirks
 
 - `wf-session busy` reads the last 8 screen lines. A screen scrolled up reads as idle. Check the branch with git instead.
-- A builder's auto-mode check sometimes blocks its own `git push`, or a paid live run that uses the main checkout's env file. Then run the live tests yourself from the builder's worktree, and hand the builder the output and any kept temp path.
+- A builder's auto-mode check sometimes blocks its own `git push`, or a paid live run that uses the main checkout's env file. Then run the live tests yourself from the builder's worktree, and hand the builder the output and any kept temp path. The owner can also approve a retry: `/permissions` in the builder's session, on the **Recently blocked** tab.
 - Text in a session's input box after a report is Claude Code's suggested reply, not something anyone typed.
 - A long advisor report can scroll off. Ask the advisor to write it to `<state_dir>/reports/<name>.md`.
 - zsh does not word-split `$VAR` lists. Put multi-file copy or stage steps in a bash script.

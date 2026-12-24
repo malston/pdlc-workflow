@@ -6,7 +6,7 @@ Most of this page is done for you:
 
 | When | Who | What |
 |---|---|---|
-| Once per computer, plus once for each new kit | You | Steps 1 and 2: install the plugin and the guard |
+| Once per computer, plus once for each new kit | You | Steps 1 and 2: install the plugin and the guard, and have Claude Code ask you before a merge |
 | Once per project | You | [Start the coordinator](#set-up-a-project) and answer its questions. If the project has private folders, add the rules that block them |
 | Once per project | The coordinator | The rest: it writes the settings, registers the project, and runs the check |
 
@@ -64,6 +64,24 @@ It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.cl
 ```
 
 Run it again after a plugin update that changes the guard; `wf-check` fails while the installed copy differs.
+
+### Have Claude Code ask before a merge
+
+The coordinator merges only after your yes, but that is an instruction, and a session can misread you. This rule makes Claude Code itself ask you before the merge command runs, in auto mode too. Add it to the same settings files. If `"permissions"` or `"ask"` is already there, add to it:
+
+```json
+{
+  "permissions": {
+    "ask": ["Bash(gh pr merge *)"]
+  }
+}
+```
+
+If a hook in that config rewrites shell commands, add the rewritten command too, because Claude Code checks the rule against what the hook returns. For example, [RTK](https://github.com/rtk-ai/rtk) turns `gh pr merge` into `rtk gh pr merge`, and then the rule above never matches. For RTK, add `"Bash(rtk gh pr merge *)"` to the list.
+
+`wf-check` does not check this rule. To try it, start `claude --permission-mode auto` under each config (`claude-kit <kit> --permission-mode auto` for a kit) in a repo on GitHub, and ask it to run `gh pr merge 999999 --merge`, a pull request that does not exist. You should see a prompt that names the rule. Choose No. If the command runs without a prompt and fails, the rule did not match. Do not use 0 as the number: `gh` then looks for the current branch's pull request.
+
+An `ask` rule wins over an `allow` rule for the same command. It matches the command as it is written, so a merge through `gh api`, or with an option before `pr`, such as `gh -R <repo> pr merge`, gets past it. Keep a ruleset on GitHub that requires the checks you rely on (code.claude.com/docs/en/permissions.md).
 
 ## Set up a project
 
@@ -176,7 +194,7 @@ The clone in step 1 and the guard copy in step 2 are made once per machine. The 
 3. Run `wf-check` (step 5).
 4. Start the roles with step 6's commands, using the new profile's `session_prefix` and `kit`, and run the first task (step 7).
 
-If a role for the new project starts under a config that is missing the plugin or the guard entry, set that config up first: install the plugin there (step 1), add the guard entry to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules, so a missed one shows up nowhere.
+If a role for the new project starts under a config that is missing the plugin or the guard entry, set that config up first: install the plugin there (step 1), add the guard entry and the merge rule to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules, so a missed one shows up nowhere.
 
 ## Removing or moving a project
 
@@ -197,7 +215,7 @@ If the product repo moves, its sessions stop finding the profile, and the coordi
 Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.
 
 1. Pull the new version: `git -C <pdlc> pull`.
-2. If `wf-start` is not on your PATH yet, make the link from step 1. Then run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The settings entries already point at the installed copy, so they stay as they are.
+2. If `wf-start` is not on your PATH yet, make the link from step 1. Then run `<pdlc>/bin/wf-check`. If it says an installed guard copy differs from the plugin, run `<pdlc>/bin/wf-init --install-guard` and check again. The guard entries already point at the installed copy, so they stay as they are. If your settings files do not have the rule that asks before a merge, [add it](#have-claude-code-ask-before-a-merge).
 3. Run `<pdlc>/bin/wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
 4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill that runs the app, write one: [Set up each project](#3-set-up-each-project) says what it must do.
 5. Restart the running sessions so they pick up the new agent text. A session started with a command after `rex new ... --` has no shell to go back to, so end it with `rex kill <label>` and start it again as in [Start each role](#6-start-each-role). The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.
