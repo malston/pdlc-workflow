@@ -228,10 +228,10 @@ class WfStartTest(unittest.TestCase):
 
     def test_a_product_repo_that_is_not_a_full_path_is_refused(self):
         workflow = self.tmp / "profiles" / "coderay" / "workflow.toml"
-        for repo in ("code/coderay", "~nosuchuser/x"):
+        for repo in ("code/coderay", "~nosuchuser/x", "/a\\u0000b"):
             with self.subTest(repo=repo):
                 workflow.write_text(f'product_repo = "{repo}"\nkit = "addy"\nsession_prefix = "coderay"\n')
-                self.assert_refused(self.start("coderay"), "product_repo", repo)
+                self.assert_refused(self.start("coderay"), "product_repo", "is not the full path")
 
     def test_a_path_with_an_unknown_user_is_refused(self):
         self.assert_refused(self.start("~nosuchuser/x"), "~nosuchuser/x")
@@ -267,6 +267,13 @@ class WfStartTest(unittest.TestCase):
         closed.chmod(0o000)
         self.addCleanup(closed.chmod, 0o755)
         self.assert_refused(self.start("closed/inside"), "closed/inside")
+
+    def test_a_deleted_current_folder_is_refused(self):
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        script = f"cd {shlex.quote(str(gone))} && rmdir {shlex.quote(str(gone))} && exec {shlex.quote(sys.executable)} {shlex.quote(str(WF_START))}"
+        result = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, env=self.env, timeout=60)
+        self.assert_refused(result, "current folder")
 
     def test_inside_a_profile_folder_uses_that_profile(self):
         # Projects can share a second root, such as the repo that holds their profiles.
@@ -331,6 +338,13 @@ class WfStartTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(new)], check=True)
         self.assert_ok(self.start("--kit", "addy", cwd=new / "src"))
         self.assertEqual(self.calls("rex", "new")[0][2:5], ["recipes-coordinator", "-c", str(new)])
+
+    def test_git_variables_for_another_repo_are_ignored(self):
+        new, other = self.tmp / "code" / "recipes", self.tmp / "code" / "other"
+        for repo in (new, other):
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        self.assert_ok(self.start("--kit", "addy", cwd=new, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other)))
+        self.assertEqual(self.calls("rex", "new")[0][2], "recipes-coordinator")
 
     def test_works_with_no_registry_at_all(self):
         self.registry.unlink()

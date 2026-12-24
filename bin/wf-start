@@ -50,8 +50,8 @@ If the coordinator's session is already open, wf-start goes to it and starts
 nothing. It finds that session by its name, so it does not see a coordinator
 started with --window or --split, or with --here in another role's session, which
 keeps its name: started in another project's coordinator session, that project's
-wf-start still goes there. In the coordinator's own session, --here starts Claude even if a coordinator still
-runs in another tab or pane.
+wf-start still goes there. In the coordinator's own session, --here starts Claude
+even if a coordinator still runs in another tab or pane.
 """
 
 
@@ -101,8 +101,11 @@ def names(profile):
 
 def top_folder(folder):
     """The top of the git repo that folder is in, or folder itself outside one."""
+    # GIT_DIR and friends would make git describe some other repo.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    command = ["git", "-C", str(folder), "rev-parse", "--show-toplevel"]
     try:
-        result = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
     except OSError:  # no git on PATH
         return folder
     return Path(result.stdout.strip()) if result.returncode == 0 else folder
@@ -114,7 +117,7 @@ def real_folder(value, problem):
         folder = Path(value).expanduser().resolve()
         if folder.is_dir():
             return folder
-    except (OSError, RuntimeError):  # an unknown ~user, a link loop, a folder that cannot be entered
+    except (OSError, RuntimeError, ValueError):  # an unknown ~user, a link loop, no permission, a NUL
         pass
     raise StartError(problem)
 
@@ -164,7 +167,12 @@ def find_project(wanted):
     profile = only_one([p for p in profiles if wanted in names(p)], f"answers to {wanted}")
     if profile is None:
         known = ", ".join(sorted(set().union(*map(names, profiles)))) or "none"
-        folder = real_folder(wanted or ".", f"no project or folder called {wanted}. Projects that are set up: {known}.")
+        folder = real_folder(
+            wanted or ".",
+            f"no project or folder called {wanted}. Projects that are set up: {known}."
+            if wanted
+            else f"cannot find the current folder. Name a project instead: {known}.",
+        )
         profile = profile_for(folder, profiles)
     others = [p for p in profiles if p is not profile]
     if profile is None:

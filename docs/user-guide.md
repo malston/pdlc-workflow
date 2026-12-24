@@ -44,7 +44,7 @@ wf-start coderay
 
 It opens the coordinator in Rex, takes you there, and types the first message for you. The coordinator loads your project's rules, runs the safety check, reads its notes, and tells you where things stand. Then it waits for you.
 
-If the coordinator is still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
+If you opened the coordinator that way and it's still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
 Inside Rex, you can add one of these to open it somewhere else:
 
@@ -53,6 +53,8 @@ Inside Rex, you can add one of these to open it somewhere else:
 | `--window` | A new tab in this Rex session |
 | `--split right` | Beside this one. `left`, `above` and `below` work too |
 | `--here` | In the terminal you're in. This also names the Rex session after your project |
+
+`wf-start` can't find a coordinator you opened with `--window` or `--split`. Go back to that tab or pane yourself. If you run `wf-start` again, you get a second coordinator on the same project.
 
 **First time in this project?** Go to its folder and say which kit to use: `wf-start --kit addy`. A kit is a named set of Claude Code settings. Use one that pdlc is installed in; `claude-kit kits` lists yours. Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
