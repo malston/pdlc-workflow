@@ -236,9 +236,37 @@ class WfStartTest(unittest.TestCase):
     def test_a_path_with_an_unknown_user_is_refused(self):
         self.assert_refused(self.start("~nosuchuser/x"), "~nosuchuser/x")
 
-    def test_a_session_prefix_that_reads_as_an_option_is_refused(self):
+    def test_a_name_that_rex_would_read_as_an_option_is_refused(self):
         self.add_project("odd", prefix="-x")
-        self.assert_refused(self.start("odd"), "session_prefix", "-x")
+        self.assert_refused(self.start("odd"), "-x", "dash")
+        new = self.tmp / "code" / "-y"
+        new.mkdir()
+        self.assert_refused(self.start("--kit", "addy", cwd=new), "-y", "dash")
+        self.assert_refused(self.start("--kit", "addy", cwd="/"), "no name")
+
+    def test_a_name_may_start_with_a_dot(self):
+        repo = self.add_project(".dotfiles")
+        self.assert_ok(self.start(".dotfiles"))
+        self.assertEqual(self.calls("rex", "new")[0][2:5], [".dotfiles-coordinator", "-c", str(repo)])
+
+    def test_a_linked_product_repo_is_known_by_its_real_name(self):
+        repo = self.add_project("homelab", prefix="holocron")
+        link = self.tmp / "link"
+        link.symlink_to(repo)
+        workflow = self.tmp / "profiles" / "homelab" / "workflow.toml"
+        workflow.write_text(f'product_repo = "{link}"\nkit = "main"\nsession_prefix = "holocron"\n')
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        self.assertIn("homelab-coordinator is already open", self.start("holocron").stdout)
+
+    def test_a_path_that_cannot_be_followed_is_refused(self):
+        loop = self.tmp / "loop"
+        loop.symlink_to(loop)
+        self.assert_refused(self.start("./loop"), "loop")
+        closed = self.tmp / "closed"
+        closed.mkdir()
+        closed.chmod(0o000)
+        self.addCleanup(closed.chmod, 0o755)
+        self.assert_refused(self.start("closed/inside"), "closed/inside")
 
     def test_inside_a_profile_folder_uses_that_profile(self):
         # Projects can share a second root, such as the repo that holds their profiles.
@@ -246,6 +274,13 @@ class WfStartTest(unittest.TestCase):
         self.add_project("beta")
         self.registry.write_text(self.registry.read_text().replace('"]', f'", {json.dumps(str(shared))}]'))
         self.assert_ok(self.start(cwd=shared / "beta"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        (shared / "beta" / "notes").mkdir()
+        self.assert_ok(self.start(cwd=shared / "beta" / "notes"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
+        self.log.unlink()
+        self.assert_ok(self.start(cwd=self.tmp / "code" / "beta"))  # its own repo is not shared
         self.assertEqual(self.calls("rex", "new")[0][2], "beta-coordinator")
         self.log.unlink()
         self.assert_refused(self.start(cwd=shared), "more than one project", "code/coderay", "code/beta")
@@ -256,6 +291,10 @@ class WfStartTest(unittest.TestCase):
         moved = self.tmp / "moved" / "coderay"
         moved.mkdir(parents=True)
         self.assert_refused(self.start("--kit", "addy", cwd=moved), "coderay", "code/coderay", "docs/setup.md")
+        self.add_project("homelab", prefix="holocron")
+        moved = self.tmp / "moved" / "homelab"
+        moved.mkdir()
+        self.assert_refused(self.start("--kit", "addy", cwd=moved), "homelab", "code/homelab", "docs/setup.md")
 
     def test_a_new_project_works_without_git(self):
         new = self.tmp / "code" / "recipes"
@@ -264,7 +303,11 @@ class WfStartTest(unittest.TestCase):
         self.assertEqual(self.calls("rex", "new")[0][2:5], ["recipes-coordinator", "-c", str(new)])
 
     def test_an_unknown_kit_is_refused_and_lists_the_known_ones(self):
-        self.assert_refused(self.start("coderay", "--kit", "ady"), "ady", "main, addy")
+        for kit in ("ady", "add"):
+            with self.subTest(kit=kit):
+                self.assert_refused(self.start("coderay", "--kit", kit), f"kit called {kit}.", "main, addy")
+        self.add_project("old", kit="gone")
+        self.assert_refused(self.start("old"), "gone", "old/workflow.toml")
 
     def test_a_failed_kit_list_is_reported(self):
         self.assert_refused(self.start("coderay", FAKE_KITS_FAIL="no kits.conf"), "claude-kit kits", "no kits.conf")
@@ -415,6 +458,24 @@ class WfStartTest(unittest.TestCase):
         self.assert_ok(self.start("mine"))
         self.assertEqual(self.calls("rex", "new")[0][2], "mine-coordinator")
 
+    def test_two_repos_with_one_folder_name_are_never_mixed_up(self):
+        self.add_project("a/app", prefix="a-app", profile="a-app")
+        self.add_project("b/app", prefix="b-app", profile="b-app")
+        self.set_sessions(("app-coordinator", "session:unclear"))
+        self.assert_ok(self.start("b-app"))
+        self.assertEqual(self.calls("rex", "new")[0][2], "b-app-coordinator")
+        self.log.unlink()
+        self.assert_ok(self.start("b-app", "--here", in_rex=True))
+        self.assertEqual([c[0] for c in self.changes()], ["rex", "claude-kit"])
+
+    def test_a_prefix_two_projects_use_is_refused(self):
+        self.add_project("b/coderay", prefix="<prefix>", profile="second")  # half set up, so named after its folder
+        self.assert_refused(self.start(cwd=self.tmp / "code" / "coderay"), "session_prefix", "code/b/coderay")
+        self.add_project("third", prefix="coderay")
+        for name in ("second", "third"):
+            with self.subTest(name=name):
+                self.assert_refused(self.start(name), "session_prefix", "coderay")
+
     def test_a_dry_run_does_not_switch_to_an_open_session(self):
         self.set_sessions(("coderay-coordinator", "session:open"))
         self.assert_ok(self.start("coderay", "--dry-run"))
@@ -429,7 +490,10 @@ class WfStartTest(unittest.TestCase):
 
     def test_here_refuses_when_another_session_is_the_coordinator(self):
         self.set_sessions(("coderay-coordinator", "session:open"))
-        self.assert_refused(self.start("coderay", "--here", in_rex=True), "already open")
+        self.assert_refused(self.start("coderay", "--here", in_rex=True), "already open", "`rex kill coderay-coordinator`")
+        self.add_project("homelab", prefix="holocron")
+        self.set_sessions(("homelab-coordinator", "session:open"))
+        self.assert_refused(self.start("holocron", "--here", in_rex=True), "already open", "`rex kill homelab-coordinator`")
 
     # The first message
 
@@ -450,7 +514,20 @@ class WfStartTest(unittest.TestCase):
             with self.subTest(message=message):
                 self.assert_refused(self.start("coderay", "--prompt", message), "one line")
 
+    def test_a_prompt_too_long_to_type_is_refused(self):
+        # A terminal can drop the end of a line of over 1,024 bytes typed before the shell is ready.
+        self.assert_refused(self.start("coderay", "--prompt", "x" * 950), "too long")
+        self.assert_ok(self.start("coderay", "--prompt", "x" * 700))
+        self.assert_ok(self.start("coderay", "--here", "--prompt", "x" * 950, in_rex=True))
+
     # Going there, dry runs and failures
+
+    def test_empty_lists_from_rex_are_not_a_crash(self):
+        self.sessions.write_text('{"sessions": null}')
+        self.clients.write_text('{"clients": null}')
+        result = self.start("coderay")
+        self.assert_ok(result)
+        self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
     def test_says_where_to_go_when_it_cannot_switch_the_app(self):
         for clients in ([CLI], [APP, {**APP, "client_id": "client:two"}]):

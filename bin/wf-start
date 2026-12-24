@@ -26,6 +26,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import pdlc_profile  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
+# macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
+TYPED_LIMIT = 1000
 ROLE_LABEL = re.compile(r"-(coordinator|advisor)$|-build-task-")
 
 DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure."
@@ -46,8 +48,9 @@ examples:
 
 If the coordinator's session is already open, wf-start goes to it and starts
 nothing. It finds that session by its name, so it does not see a coordinator
-started with --window or --split, or with --here in another role's session. In
-the coordinator's own session, --here starts Claude even if a coordinator still
+started with --window or --split, or with --here in another role's session, which
+keeps its name: started in another project's coordinator session, that project's
+wf-start still goes there. In the coordinator's own session, --here starts Claude even if a coordinator still
 runs in another tab or pane.
 """
 
@@ -74,8 +77,8 @@ def rex_json(*args):
 
 
 def rex_list(kind):
-    """The Rex sessions or clients."""
-    return rex_json(kind, "ls").get(f"{kind}s", [])
+    """The Rex sessions or clients. Rex can give null for an empty list."""
+    return rex_json(kind, "ls").get(f"{kind}s") or []
 
 
 def filled(value):
@@ -105,11 +108,23 @@ def top_folder(folder):
     return Path(result.stdout.strip()) if result.returncode == 0 else folder
 
 
-def expand(value, where):
+def real_folder(value, problem):
+    """The folder at value with ~ and links followed, or StartError(problem) if there is none."""
     try:
-        return Path(value).expanduser()
-    except RuntimeError as exc:  # an unknown ~user
-        raise StartError(f"{where} {value}: {exc}") from exc
+        folder = Path(value).expanduser().resolve()
+        if folder.is_dir():
+            return folder
+    except (OSError, RuntimeError):  # an unknown ~user, a link loop, a folder that cannot be entered
+        pass
+    raise StartError(problem)
+
+
+def check_name(name, folder):
+    """Refuse a name that would give the session a label rex reads as an option."""
+    if not name:
+        raise StartError(f"{folder} has no name to call its session by.")
+    if name.startswith("-"):
+        raise StartError(f"{name} cannot name a session, since rex reads a name that starts with a dash as an option.")
 
 
 def only_one(profiles, what):
@@ -139,7 +154,7 @@ class Project:
     folder: Path
     prefix: str
     kit: str | None
-    registered: bool
+    source: Path | None  # its workflow.toml, or None before setup
     labels: list[str]  # what its coordinator's session may be called, the usual name first
 
 
@@ -148,44 +163,50 @@ def find_project(wanted):
     profiles = pdlc_profile.load_registry()
     profile = only_one([p for p in profiles if wanted in names(p)], f"answers to {wanted}")
     if profile is None:
-        folder = expand(wanted or ".", "cannot use").resolve()
-        if not folder.is_dir():
-            known = ", ".join(sorted(set().union(*map(names, profiles)))) or "none"
-            raise StartError(f"no project or folder called {wanted}. Projects that are set up: {known}.")
+        known = ", ".join(sorted(set().union(*map(names, profiles)))) or "none"
+        folder = real_folder(wanted or ".", f"no project or folder called {wanted}. Projects that are set up: {known}.")
         profile = profile_for(folder, profiles)
+    others = [p for p in profiles if p is not profile]
     if profile is None:
         folder = top_folder(folder)
-        taken = next((p for p in profiles if prefix_of(p) == folder.name), None)
+        check_name(folder.name, folder)
+        taken = next((p for p in others if folder.name in (prefix_of(p), p.roots[0].name)), None)
         if taken:
             raise StartError(
                 f"{folder} is not set up, and a project called {folder.name} already is, at {taken.roots[0]}. If you "
                 'moved it, see "Removing or moving a project" in docs/setup.md. If not, rename this folder first.'
             )
-        return Project(folder, folder.name, None, False, [f"{folder.name}-coordinator"])
+        return Project(folder, folder.name, None, None, [f"{folder.name}-coordinator"])
+    source = profile.workflow_file
     workflow = pdlc_profile.load_workflow(profile)
-    repo = filled(workflow.get("product_repo"))
-    folder = expand(repo, f"{profile.workflow_file}: product_repo") if repo else profile.roots[0]
-    if not folder.is_absolute() or not folder.is_dir():
-        raise StartError(f"{profile.workflow_file}: product_repo {repo or folder} is not the full path of a folder.")
+    repo = filled(workflow.get("product_repo")) or str(profile.roots[0])
+    problem = f"{source}: product_repo {repo} is not the full path of a folder."
+    if not repo.startswith(("/", "~")):
+        raise StartError(problem)
+    folder = real_folder(repo, problem)
     prefix = filled(workflow.get("session_prefix")) or folder.name
-    if not prefix[0].isalnum():
-        raise StartError(f"{profile.workflow_file}: session_prefix {prefix} must start with a letter or a number.")
+    check_name(prefix, folder)
+    taken = next((p for p in others if prefix == (prefix_of(p) or p.roots[0].name)), None)
+    if taken:
+        raise StartError(f"{source}: session_prefix {prefix} is also used by {taken.roots[0]}. Give each project its own.")
     labels = [f"{prefix}-coordinator"]
     # The first session is named after the folder, before setup chooses a
-    # prefix, and the coordinator never renames its own session.
-    if folder.name != prefix and not any(prefix_of(p) == folder.name for p in profiles):
+    # prefix, and the coordinator never renames its own session. When another
+    # project has that folder name too, the session could be either one's.
+    if folder.name != prefix and not any(folder.name in (prefix_of(p), p.roots[0].name) for p in others):
         labels.append(f"{folder.name}-coordinator")
-    return Project(folder, prefix, filled(workflow.get("kit")), True, labels)
+    return Project(folder, prefix, filled(workflow.get("kit")), source, labels)
 
 
-def check_kit(kit):
+def check_kit(kit, source):
     """Refuse a kit claude-kit does not list, before a session is opened for it."""
     result = subprocess.run(["claude-kit", "kits"], capture_output=True, text=True)
     if result.returncode != 0:
         raise StartError(f"`claude-kit kits` failed: {' '.join(result.stderr.split())}")
     kits = [line.split("\t")[0] for line in result.stdout.splitlines() if "\t" in line]
     if kit not in kits:
-        raise StartError(f"there is no kit called {kit}. Yours are: {', '.join(kits)}.")
+        fix = f" Fix `kit` in {source}, or use --kit." if source else ""
+        raise StartError(f"there is no kit called {kit}. Yours are: {', '.join(kits)}.{fix}")
 
 
 def go_to(session, label):
@@ -215,7 +236,7 @@ def start(args):
         raise StartError(
             f"{project.prefix} is not set up yet, so say which kit to use: --kit NAME. `claude-kit kits` lists yours."
         )
-    check_kit(kit)
+    check_kit(kit, None if args.kit else project.source)
     block = os.environ.get("REX_BLOCK")
     # Rex names no session when REX_BLOCK is left over from a block that is gone.
     own = rex_json("whoami").get("session_id") if block else None
@@ -227,7 +248,9 @@ def start(args):
     if args.prompt:
         command.append(args.prompt)
     typed = shlex.join(command)
-    again = ["wf-start", project.prefix if project.registered else str(project.folder), "--here"]
+    if not args.here and len(typed.encode()) > TYPED_LIMIT:
+        raise StartError(f"--prompt is too long to type into a terminal: keep the whole command under {TYPED_LIMIT} bytes.")
+    again = ["wf-start", project.prefix if project.source else str(project.folder), "--here"]
     if args.kit:
         again += ["--kit", args.kit]
     where = (
