@@ -721,7 +721,13 @@ class SettingsLookupTest(WfInitTest):
         return [name for path, name in known.items() if sentences and f"{path}" in sentences[0]]
 
     def assert_nothing_to_add(self, result):
-        self.assertIn("\nNothing needs adding to these files. For a kit that is not listed, copy the guard entry from one of them.\n", result.stdout)
+        self.assertTrue(
+            result.stdout.endswith(
+                "\n\nNothing needs adding to these files.\n"
+                "A kit that no project uses yet is not listed. Copy the entry into its settings.json before you use it.\n"
+            ),
+            result.stdout,
+        )
         self.assertNotIn("{", result.stdout)
 
     def assert_entry(self, result, add=(), fix=(), python=sys.executable):
@@ -736,16 +742,42 @@ class SettingsLookupTest(WfInitTest):
         for path in (self.user_settings, self.kit_settings):
             self.assertIn(f"  {path}: has the guard entry\n", result.stdout)
 
-    def test_the_output_says_a_kit_no_profile_names_is_not_covered(self):
-        note = (
-            "A kit that no registered profile names yet is not in this list. "
-            "Its settings.json needs the entry too, before a role starts under it."
-        )
+    def test_a_kit_no_project_uses_yet_is_mentioned_once(self):
+        cases = {
+            "add": ({}, "\nand in the settings.json of any kit that is not listed, before you use it:\n{"),
+            "fix": (
+                {"hooks": {"PreToolUse": [self.group(onFailure=None)]}},
+                "\nA kit that no project uses yet is not listed. Copy this entry into its settings.json before you use it.\n\n{",
+            ),
+        }
+        for case, (settings, words) in cases.items():
+            with self.subTest(case=case):
+                self.kit_settings.write_text(json.dumps(settings))
+                result = self.install()
+                self.assertIn(words, result.stdout)
+                self.assertEqual(result.stdout.count("not listed"), 1)
+                self.assertNotIn("unused", result.stdout)
+
+    def test_a_first_install_reads_plainly(self):
+        self.registry.unlink()
+        self.user_settings.unlink()
         result = self.install()
-        self.assertIn(note, result.stdout)
-        self.assertNotIn("unused", result.stdout)
+        said = result.stdout[result.stdout.index("\n\n") + 2 : result.stdout.index("{")]
+        self.assertEqual(
+            said,
+            "Settings files checked:\n"
+            f"  {self.user_settings}: there is no such file, so create it\n"
+            f"Not checked: your kits, because no project is set up yet (no registry at {self.registry})\n"
+            "\n"
+            "A new settings.json needs more than this entry. Step 2 of docs/setup.md shows the whole file.\n"
+            "\n"
+            f'Add this entry to the "PreToolUse" list under "hooks" in {self.user_settings}\n'
+            "and in the settings.json of each kit you will use:\n",
+        )
+
+    def test_the_whole_file_is_mentioned_only_for_a_missing_one(self):
         self.kit_settings.write_text("{}")
-        self.assertIn(note, self.install().stdout)
+        self.assertNotIn("docs/setup.md", self.install().stdout)
 
     def test_only_the_file_that_lacks_the_entry_is_named_for_adding_it(self):
         other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}
@@ -842,7 +874,30 @@ class SettingsLookupTest(WfInitTest):
     def test_files_to_add_to_and_files_to_fix_are_kept_apart(self):
         self.write_settings(self.user_settings, self.group(onFailure=None))
         self.kit_settings.write_text("{}")
-        self.assert_entry(self.install(), add=["kit"], fix=["user"])
+        result = self.install()
+        self.assert_entry(result, add=["kit"], fix=["user"])
+        self.assertEqual(result.stdout.count("not listed"), 1)
+
+    def test_a_file_to_fix_and_a_kit_that_cannot_be_found_mention_other_kits_once(self):
+        (self.bin / "claude-kit").unlink()
+        self.write_settings(self.user_settings, self.group(onFailure=None))
+        result = self.install()
+        self.assertEqual(self.told_to("Fix the guard entry", result), ["user"])
+        self.assertIn("in the settings.json of each kit not checked or not listed, if it lacks the entry:\n{", result.stdout)
+        self.assertEqual(result.stdout.count("not listed"), 1)
+
+    def test_two_files_to_fix_are_both_named(self):
+        for path in (self.user_settings, self.kit_settings):
+            self.write_settings(path, self.group(onFailure=None))
+        self.assert_entry(self.install(), fix=["user", "kit"])
+
+    def test_an_entry_that_blocks_without_the_guards_refusal_does_not_count(self):
+        # As the guard does on a Python too old for it.
+        old = self.write_script(self.tmp / "old", "#!/bin/sh\necho too old >&2\nexit 2\n")
+        self.write_settings(self.kit_settings, self.group(python=old))
+        result = self.install()
+        self.assert_entry(result, fix=["kit"])
+        self.assertIn("ERROR ls vault-x exit 2 without the guard's refusal: too old", self.kit_line(result))
 
     def test_two_files_that_lack_the_entry_are_both_named(self):
         self.user_settings.unlink()
@@ -855,20 +910,21 @@ class SettingsLookupTest(WfInitTest):
         self.assert_nothing_to_add(result)
         self.assertEqual(result.stdout.count("has the guard entry"), 1)
 
-    def assert_not_checked(self, result, which, *reasons):
+    def assert_not_checked(self, result, which, *reasons, kits="each kit not checked or not listed, if it lacks the entry"):
         """The entry is printed though the files it could check have it, with what it could not check."""
         self.assert_entry(result)
         self.assertIn(f"  {self.user_settings}: has the guard entry\n", result.stdout)
         [line] = [line for line in result.stdout.splitlines() if line.startswith("Not checked: ")]
-        self.assertTrue(line.startswith(f"Not checked: {which}: "), line)
+        self.assertTrue(line.startswith(f"Not checked: {which}"), line)
         for reason in reasons:
             self.assertIn(reason, line)
-        self.assertIn("Add this entry", result.stdout)
-        self.assertIn("in the settings.json of each kit not checked, if it lacks the entry:", result.stdout)
+        self.assertIn(f'Add this entry to the "PreToolUse" list under "hooks" in the settings.json of {kits}:\n{{', result.stdout)
 
     def test_no_registry_still_installs_and_prints_the_entry(self):
         self.registry.unlink()
-        self.assert_not_checked(self.install(), "any kit's settings.json", f"there is no registry at {self.registry}")
+        self.assert_not_checked(
+            self.install(), "your kits, because no project is set up yet", f"(no registry at {self.registry})", kits="each kit you will use"
+        )
 
     def test_a_broken_registry_still_installs_and_prints_the_entry(self):
         cases = {
@@ -879,31 +935,31 @@ class SettingsLookupTest(WfInitTest):
         for reason, break_registry in cases.items():
             with self.subTest(reason=reason):
                 break_registry()
-                self.assert_not_checked(self.install(), "any kit's settings.json", reason)
+                self.assert_not_checked(self.install(), "your kits: ", reason)
 
     def test_a_relative_registry_path_still_installs_and_prints_the_entry(self):
         result = self.install(PDLC_REGISTRY="relative.toml")
-        self.assert_not_checked(result, "any kit's settings.json", "PDLC_REGISTRY")
+        self.assert_not_checked(result, "your kits: ", "PDLC_REGISTRY")
 
     def test_a_broken_profile_still_installs_and_prints_the_entry(self):
         for workflow in ("not toml", "kit = 5\n", 'kit = "testkit"\nprotected = 5\n'):
             with self.subTest(workflow=workflow):
                 self.workflow.write_text(workflow)
-                self.assert_not_checked(self.install(), "any kit's settings.json", str(self.workflow))
+                self.assert_not_checked(self.install(), "your kits: ", str(self.workflow))
         shutil.rmtree(self.workflow.parent)
-        self.assert_not_checked(self.install(), "any kit's settings.json", f"{self.workflow.parent} is missing")
+        self.assert_not_checked(self.install(), "your kits: ", f"{self.workflow.parent} is missing")
 
     def test_no_claude_kit_still_installs_and_prints_the_entry(self):
         (self.bin / "claude-kit").unlink()
-        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "claude-kit is not on PATH")
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit: ", "claude-kit is not on PATH")
 
     def test_a_failing_claude_kit_still_installs_and_prints_the_entry(self):
         self.fake_claude_kit("", code=2, stderr="no kits defined")
-        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "no kits defined")
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit: ", "no kits defined")
 
     def test_a_claude_kit_that_cannot_start_still_installs_and_prints_the_entry(self):
         self.write_script(self.bin / "claude-kit", f"#!{self.tmp / 'gone'}\n")
-        self.assert_not_checked(self.install(), "the settings.json of kit testkit", "cannot run `claude-kit kits`")
+        self.assert_not_checked(self.install(), "the settings.json of kit testkit: ", "cannot run `claude-kit kits`")
 
     def test_every_kit_that_cannot_be_found_is_named_and_the_others_are_checked(self):
         self.add_profile("two", 'kit = "lost"\n')
@@ -956,6 +1012,19 @@ class SettingsLookupTest(WfInitTest):
         self.write_settings(self.kit_settings, self.group(), self.group(python=self.tmp / "gone"))
         self.assert_entry(self.install(), fix=["kit"])
 
+    def test_with_nothing_protected_an_entry_with_another_problem_is_not_run(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        self.write_settings(self.kit_settings, self.group(timeout="5"))
+        result = self.install()
+        self.assert_entry(result, fix=["kit"])
+        self.assertIn("timeout must be", self.kit_line(result))
+
+    def test_the_harmless_call_runs_with_the_env_of_the_file(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        command = f'"$GUARD_PYTHON" {shlex.quote(str(self.installed()[0]))}'
+        self.write_settings(self.kit_settings, self.group(command=command), env={"GUARD_PYTHON": sys.executable})
+        self.assert_nothing_to_add(self.install())
+
     def test_with_no_registry_a_dead_entry_does_not_count(self):
         # The guard allows every call then, so a harmless one shows whether it runs.
         self.registry.unlink()
@@ -967,10 +1036,9 @@ class SettingsLookupTest(WfInitTest):
         self.workflow.write_text("not toml")
         self.assertIn(f"  {self.user_settings}: has the guard entry\n", self.install().stdout)
 
-    def test_from_a_deleted_folder_it_still_prints_the_entry(self):
+    def install_from_a_deleted_folder(self):
         gone = self.tmp / "gone"
         gone.mkdir()
-        self.kit_settings.write_text("{}")
         code = f"import os, sys; os.rmdir({str(gone)!r}); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
         result = subprocess.run(
             [sys.executable, "-c", code, str(WF_INIT), "--install-guard"],
@@ -983,9 +1051,20 @@ class SettingsLookupTest(WfInitTest):
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
         self.assertEqual(self.settings_entry(result), self.group())
         self.assertEqual(self.told_to("Add this entry", result), ["user", "kit"])
+        return result
+
+    def test_from_a_deleted_folder_it_still_prints_the_entry(self):
+        self.kit_settings.write_text("{}")
+        result = self.install_from_a_deleted_folder()
         self.assertIn(f"Not checked: {self.user_settings}: the folder you are in no longer exists", result.stdout)
-        self.assertNotIn(f"{self.user_settings}: has the guard entry", result.stdout)
-        self.assertIn(f"in {self.user_settings}, if it lacks the entry", result.stdout)
+        self.assertNotIn(f"  {self.user_settings}: ", result.stdout)
+        self.assertIn(f"  {self.kit_settings}: no PreToolUse guard entry", result.stdout)
+        self.assertIn(f"in {self.user_settings}, if it lacks the entry\n", result.stdout)
+
+    def test_from_a_deleted_folder_no_file_is_called_checked_when_none_was(self):
+        result = self.install_from_a_deleted_folder()
+        self.assertNotIn("Settings files checked:", result.stdout)
+        self.assertEqual(result.stdout.count("\nNot checked: "), 2)
 
     def test_python_prints_the_entry_for_a_file_that_calls_another_one(self):
         python = self.write_script(self.tmp / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')

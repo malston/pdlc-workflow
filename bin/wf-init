@@ -55,9 +55,10 @@ Modes (pick one):
   --install-guard [--python PATH]
       Copies hooks/protected_bash_guard.py and lib/pdlc_profile.py to
       $PDLC_HOME/hooks/pdlc/. Then checks $PDLC_HOME/settings.json and the
-      settings.json of each kit a registered profile names, as wf-check does. If
-      each has a PreToolUse entry that works, it says nothing needs adding. If
-      not, it prints the entry and names the files to add it to, and the files
+      settings.json of each kit a registered profile names, as wf-check does. With
+      nothing protected it also runs one harmless call through each entry, which
+      must get through. If each file has a PreToolUse entry that works, it says
+      nothing needs adding. If not, it prints the entry and names the files to add it to, and the files
       with an entry to fix. It also prints the entry when it cannot check a file,
       such as with no registry or no claude-kit, and says why.
       The entry calls an absolute path to a Python 3.11+ interpreter: PATH if
@@ -342,24 +343,28 @@ class Problems(list):
 
 
 def settings_to_check():
-    """(settings files, canary calls, what was not checked and why) from the registry.
+    """(settings files, canary calls, what was not checked and why, kits) from the registry.
 
     Any failure goes in the third, since --install-guard is the fix for a broken setup.
-    The calls are None when the registry or a profile is broken, since the guard then
-    blocks every call, and [] when nothing is protected.
+    The calls are [] when nothing is protected, and None when the registry or a profile
+    is broken, since the guard then blocks every call. kits says whose settings.json may
+    lack the entry unseen, or is None when every project's kit was found.
     """
+    user_file = pdlc_profile.pdlc_home() / "settings.json"
+    kits = "each kit not checked or not listed, if it lacks the entry"
     calls = None
     try:
         registry = pdlc_profile.registry_path()
         if not os.path.lexists(registry):
-            calls = []
-            raise Failure(f"there is no registry at {registry}, so no project names a kit yet")
+            why = f"your kits, because no project is set up yet (no registry at {registry})"
+            return [user_file], [], [why], "each kit you will use"
         profiles = pdlc_profile.load_registry()
         calls = pdlc_settings.canary_calls(pdlc_profile.protected_entries(profiles))
         files, unfound = pdlc_settings.default_files(profiles)
-    except (Failure, pdlc_profile.ProfileError, OSError, ValueError, RecursionError) as exc:
-        return [pdlc_profile.pdlc_home() / "settings.json"], calls, [f"any kit's settings.json: {exc}"]
-    return pdlc_settings.distinct(files), calls, [f"the settings.json of {u.kit}: {u.reason}" for u in unfound]
+    except (pdlc_profile.ProfileError, OSError, ValueError, RecursionError) as exc:
+        return [user_file], calls, [f"your kits: {exc}"], kits
+    unchecked = [f"the settings.json of {u.kit}: {u.reason}" for u in unfound]
+    return pdlc_settings.distinct(files), calls, unchecked, kits if unfound else None
 
 
 def harmless_call_problem(hook, env):
@@ -373,7 +378,7 @@ def harmless_call_problem(hook, env):
 
 
 def judge(path, calls, python):
-    """("good", "add", "fix" or "untested", what to say about it) for the settings file at path.
+    """("good", "add", "missing", "fix" or "untested", what to say about it) for the settings file at path.
 
     It is good when wf-check would pass its guard entry, the entry lets a harmless
     call through when there are no canary calls to try, and, if python is given, it
@@ -391,7 +396,7 @@ def judge(path, calls, python):
         return "untested", f"its guard entry could not be run: {exc}"
     except ValueError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
-            return "add", "there is no such file, so create it"
+            return "missing", "there is no such file, so create it"
         reason = str(exc).replace(f"cannot read {path}: ", "cannot read it: ", 1)
         return "add", f"{reason}. Fix that first, and add the entry only if it is not there."
     if settings.other_matchers and not settings.guards and not settings.problems:
@@ -411,32 +416,43 @@ def calls_python(command, env, python):
 
 def report_settings(entry, python):
     """Say which settings files need the guard entry, and print it unless none does."""
-    files, calls, unchecked = settings_to_check()
-    kits_unchecked = bool(unchecked)
-    found = {"good": [], "add": [], "fix": [], "untested": []}
-    say("Settings files checked:")
+    files, calls, unchecked, kits = settings_to_check()
+    checked, add, fix, new_file = [], [], [], False
     for path in files:
         verdict, text = judge(path, calls, python)
-        found[verdict].append(str(path))
         if verdict == "untested":
             unchecked.append(f"{path}: {text}")
-        else:
-            say(f"  {path}: {text}")
+            add.append(f"{path}, if it lacks the entry")
+            continue
+        checked.append(f"  {path}: {text}")
+        if verdict == "missing":
+            new_file = True
+        if verdict == "fix":
+            fix.append(str(path))
+        elif verdict != "good":
+            add.append(str(path))
+    if checked:
+        say("Settings files checked:")
+    for line in checked:
+        say(line)
     for what in unchecked:
         say(f"Not checked: {what}")
-    say("A kit that no registered profile names yet is not in this list. Its settings.json needs the entry too, before a role starts under it.")
     say()
-    add = found["add"] + [f"{path}, if it lacks the entry" for path in found["untested"]]
-    if kits_unchecked:
-        add.append("the settings.json of each kit not checked, if it lacks the entry")
-    if not add and not found["fix"]:
-        say("Nothing needs adding to these files. For a kit that is not listed, copy the guard entry from one of them.")
+    if not add and not fix and not kits:
+        say("Nothing needs adding to these files.")
+        say("A kit that no project uses yet is not listed. Copy the entry into its settings.json before you use it.")
         return
-    if found["fix"]:
-        say("Fix the guard entry in " + "\nand in ".join(found["fix"]))
+    if fix:
+        say("Fix the guard entry in " + "\nand in ".join(fix))
         say("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.")
+        if not add and not kits:
+            say("A kit that no project uses yet is not listed. Copy this entry into its settings.json before you use it.")
         say()
-    if add:
+    if new_file:
+        say("A new settings.json needs more than this entry. Step 2 of docs/setup.md shows the whole file.")
+        say()
+    if add or kits:
+        add.append(f"the settings.json of {kits or 'any kit that is not listed, before you use it'}")
         say('Add this entry to the "PreToolUse" list under "hooks" in ' + "\nand in ".join(add) + ":")
     say(entry)
 

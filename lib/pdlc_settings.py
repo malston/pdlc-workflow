@@ -1,7 +1,7 @@
 """Finds the settings files that need the guard entry, and judges the entry in each.
 
-wf-check and `wf-init --install-guard` share it, so the two never disagree
-about whether a file is guarded. Import it by the rule in pdlc_profile.IMPORT_RULE.
+wf-check and `wf-init --install-guard` share it, so an entry wf-check fails is
+never one wf-init calls good. Import it by the rule in pdlc_profile.IMPORT_RULE.
 """
 
 import json

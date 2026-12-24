@@ -7,7 +7,7 @@ What each part of the plugin does, and how a project's settings are stored. [`SP
 | Path | What it does |
 |---|---|
 | `lib/pdlc_profile.py` | Reads the profile registry and each profile's `workflow.toml`, finds the profile for a folder, and lists every protected entry. The only code that reads these files or writes the registry. |
-| `lib/pdlc_settings.py` | Finds the settings files that need the guard entry (`$PDLC_HOME/settings.json` and that of each kit a profile names) and judges the entry in each. `wf-check` and `wf-init --install-guard` share it, so they never disagree about a file. |
+| `lib/pdlc_settings.py` | Finds the settings files that need the guard entry (`$PDLC_HOME/settings.json` and that of each kit a profile names) and judges the entry in each. `wf-check` and `wf-init --install-guard` share it, so an entry `wf-check` fails is never one `wf-init` calls good. |
 | `hooks/protected_bash_guard.py` | PreToolUse hook for Bash and Monitor. Refuses a command that names a protected folder, or expands, assigns or prints its variable (`$VAR`, `VAR=`, `printenv VAR`), in any registered profile. Fails closed: any error blocks. |
 | `hooks/print_rules.py` | SessionStart hook. Prints the session's `workflow-rules.md` into context on startup, resume, clear, compact and fork, so the rules survive `/clear` and compaction. Prints nothing outside a profile. |
 | `hooks/clean_room_guard.py` | PreToolUse hook for a clean-room session, installed in its staging folder by `wf-stage`. Allows reads only inside the folder, writes only to the `--writable` files, and refuses every tool not on its allow list, Bash included. Web fetch and web search are allowed. Fails closed: any error blocks. |
