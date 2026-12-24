@@ -245,6 +245,20 @@ class DoneFileTest(unittest.TestCase):
         self.assertIn("If it exits 2, read the screen with `wf-session tail LABEL` before you wait again.", driving)
 
 
+class OwnSessionTest(unittest.TestCase):
+    def test_the_coordinator_asks_rex_which_session_is_its_own(self):
+        # Rex 1.0.1 sets REX_BLOCK but leaves REX_SESSION empty in a session's
+        # shell, so a rule that compares against it protects nothing.
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "Never kill your own session: its id is the `session_id` that `rex whoami --json` prints. If it prints none, kill no session until you know which one is yours.",
+            section(body, "Driving sessions"),
+        )
+        for role in ROLES:
+            with self.subTest(role=role):
+                self.assertNotIn("REX_SESSION", read(role))
+
+
 class OldPythonTest(unittest.TestCase):
     def test_the_coordinator_restarts_a_builder_the_guard_blocks(self):
         # The guard refuses every Bash call under an old python3, so a builder
