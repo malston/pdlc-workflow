@@ -79,7 +79,7 @@ The coordinator merges only after your yes, but that is an instruction, and a se
 
 If a hook in that config rewrites shell commands, add the rewritten command too, because Claude Code checks the rule against what the hook returns. For example, [RTK](https://github.com/rtk-ai/rtk) turns `gh pr merge` into `rtk gh pr merge`, and then the rule above never matches. For RTK, add `"Bash(rtk gh pr merge *)"` to the list.
 
-`wf-check` does not check this rule. To try it, start `claude --permission-mode auto` under each config (`claude-kit <kit> --permission-mode auto` for a kit) in a repo on GitHub, and ask it to run `gh pr merge 999999 --merge`, a pull request that does not exist. You should see a prompt that names the rule. Choose No. If the command runs without a prompt and fails, the rule did not match. Do not leave the number out: `gh` then uses the current branch's pull request.
+`wf-check` does not check this rule. To try it, start `claude --permission-mode auto` under each config (`claude-kit <kit> --permission-mode auto` for a kit) in a repo on GitHub, and ask it to run `gh pr merge 999999 --merge`, a pull request that does not exist. You should see a prompt that names the rule. Press Esc to decline it. If the command runs without a prompt and fails, the rule did not match. Do not leave the number out: `gh` then uses the current branch's pull request.
 
 An `ask` rule wins over an `allow` rule for the same command. It matches the command as it is written, so a merge through `gh api`, or with an option before `pr`, such as `gh -R <repo> pr merge`, gets past it (code.claude.com/docs/en/permissions.md). Keep a ruleset on GitHub that requires the checks you rely on.
 

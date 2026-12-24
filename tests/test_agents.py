@@ -408,7 +408,7 @@ class MergePromptTest(unittest.TestCase):
         _, body = split(read("coordinator"))
         self.assertIn(
             "  - no `--delete-branch` flag.\n"
-            "- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.\n",
+            "- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Tell them Esc declines, and that typing no and pressing Enter approves. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.\n",
             section(body, "Git, CI, and merging"),
         )
 
@@ -429,6 +429,15 @@ class MergePromptTest(unittest.TestCase):
         # RTK's hook rewrites the command before the rule is matched, so the
         # rule above never fires where RTK runs.
         self.assertIn('add `"Bash(rtk gh pr merge *)"`', step)
+
+
+class RefuseAtThePromptTest(unittest.TestCase):
+    def test_the_guides_say_how_to_refuse_a_merge(self):
+        # Enter picks the highlighted Yes, whatever was typed before it.
+        guide = (ROOT / "docs" / "user-guide.md").read_text()
+        self.assertIn("Check that it names the pull request you agreed to, then choose Yes. If you didn't agree to a merge, press Esc. Don't type `no`: pressing Enter after it chooses Yes.", guide)
+        setup = (ROOT / "docs" / "setup.md").read_text()
+        self.assertIn("You should see a prompt that names the rule. Press Esc to decline it.", setup)
 
 
 class SafetyTest(unittest.TestCase):

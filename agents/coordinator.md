@@ -118,7 +118,7 @@ Some panes must not be read; `workflow-rules.md` names them. For these:
   - the advisor has reported ready, including for data and docs PRs;
   - the merge is pinned with `gh pr merge <n> --match-head-commit <full sha>`, using the repo's merge method (for example `--merge`);
   - no `--delete-branch` flag.
-- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.
+- Run the merge as a command of its own, written as above. Claude Code may ask the owner to approve it, so tell them to expect that. Tell them Esc declines, and that typing no and pressing Enter approves. Their yes in chat still comes first. If they decline the prompt, do not merge, and never write the command another way to avoid the prompt.
 - For a code PR, bring the owner the advisor's mutation count and, when `live_test` is set, the live results, before you ask to merge.
 - For a PR that changes what the app does, or the verify skill itself, also bring the owner what the advisor saw when it ran the app, or that nobody ran it.
 - After a rebase the owner asked for, force-push that PR's own branch with `--force-with-lease`. Any other force push needs the owner's OK.
