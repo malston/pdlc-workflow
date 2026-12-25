@@ -8,6 +8,7 @@ filters wf-inbox uses. Everything else is real: wf-session, git and the files.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,13 @@ world = json.loads(Path(os.environ["FAKE_BEADS"]).read_text())
 args = sys.argv[1:]
 command = "blocked" if "blocked" in args else "list"
 how = world["fail"].get(command)
+if how and how.startswith("child"):  # it starts a program that keeps its output open
+    import subprocess
+    child = subprocess.Popen(["sleep", "45"], start_new_session="detached" in how)
+    Path(os.environ["FAKE_LOG"] + ".child").write_text(str(child.pid))
+    if "ends" in how:
+        os._exit(0)
+    how = "hang"
 if how == "hang":
     time.sleep(60)
 if how:
@@ -87,6 +95,8 @@ if value("--limit") != ["0"]:  # the real one can cut the list short without it
 print(json.dumps(issues))
 """
 
+ISSUE = {"id": "hub-1", "title": "T", "status": "open", "priority": 1, "labels": ["human"], "created_at": "2026-12-01T10:00:00Z"}
+BAD_ISSUES = ({"id": ["hub-1"]}, {"id": None}, {"title": {"a": 1}}, {"status": ["open"]}, {"labels": "human"}, {"labels": [["human"]]}, {"labels": 7}, {"created_at": 7})
 TERMINAL = "com.superlogical.terminal.shell"
 IDLE = "Which color do you want?\n\n> \n  ? for shortcuts\n"
 BUSY = "secret of a working session\n* Working... (esc to interrupt)\n"
@@ -276,6 +286,13 @@ class IssuesTest(WfInboxTest):
         report = self.report()
         self.assertIn("issue: hub-1", report)
         self.assertIn("beads failed (exit 1)", self.notes(report))
+        for bad in ('[{"id": ["hub-1"], "blocked_by": []}]', '[{"id": "hub-1", "blocked_by": 7}]', '[{"id": "hub-1", "blocked_by": "hub-2"}]', '[{"id": "hub-1", "blocked_by": [["hub-2"]]}]'):
+            with self.subTest(bad=bad):
+                self.beads["fail"]["blocked"] = bad
+                report = self.report()
+                self.assertIn("issue: hub-1", report)
+                self.assertNotIn("  blocked by: ", report)
+                self.assertIn("beads printed something wf-inbox cannot read. So wf-inbox cannot tell which issues are blocked", self.notes(report))
         self.assertIn("which issues are blocked", self.notes(report))
 
     def test_beads_is_called_only_to_read(self):
@@ -288,7 +305,7 @@ class IssuesTest(WfInboxTest):
 
     def test_a_beads_problem_is_a_line_and_the_rest_is_still_reported(self):
         self.add_profile("acme", handoff="## Waiting on the owner\n\n- Pick a color\n")
-        for how, reason in (("no beads project found", "beads failed (exit 1). Is tasks in inbox.toml the folder of a beads task list?"), ("[7]", "cannot read"), ('["a"', "cannot read"), ('[{"title": "no id"}]', "cannot read")):
+        for how, reason in (("no beads project found", "beads failed (exit 1). Is tasks in inbox.toml the folder of a beads task list?"), ("[7]", "cannot read"), ('["a"', "cannot read"), ('[{"title": "no id"}]', "cannot read"), *((json.dumps([{**ISSUE, **bad}]), "cannot read") for bad in BAD_ISSUES)):
             with self.subTest(how=how):
                 self.beads["fail"] = {"list": how}
                 report = self.report()
@@ -509,6 +526,31 @@ class SessionsTest(WfInboxTest):
         report = self.report()
         self.assertIn("beads did not answer in", self.notes(report))
         self.assertIn("state: idle", report)
+
+    def test_what_a_program_started_can_not_hold_up_the_report(self):
+        self.add_session("acme-coordinator", self.acme)
+        for how, ended in (("child", True), ("child, and it ends", True), ("child, detached", False), ("child, detached, and it ends", False)):
+            with self.subTest(how=how):
+                self.beads["fail"] = {"list": how}
+                start = time.monotonic()
+                report = self.report()
+                self.assertLess(time.monotonic() - start, 30)
+                self.assertIn("beads did not answer in", self.notes(report))
+                self.assertIn("state: idle", report)
+                child = int(Path(f"{self.log}.child").read_text())
+                if ended:
+                    self.assertTrue(self.is_gone(child))
+                else:  # out of reach, in a session of its own
+                    os.kill(child, signal.SIGKILL)
+
+    def is_gone(self, pid):
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.1)
+        return False
 
     def test_rex_is_called_only_to_read(self):
         self.add_session("acme-coordinator", self.acme, PROMPT)

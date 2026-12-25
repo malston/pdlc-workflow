@@ -118,8 +118,15 @@ def run(command, timeout):
     try:
         out, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):  # it has ended by itself; macOS then says PermissionError
+            pass
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:  # something it started, out of reach, keeps its output open
+            process.stdout.close()
+            process.stderr.close()
         raise TimedOut(f"{name} did not answer in {timeout} seconds") from None
     if process.returncode != 0:
         raise Unread(f"{name} failed (exit {process.returncode})")
@@ -514,7 +521,7 @@ def read_issues(rules, wanted, notes):
         return None
     issues = [issue for issue in issues if issue.status != "closed"]
     try:
-        blocked = dict(beads_list([*beads, "blocked", "--json"], lambda b: (b["id"], [str(i) for i in b["blocked_by"]])))
+        blocked = dict(beads_list([*beads, "blocked", "--json"], lambda b: (checked(b["id"], str), texts(b["blocked_by"]))))
         for issue in issues:
             issue.blocked_by = blocked.get(issue.ident, [])
     except Unread as error:
@@ -530,15 +537,25 @@ def beads_list(command, make):
         raise Unread("beads printed something wf-inbox cannot read") from None
 
 
+def checked(value, kind):
+    if not isinstance(value, kind):
+        raise TypeError
+    return value
+
+
+def texts(value):
+    return [checked(text, str) for text in checked(value, list)]
+
+
 def make_issue(item):
     priority = item.get("priority")
     return Issue(
-        item["id"],
-        item["title"],
-        item["status"],
+        checked(item["id"], str),
+        checked(item["title"], str),
+        checked(item["status"], str),
         priority if isinstance(priority, int) else None,
-        [str(label) for label in item.get("labels") or []],
-        str(item.get("created_at") or ""),
+        texts(item.get("labels") or []),
+        checked(item.get("created_at") or "", str),
         [],
     )
 
