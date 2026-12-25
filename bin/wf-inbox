@@ -321,7 +321,7 @@ class Rules:
             session.names.add(places[-1].name)
         if self.no_screens:
             session.unread = self.no_screens
-        elif fold(session.label) in map(fold, self.settings.closed_labels) or any(
+        elif fold(plain(session.label)) in [fold(plain(label)) for label in self.settings.closed_labels] or any(
             within(place, top, any_case=True) for place in places for top in self.settings.closed_folders
         ):
             session.unread = "it is on the closed list in inbox.toml"

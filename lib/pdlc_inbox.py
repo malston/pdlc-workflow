@@ -42,6 +42,11 @@ def load_settings() -> Settings:
             f"there is no {path}. Create it with these two lines, filled in:\n\n{NEEDED}\n"
             "docs/setup.md, under \"Optional: the inbox\", has the other keys."
         )
+
+    def refused(where, why):
+        """The value itself stays out of the message: it could be the path of a protected folder."""
+        return pdlc_profile.ProfileError(f"{path}: {where} {why}")
+
     data = pdlc_profile._read_toml(path)
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
@@ -58,29 +63,34 @@ def load_settings() -> Settings:
             raise pdlc_profile.ProfileError(f"{path}: `{key}` must be a list of strings")
         if not all(e.strip() for e in entries):
             raise pdlc_profile.ProfileError(f"{path}: `{key}` has an empty entry")
+        for number, entry in enumerate(entries, 1):  # either one would match nothing, and nobody would see it
+            if entry != entry.strip():
+                raise refused(f"{key} entry {number}", "has spaces around it")
+            if not entry.isprintable():
+                raise refused(f"{key} entry {number}", "has a character that does not show")
 
     def folder(value, key):
-        return pdlc_profile._resolved(value, f"{path}: {key}")
+        try:
+            return pdlc_profile._resolved(value, key)
+        except pdlc_profile.ProfileError:
+            raise refused(key, "is not the full path of a folder, or one that starts with ~") from None
 
     labels, folders = [], []
-    for entry in data.get("closed", []):
+    for number, entry in enumerate(data.get("closed", []), 1):
         if entry.startswith(("/", "~")):
-            folders.append(folder(entry, "closed"))
+            folders.append(folder(entry, f"closed entry {number}"))
         elif "/" in entry:  # taken as a label, a half-written path would close nothing
-            raise pdlc_profile.ProfileError(
-                f"{path}: closed: {entry!r} is neither a label nor the full path of a folder. Start a folder with / or ~."
-            )
+            raise refused(f"closed entry {number}", "is neither a label nor the full path of a folder. Start a folder with / or ~.")
         else:
             labels.append(entry)
     names = data.get("may_compare", [])
     for number, name in enumerate(names, 1):
         if not pdlc_profile.VARIABLE_NAME.fullmatch(name):
-            # The entry itself stays out of the message: it could be a protected folder, put here by mistake.
-            raise pdlc_profile.ProfileError(f"{path}: may_compare entry {number} is not the name of a variable")
+            raise refused(f"may_compare entry {number}", "is not the name of a variable")
     return Settings(
         kit,
         folder(data["tasks"], "tasks"),
-        tuple(folder(entry, "open_screens") for entry in data.get("open_screens", [])),
+        tuple(folder(entry, f"open_screens entry {n}") for n, entry in enumerate(data.get("open_screens", []), 1)),
         tuple(labels),
         tuple(folders),
         tuple(names),

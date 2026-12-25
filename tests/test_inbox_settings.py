@@ -71,8 +71,14 @@ class SettingsTest(unittest.TestCase):
             ("closed = [7]", "`closed` must be a list of strings"),
             ('closed = "acme"', "`closed` must be a list of strings"),
             ('closed = [""]', "`closed` has an empty entry"),
-            ('closed = ["code/acme"]', "'code/acme' is neither a label nor the full path of a folder"),
-            ('open_screens = ["notes"]', "open_screens must be an absolute path"),
+            ('closed = ["x", "code/acme"]', "closed entry 2 is neither a label nor the full path of a folder"),
+            ('open_screens = ["~/x", "notes"]', "open_screens entry 2 is not the full path of a folder"),
+            ('closed = ["~nobody-here/x"]', "closed entry 1 is not the full path of a folder"),
+            ('closed = ["x", "acme-notes "]', "closed entry 2 has spaces around it"),
+            ('closed = [" ~/private"]', "closed entry 1 has spaces around it"),
+            ('closed = ["acme-notes\\t"]', "closed entry 1 has spaces around it"),
+            ('open_screens = ["~/notes "]', "open_screens entry 1 has spaces around it"),
+            ('closed = ["acme\\u200bnotes"]', "closed entry 1 has a character that does not show"),
             ('may_compare = ["VAULT_ONE", "$VAULT"]', "may_compare entry 2 is not the name of a variable"),
         ):
             with self.subTest(line=line):
@@ -80,13 +86,19 @@ class SettingsTest(unittest.TestCase):
         for text in ('kit = 7\ntasks = "~/hub"\n', 'kit = ""\ntasks = "~/hub"\n', 'kit = "-x"\ntasks = "~/hub"\n'):
             with self.subTest(text=text):
                 self.assert_refused(text, "`kit` must be the name of a kit")
-        self.assert_refused('kit = "addy"\ntasks = "hub"\n', "tasks must be an absolute path")
-        self.assert_refused('kit = "addy"\ntasks = 7\n', "tasks must be a string")
+        self.assert_refused('kit = "addy"\ntasks = "hub"\n', "tasks is not the full path of a folder")
+        self.assert_refused('kit = "addy"\ntasks = 7\n', "tasks is not the full path of a folder")
 
-    def test_a_value_put_in_may_compare_by_mistake_is_not_repeated(self):
-        for entry in ("/x/vault-place", "VAULT_ONE=/x/vault-place"):
-            with self.subTest(entry=entry), self.assertRaises(pdlc_profile.ProfileError) as caught:
-                self.load(NEEDED + f'may_compare = ["{entry}"]\n')
+    def test_an_entry_that_is_refused_is_not_repeated(self):
+        # It could be the path of a protected folder, put here by mistake.
+        for key, entry in (
+            ("may_compare", "/x/vault-place"), ("may_compare", "VAULT_ONE=/x/vault-place"),
+            ("closed", "x/vault-place"), ("closed", "/x/vault-place "), ("closed", "~nobody-here/vault-place"), ("closed", "/x/vault-place\\u0000"),
+            ("open_screens", "x/vault-place"), ("open_screens", "/x/vault-place "), ("open_screens", "~nobody-here/vault-place"),
+        ):  # fmt: skip
+            with self.subTest(key=key, entry=entry), self.assertRaises(pdlc_profile.ProfileError) as caught:
+                self.load(NEEDED + f'{key} = ["{entry}"]\n')
+            self.assertIn(f"{key} entry 1", str(caught.exception))
             self.assertNotIn("vault-place", str(caught.exception))
 
     def test_text_that_is_not_toml_is_refused_with_its_line(self):

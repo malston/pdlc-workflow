@@ -683,6 +683,14 @@ class WhichScreensTest(WfInboxTest):
                 self.add_session(label, folder)
                 self.assert_closed(label, "closed list")
 
+    def test_a_label_on_the_closed_list_is_compared_as_the_report_shows_it(self):
+        self.add_session(" acme\u200b  notes ", self.acme)
+        [shown] = [line for line in self.report().splitlines() if line.startswith("session: ")]
+        for closed in (shown.removeprefix("session: "), "acme   notes"):
+            with self.subTest(closed=closed):
+                self.set_inbox(closed=[closed])
+                self.assert_closed("acme notes", "closed list")
+
     def test_the_closed_list_closes_nothing_else(self):
         self.set_inbox(closed=["acme", str(self.acme / "private"), str(self.code / "acm")])
         self.add_session("acme-coordinator", self.acme)
@@ -715,7 +723,8 @@ class WhichScreensTest(WfInboxTest):
             ("kit = \n", "line 1"),
             (good + 'closd = ["acme-coordinator"]\n', "unknown key 'closd'"),
             (good + "closed = 7\n", "closed"),
-            (good + 'closed = ["code/acme"]\n', "code/acme"),
+            (good + 'closed = ["code/acme"]\n', "closed entry 1"),
+            (good + 'closed = ["acme-coordinator "]\n', "closed entry 1 has spaces around it"),
             (good + 'open_screens = ["code"]\n', "open_screens"),
             (good + 'may_compare = ["$X"]\n', "may_compare"),
             ('kit = "addy"\n', "tasks"),
