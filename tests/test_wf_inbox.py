@@ -417,11 +417,13 @@ class ProjectTest(WfInboxTest):
         self.add_issue("hub-2", labels=("human", "beta"))
         beta = self.config / "beta" / "workflow.toml"
         plain = beta.read_text()
+        sealed = '[[protected]]\nneedle = "sealed"\n'
         for name, folder, extra, unsure, place in (
             ("no folder", None, "", "scratch", "open sessions not known"),
             ("a folder that is gone", self.code / "gone", "", "scratch", "open sessions not known"),
             # It is known to be out of bounds, so nobody should look for an issue's session there.
-            ("a protected folder", self.folder("sealed"), '[[protected]]\nneedle = "sealed"\n', "scratch", "no open session"),
+            ("a protected folder", self.folder("sealed"), sealed, "scratch", "no open session"),
+            ("a worktree of a protected repo", self.add_worktree(self.folder("sealed-repo"), "tree-7"), sealed, "scratch", "no open session"),
             ("a variable that is not listed", self.folder("acme"), VAULT, "scratch, beta-coordinator", "open sessions not known"),
         ):
             with self.subTest(name=name):
@@ -438,6 +440,15 @@ class ProjectTest(WfInboxTest):
                 self.assertIn(f"labels: human, acme  {place}\n", self.report())
                 self.assertIn("labels: human, beta  open session: beta-coordinator\n", self.report())
                 self.assertIn("wf-inbox knows nothing called nope", self.notes(self.report("nope")))
+
+    def test_a_label_or_a_folder_that_is_gone_can_still_tell_the_project(self):
+        self.add_issue("hub-1", labels=("human", "beta"))
+        self.add_session("scratch", self.code / "acme" / "gone")  # its place in acme is enough
+        self.assertIn("labels: human, beta  no open session\n", self.report())
+        self.add_session("acme-coordinator", None)
+        report = self.report("acme")
+        self.assertEqual(self.part(report, "Sessions")[0], "# Sessions where Claude is running: 2")
+        self.assertNotIn("cannot tell the project", report)
 
     def test_an_unknown_name_says_so_and_lists_the_projects(self):
         self.assertIn("Nothing here is called nope: no profile, open session or issue label. Projects with a profile: acme, beta.", self.notes(self.report("nope")))
@@ -573,6 +584,7 @@ class SessionsTest(WfInboxTest):
         for name, change, count in (
             ("no list", lambda: self.rex["fail"].update({"session ls": "no server"}), "not known"),
             ("an unreadable list", lambda: self.rex["fail"].update({"session ls": "{"}), "not known"),
+            ("a list of another shape", lambda: self.rex["fail"].update({"session ls": '{"sessions": 7}'}), "not known"),
             ("a session with no ID", lambda: self.rex["sessions"].append({"blocks": []}), "1, and maybe more"),
             ("a session with no blocks", lambda: self.rex["fail"].update({"session:1": "broken"}), "0, and maybe more"),
             ("a block it cannot describe", lambda: self.rex["sessions"][0]["blocks"].append(blank), "1, and maybe more"),
@@ -753,8 +765,8 @@ class WhichScreensTest(WfInboxTest):
             with self.subTest(name=name):
                 breaks()
                 self.assert_closed("x", "git cannot tell which repo its folder belongs to")
-        self.git(self.acme, "init", "-q")
-        self.env["GIT_DIR"] = str(self.acme / ".git")  # would answer for another repo
+        self.git(self.code, "init", "-q", "--bare", "store.git")
+        self.env["GIT_DIR"] = str(self.code / "store.git")  # would answer for another repo, one with no main checkout
         self.assert_closed("x", "git cannot tell which repo its folder belongs to")
         self.assertTrue((tree / ".git").exists())
 
@@ -1238,6 +1250,9 @@ class HandoffTest(WfInboxTest):
                 [entry] = self.entries(self.report(), "Handoffs", f"project: p{number}")
                 self.assertIn("  | - another", entry)
                 self.assertNotIn("some gotcha", "\n".join(entry))
+
+    def test_code_within_a_line_starts_no_block(self):
+        self.assertIn("  | - a question", self.handoff("```x``` is code\n## Waiting on the owner\n- a question\n```\n# a comment\n```\n"))
 
     def test_a_handoff_with_no_such_section_is_a_line(self):
         report = self.handoff("## Waiting on the owner's reply\n\n- x\n\n### Waiting on the owner\n\n- y\n")
