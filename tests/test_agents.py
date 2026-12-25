@@ -556,9 +556,16 @@ class ClaudeHasQuitTest(unittest.TestCase):
         # The refusal names -b as the way through for a command meant for the shell.
         _, body = split(read("coordinator"))
         self.assertIn(
-            "When `wf-session` says that a shell is in front, or that no block runs Claude, never push the message through with `-b`: a shell would run it. If Claude has quit, end the session and start the role again, by the steps below.\n",
+            "When `wf-session` says that a shell is in front, or that no block runs Claude, never push the message through with `-b`: a shell would run it. Use `-b` at a shell only for a shell command the owner asked for. If Claude has quit, end the session and start the role again, by the steps below.",
             section(body, "Driving sessions"),
         )
+
+    def test_the_coordinator_asks_before_it_closes_or_chooses_among_several_blocks(self):
+        # rex kill closes every tab, and the owner may be using one.
+        _, body = split(read("coordinator"))
+        driving = section(body, "Driving sessions")
+        self.assertIn("Before you end any session that has more than one block (`rex block ls -s LABEL` lists them), ask the owner: ending it closes every block, and the owner may be using one.", driving)
+        self.assertIn("When more than one block runs Claude, ask the owner which one to use, then name it with `-b`.", driving)
 
 
 class RefuseAtThePromptTest(unittest.TestCase):
