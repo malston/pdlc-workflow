@@ -218,6 +218,22 @@ class Session:
     unread: str = ""  # why its screen was not read
 
 
+@dataclass
+class Sessions:
+    """What Rex says is open."""
+
+    found: list[Session] = field(default_factory=list)  # every block where Claude is running
+    shown: list[Session] = field(default_factory=list)  # those the report is about
+    listed: bool = True  # whether Rex gave a list at all
+    complete: bool = True  # whether it described everything on it
+
+    @property
+    def count(self):
+        if not self.listed:
+            return "not known"
+        return str(len(self.shown)) + ("" if self.complete else ", and maybe more")
+
+
 def label_stem(label):
     """The session prefix in a role's label, or the label itself."""
     return re.sub(r"-(coordinator|advisor|build-task-.*)$", "", label)
@@ -352,39 +368,40 @@ class Rules:
 
 
 def read_sessions(rules, wanted, notes):
-    """(the sessions where Claude is running, how many of them are not in the wanted project)."""
+    """The sessions where Claude is running. Without a wanted project, all of them are shown."""
     try:
         data = rex_json("session", "ls", "--json")
         listed = [(s.get("session_id"), s.get("label")) for s in data["sessions"] or []]
     except Unread as error:
         notes.append(f"Rex sessions: {error}. Is Rex running? No session is listed.")
-        return [], 0
+        return Sessions(listed=False, complete=False)
     except (KeyError, TypeError, AttributeError):
         notes.append("Rex sessions: rex printed something wf-inbox cannot read. No session is listed.")
-        return [], 0
+        return Sessions(listed=False, complete=False)
     labels = [label for _, label in listed]
-    sessions, others = [], 0
+    sessions = Sessions()
     for number, (ident, label) in enumerate(listed):
         if not isinstance(ident, str) or not ident:
             notes.append("There is a session Rex does not describe.")
+            sessions.complete = False
             continue
         name = label if isinstance(label, str) and label else ""
         shown = name or "no label"
         if not name or labels.count(label) > 1:
             shown += f" ({ident})"
         try:
-            found, skipped = read_session(ident, name, shown, rules, wanted, notes)
+            read_session(ident, name, shown, rules, wanted, notes, sessions)
         except TimedOut:
             notes.append(f"Rex stopped answering, so {len(listed) - number} of {len(listed)} sessions are left out.")
+            sessions.complete = False
             break
-        sessions += found
-        others += skipped
     order = [*STATES.values(), ""]
-    return sorted(sessions, key=lambda s: order.index(s.state)), others
+    sessions.shown.sort(key=lambda s: order.index(s.state))
+    return sessions
 
 
-def read_session(ident, label, shown, rules, wanted, notes):
-    """The same pair as read_sessions, for the blocks of one session."""
+def read_session(ident, label, shown, rules, wanted, notes, sessions):
+    """Add the blocks of one session where Claude is running to sessions."""
     try:
         blocks = rex_json("block", "ls", "-s", ident, "--json")["blocks"]
         blocks = [b["block_id"] for b in blocks if b["flavor"] == pdlc_rex.TERMINAL]
@@ -394,7 +411,8 @@ def read_session(ident, label, shown, rules, wanted, notes):
         raise
     except (Unread, KeyError, TypeError):
         notes.append(f"Rex cannot list the blocks of {shown}.")
-        return [], 0
+        sessions.complete = False
+        return
     found = []
     for block in blocks:
         try:
@@ -406,6 +424,7 @@ def read_session(ident, label, shown, rules, wanted, notes):
         program = pdlc_rex.program_in_front(process)
         if program is None:
             notes.append(f"Rex cannot say what runs in {block} of {shown}, so nothing is known about it.")
+            sessions.complete = False
         elif program == "claude":
             session = Session(ident, block, label)
             rules.judge(session, process["foreground"].get("cwd"))
@@ -416,7 +435,8 @@ def read_session(ident, label, shown, rules, wanted, notes):
     for session in kept:
         if not session.unread:
             read_screen(session)
-    return kept, len(found) - len(kept)
+    sessions.found += found
+    sessions.shown += kept
 
 
 def read_screen(session):
@@ -562,9 +582,12 @@ def make_issue(item):
 
 def go_to(names, sessions):
     """Which open session goes with these names: the coordinator's if there is one."""
-    found = [s for s in sessions if s.names & set(names)]
-    found = [s for s in found if s.label.endswith("-coordinator")] or found
-    return f"open session: {plain(', '.join(s.name for s in found))}" if found else "no open session"
+    found = [s for s in sessions.found if s.names & set(names)]
+    coordinators = [s for s in found if s.label.endswith("-coordinator")]
+    if not found:
+        return "no open session" if sessions.complete else "open sessions not known"
+    line = f"open session: {plain(', '.join(s.name for s in coordinators or found))}"
+    return line if coordinators or sessions.complete else f"{line}; others not known"
 
 
 def issue_lines(issue, sessions):
@@ -615,7 +638,7 @@ def handoff_lines(handoff, sessions, size):
     return [*lines, ""]
 
 
-def make_report(wanted, project, notes, sessions, others, handoffs, issues):
+def make_report(wanted, project, notes, sessions, handoffs, issues):
     head = [
         f"wf-inbox report, {time.strftime('%Y-%m-%d %H:%M')}",
         "It covers only this Mac's Rex sessions and this Mac's copy of the task list.",
@@ -637,10 +660,10 @@ def make_report(wanted, project, notes, sessions, others, handoffs, issues):
         for issue in blocked:
             ending += issue_lines(issue, sessions)
     for size, (screen, handoff) in enumerate(SIZES):
-        body = [f"# Sessions where Claude is running: {len(sessions)}", ""]
-        for session in sessions:
+        body = [f"# Sessions where Claude is running: {sessions.count}", ""]
+        for session in sessions.shown:
             body += session_lines(session, screen)
-        if others:
+        if others := len(sessions.found) - len(sessions.shown):
             body += [f"{others} other session{'s' if others > 1 else ''} where Claude is running {'are' if others > 1 else 'is'} not shown.", ""]
         body += ["# Handoffs: what each one lists as waiting on the owner", ""]
         for entry in handoffs:
@@ -668,14 +691,14 @@ def main():
         # A project's issues can carry another of its names. A comma or a space would split a label for beads.
         named = [p.names for p in rules.projects if project in p.names]
         wanted = {project} | {name for name in set().union(*named) if PROJECT.fullmatch(name)}
-    sessions, others = read_sessions(rules, wanted, notes)
+    sessions = read_sessions(rules, wanted, notes)
     handoffs = read_handoffs(rules, wanted, notes)
     issues = read_issues(rules, wanted, notes)
-    if project and issues == [] and not sessions and not any(project in p.names for p in rules.projects):
+    if project and issues == [] and not sessions.shown and not any(project in p.names for p in rules.projects):
         known = ", ".join(sorted(p.name for p in rules.projects)) or "none"
         notes.append(f"Nothing here is called {project}: no profile, open session or issue label. Projects with a profile: {known}.")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(make_report(wanted, project, notes, sessions, others, handoffs, issues))
+    print(make_report(wanted, project, notes, sessions, handoffs, issues))
 
 
 def run_main():

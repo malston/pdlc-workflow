@@ -655,6 +655,7 @@ class InboxTest(unittest.TestCase):
 
     def test_each_item_names_where_to_go(self):
         self.assert_says("the project and the Rex session to go to", '"no open session"', "do not guess")
+        self.assert_says('When the report says "open sessions not known" or "others not known", say that', "do not take it to mean that no coordinator is running")
 
     def test_blocked_issues_are_counted_and_shown_only_for_one_project(self):
         self.assert_says("Leave out the issues that another open issue blocks, and end the list with their count", "show the blocked issues too, marked as blocked")

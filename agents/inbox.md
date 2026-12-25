@@ -27,7 +27,7 @@ Run `wf-inbox` again for every question about what is waiting, since sessions ch
 
 # What needs me?
 
-Run `wf-inbox`. Give one short list, one item per line, most urgent first. Number the items. Each names the project and the Rex session to go to, or says "no open session", and says in a few words what is asked. Take the session from the report. When it names none, do not guess.
+Run `wf-inbox`. Give one short list, one item per line, most urgent first. Number the items. Each names the project and the Rex session to go to, or says "no open session", and says in a few words what is asked. Take the session from the report. When it names none, do not guess. When the report says "open sessions not known" or "others not known", say that, and do not take it to mean that no coordinator is running: a question you would then leave out stays in the list, marked as not sure.
 
 1. **Stopped sessions.** Every session stopped at a permission prompt or a question box, whichever role it has.
 2. **Questions to the owner.** What a coordinator asks on its idle screen or lists in its handoff as waiting on the owner, and another session's question when the rule above makes it the owner's. A section that says "Nothing" is not an item.

@@ -507,7 +507,52 @@ class SessionsTest(WfInboxTest):
 
     def test_an_empty_list_from_rex_is_not_a_problem(self):
         self.rex["fail"] = {"session ls": '{"sessions": null}'}
-        self.assertNotIn("Rex", self.notes(self.report()))
+        self.add_issue("hub-1")
+        report = self.report()
+        self.assertNotIn("Rex", self.notes(report))
+        self.assertIn("no open session", report)
+
+    def test_no_open_session_is_said_only_when_rex_named_them_all(self):
+        self.add_profile("beta", handoff="## Waiting on the owner\n\n- Pick a color\n")
+        self.add_issue("hub-1", labels=("human", "beta"))
+        blank = {**self.block("block:x", self.acme), "process": None}
+
+        def places(report):
+            return [line.split("  ")[-1] for line in report.splitlines() if line.startswith(("issue: hub-1", "open session", "no open session"))]
+
+        self.add_session("acme-coordinator", self.acme)
+        report = self.report()
+        self.assertEqual(places(report), ["no open session"] * 2)
+        self.assertEqual(self.part(report, "Sessions")[0], "# Sessions where Claude is running: 1")
+        for name, change, count in (
+            ("no list", lambda: self.rex["fail"].update({"session ls": "no server"}), "not known"),
+            ("an unreadable list", lambda: self.rex["fail"].update({"session ls": "{"}), "not known"),
+            ("a session with no ID", lambda: self.rex["sessions"].append({"blocks": []}), "1, and maybe more"),
+            ("a session with no blocks", lambda: self.rex["fail"].update({"session:1": "broken"}), "0, and maybe more"),
+            ("a block it cannot describe", lambda: self.rex["sessions"][0]["blocks"].append(blank), "1, and maybe more"),
+            ("no answer", lambda: self.rex["fail"].update({"session:1": "hang"}), "0, and maybe more"),
+        ):
+            with self.subTest(name=name):
+                self.rex = {"sessions": [], "fail": {}}
+                self.add_session("acme-coordinator", self.acme)
+                change()
+                report = self.report()
+                self.assertEqual(places(report), ["open sessions not known"] * 2)
+                self.assertEqual(self.part(report, "Sessions")[0], f"# Sessions where Claude is running: {count}")
+
+    def test_a_session_that_is_found_is_named_though_others_are_not_known(self):
+        self.add_issue("hub-1", labels=("human", "acme"))
+        self.add_session("acme-advisor", self.acme)
+        self.rex["sessions"].append({"blocks": []})
+        self.assertIn("  open session: acme-advisor; others not known\n", self.report())
+        self.add_session("acme-coordinator", self.acme)
+        self.assertIn("  open session: acme-coordinator\n", self.report())
+
+    def test_a_projects_report_names_a_session_of_another_project(self):
+        # The issue carries both labels, and only beta has a session.
+        self.add_issue("hub-1", labels=("acme", "beta"))
+        self.add_session("beta-coordinator", self.folder("beta"))
+        self.assertIn("  open session: beta-coordinator\n", self.report("acme"))
 
     def test_a_program_that_does_not_answer_is_given_up_on(self):
         self.add_issue("hub-1", "Pick a name")
