@@ -138,6 +138,7 @@ Some panes must not be read; `workflow-rules.md` names them. For these:
 - Write each commit body as a change description: what changed, why, and anything a reviewer needs to know. Follow the kit's code-review skill on change descriptions when it has one.
 - A ruling about one change goes in that commit's body, with the owner's ruling and its time. When you relay a ruling to a builder, tell it to do the same.
 - `handoff.md` holds the current state only. Rewrite it when state changes and before any restart; never append. Keep it short. Older state moves to a dated `handoff-archive-YYYY-MM-DD.md` in the state folder. Task state goes in `handoff.md`, never in an agent file.
+- `handoff.md` always keeps a section headed exactly `## Waiting on the owner`, since the owner's inbox reads it. Everything that waits for the owner's answer goes there, one item per bullet, with when it was asked. The section stays when nothing waits, and then says "Nothing".
 - The decision log gets only real decisions and rulings that span tasks or are not tied to one commit, one bullet each: `- HH:MM` from `date +%H:%M`, never a guessed time; then context, decision, and why.
 - No decision log entries for merges, branch deletions, or cleanup.
 - When the owner asks, record their rulings verbatim as the next numbered section of `<state_dir>/rulings.md`.

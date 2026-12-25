@@ -143,6 +143,12 @@ class HooksJsonTest(unittest.TestCase):
 
 
 class SameNamesTest(unittest.TestCase):
+    def test_the_guard_names_the_agent_as_claude_code_does(self):
+        # <plugin name>:<agent name>, so a renamed plugin or agent must not leave it unguarded.
+        plugin = json.loads((REPO / ".claude-plugin" / "plugin.json").read_text())["name"]
+        agent = re.search(r"^name: (.+)$", (REPO / "agents" / "inbox.md").read_text(), re.MULTILINE)[1]
+        self.assertIn(f'AGENT = "{plugin}:{agent}"\n', GUARD.read_text())
+
     def test_the_guard_and_the_script_take_the_same_project_names(self):
         name = re.search(r'PROJECT = re\.compile\(r"(.+)"\)', (REPO / "bin" / "wf-inbox").read_text())[1]
         self.assertIn(f"(?:--help|{name})", GUARD.read_text())
