@@ -151,6 +151,15 @@ def fold(text):
     return unicodedata.normalize("NFC", str(text)).casefold()
 
 
+def needle_forms(needle):
+    """The texts to look for in a path. The owner may write a needle as a path: with a / at the end, a ~, or through a link."""
+    forms = {needle.rstrip("/") or needle}
+    if needle.startswith(("/", "~")):
+        path = os.path.expanduser(needle)
+        forms |= {path.rstrip("/") or path, os.path.realpath(path) if path.startswith("/") else path}
+    return {fold(form) for form in forms}
+
+
 def within(folder, top, any_case=False):
     """Whether folder is top or inside it. any_case also takes paths that differ only in case."""
     if folder.is_relative_to(top):
@@ -257,7 +266,7 @@ class Rules:
     def __init__(self, notes):
         self.settings = None
         self.projects = []
-        self.needles = []
+        self.needles = set()
         self.folders = []  # where the variables in may_compare point
         self.no_screens = ""  # why no screen at all may be read
         self.unknown_folders = False  # a protected folder could be anywhere, so no session's folder is shown
@@ -278,7 +287,7 @@ class Rules:
             self.profiles_broken = self.unknown_folders = True
             notes.append(f"{error} Until this is fixed, wf-inbox cannot tell which folders are protected, so no screen and no handoff is read.")
             return
-        self.needles = [fold(entry.needle) for entry in entries if entry.needle is not None]
+        self.needles = set().union(*(needle_forms(entry.needle) for entry in entries if entry.needle is not None))
         self.find_folders(entries, notes)
 
     def find_folders(self, entries, notes):

@@ -930,6 +930,41 @@ class ProtectedTest(WfInboxTest):
                 self.assertNotIn("sealed", report.casefold())
                 self.assertEqual(self.captures(), [])
 
+    def test_a_needle_written_as_a_path_protects_the_folder(self):
+        folder = self.folder("sealed")
+        (self.tmp / "way").symlink_to(self.code)
+        for needle in ("sealed/", "code/sealed//", "~/code/sealed", "~/Code/Sealed/", str(folder), "~/way/sealed", f"{self.tmp}/way/sealed/"):
+            with self.subTest(needle=needle):
+                shutil.rmtree(self.config / "acme", ignore_errors=True)
+                self.registry.write_text("")
+                self.add_profile("acme", f"[[protected]]\nneedle = {json.dumps(needle)}\n", roots=[self.code])
+                (folder / "handoff.md").write_text("## Waiting on the owner\n- hidden question\n")
+                workflow = self.config / "acme" / "workflow.toml"
+                workflow.write_text(workflow.read_text().replace(str(self.code / "acme"), str(self.code)).replace(".state", "sealed"))
+                self.set_inbox(tasks=str(folder))
+                self.rex["sessions"] = []
+                self.add_session("open", self.code / "acme", "fine to read\n")
+                self.add_session("shut", folder, "hidden text\n")
+                self.add_session("deep", self.folder("sealed/deep"), "hidden text\n")
+                report = self.report()
+                self.assertIn("  | fine to read", report)
+                for name in ("shut", "deep"):
+                    self.assert_not_read(report, name, "it is in a protected folder")
+                self.assertEqual(self.captures(), [("session:1", "block:1")])
+                self.assertIn("The handoff of acme is in a protected folder", self.notes(report))
+                self.assertIn("tasks in inbox.toml is in a protected folder", self.notes(report))
+                self.assertEqual(self.calls("beads"), [])
+                self.assertNotIn(str(folder), report)
+                self.assertNotIn("hidden", report)
+
+    def test_a_needle_that_is_no_path_is_compared_as_it_is(self):
+        self.add_profile("acme", '[[protected]]\nneedle = "~nobody-here/x"\n[[protected]]\nneedle = "~x"\n')
+        self.add_session("open", self.code / "acme", "fine to read\n")
+        self.add_session("shut", self.folder("acme/a~x"))
+        report = self.report()
+        self.assertIn("  | fine to read", report)
+        self.assert_not_read(report, "shut", "it is in a protected folder")
+
     def test_an_accented_name_is_the_same_in_both_ways_to_write_it(self):
         one, two = "caf\u00e9", "cafe\u0301"  # one character, or a letter and an accent
         for needle, folder in ((one, two), (two, one)):
