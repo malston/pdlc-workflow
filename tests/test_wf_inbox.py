@@ -874,6 +874,24 @@ class WhichScreensTest(WfInboxTest):
                 self.add_session(label, folder)
                 self.assert_closed(label, "closed list")
 
+    def test_a_closed_folder_that_does_not_exist_is_a_line(self):
+        (self.code / "file-place").touch()
+        shut = self.folder("shut")
+        self.folder("shut/deep")
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        self.set_inbox(closed=["acme-notes", str(self.acme), str(self.code / "acme-typo"), "~/code/file-place", str(shut / "deep")])
+        self.add_session("x", self.acme)
+        self.add_session("acme-notes", self.acme)
+        self.add_session("open", self.folder("plain"))
+        report = self.report()
+        for number in (3, 4, 5):
+            self.assertIn(f"closed entry {number} in inbox.toml leads to no folder that wf-inbox can find, so it may close nothing. Is it written right?", self.notes(report))
+        for text in ("closed entry 1", "closed entry 2", "acme-typo", "file-place"):
+            self.assertNotIn(text, report)
+        for name in ("x", "acme-notes"):  # the other entries still hold
+            self.assert_not_read(report, name, "closed list")
+
     def test_a_label_on_the_closed_list_is_compared_as_the_report_shows_it(self):
         self.add_session(" acme\u200b  notes ", self.acme)
         [shown] = [line for line in self.report().splitlines() if line.startswith("session: ")]

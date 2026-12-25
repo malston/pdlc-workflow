@@ -275,6 +275,9 @@ class Rules:
         self.repos = {}  # what find_repo said of each folder, so that git is asked once
         try:
             self.settings = pdlc_inbox.load_settings()
+            for number in self.settings.closed_missing:
+                # Not its text: it could be the path of a protected folder.
+                notes.append(f"closed entry {number} in inbox.toml leads to no folder that wf-inbox can find, so it may close nothing. Is it written right?")
         except pdlc_profile.ProfileError as error:
             self.no_screens = "the closed list is not known"
             notes.append(f"{error} Until then no screen is read and no issue is listed.")

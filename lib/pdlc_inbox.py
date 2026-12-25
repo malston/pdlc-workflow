@@ -5,6 +5,7 @@ owner's folders. Import this by the rule in pdlc_profile.IMPORT_RULE. Every
 error is a pdlc_profile.ProfileError whose message names the file and the fix.
 """
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class Settings:
     open_screens: tuple[Path, ...]  # folders with no profile whose screens may be read
     closed_labels: tuple[str, ...]  # sessions whose screens are never read
     closed_folders: tuple[Path, ...]
+    closed_missing: tuple[int, ...]  # the numbers of the closed entries that lead to no folder
     may_compare: tuple[str, ...]  # protected variables whose value may be compared with session folders
 
 
@@ -75,10 +77,12 @@ def load_settings() -> Settings:
         except pdlc_profile.ProfileError:
             raise refused(key, "is not the full path of a folder, or one that starts with ~") from None
 
-    labels, folders = [], []
+    labels, folders, missing = [], [], []
     for number, entry in enumerate(data.get("closed", []), 1):
         if entry.startswith(("/", "~")):
             folders.append(folder(entry, f"closed entry {number}"))
+            if not os.path.isdir(folders[-1]):  # Path.is_dir can raise
+                missing.append(number)
         elif "/" in entry:  # taken as a label, a half-written path would close nothing
             raise refused(f"closed entry {number}", "is neither a label nor the full path of a folder. Start a folder with / or ~.")
         else:
@@ -93,5 +97,6 @@ def load_settings() -> Settings:
         tuple(folder(entry, f"open_screens entry {n}") for n, entry in enumerate(data.get("open_screens", []), 1)),
         tuple(labels),
         tuple(folders),
+        tuple(missing),
         tuple(names),
     )

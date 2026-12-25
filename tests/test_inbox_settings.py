@@ -53,6 +53,7 @@ class SettingsTest(unittest.TestCase):
         settings = self.load(NEEDED + 'closed = ["acme-notes", "~/private", "/x/y/"]\nopen_screens = ["~/notes"]\nmay_compare = ["VAULT_ONE"]\n')
         self.assertEqual(settings.closed_labels, ("acme-notes",))
         self.assertEqual(settings.closed_folders, (self.tmp / "private", Path("/x/y")))
+        self.assertEqual(settings.closed_missing, (2, 3))
         self.assertEqual(settings.open_screens, (self.tmp / "notes",))
         self.assertEqual(settings.may_compare, ("VAULT_ONE",))
 
@@ -61,6 +62,7 @@ class SettingsTest(unittest.TestCase):
         (self.tmp / "link").symlink_to(self.tmp / "real")
         settings = self.load(NEEDED + 'closed = ["~/link"]\nopen_screens = ["~/link"]\n')
         self.assertEqual((settings.closed_folders, settings.open_screens), ((self.tmp / "real",), (self.tmp / "real",)))
+        self.assertEqual(settings.closed_missing, ())
 
     def test_an_unknown_key_is_refused(self):
         self.assert_refused(NEEDED + 'closd = ["acme-notes"]\n', "unknown key 'closd'", "closed")
