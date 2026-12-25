@@ -175,23 +175,24 @@ def within(folder, top, any_case=False):
     return False
 
 
-def lost_repo(folder):
-    """Why wf-inbox cannot tell which repo a folder with no known main checkout belongs to.
+def find_repo(folder):
+    """(the main checkout a folder belongs to or None, why wf-inbox cannot tell or "").
 
-    "" if it is in no repo, or in one that has no main checkout, such as a bare one.
+    (None, "") is a folder in no repo, or in one that has no main checkout, such as a bare one.
     """
     if not os.path.isdir(folder):
-        return "its folder is gone, so wf-inbox cannot tell which repo it belonged to"
+        return None, "its folder is gone, so wf-inbox cannot tell which repo it belonged to"
     if shutil.which("git") is None:
-        return "git is not on PATH, so wf-inbox cannot tell which repo its folder belongs to"
-    if not any(os.path.lexists(parent / ".git") for parent in (folder, *folder.parents)):
-        return ""
+        return None, "git is not on PATH, so wf-inbox cannot tell which repo its folder belongs to"
     try:
+        # As in pdlc_profile, which asks with no time limit and does not say when git failed.
         common = run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_TIMEOUT)
     except Unread:
-        common = ".git"
-    # A main checkout after all means that git failed the first time.
-    return "git cannot tell which repo its folder belongs to" if Path(common.strip()).name == ".git" else ""
+        if any(os.path.lexists(parent / ".git") for parent in (folder, *folder.parents)):
+            return None, "git cannot tell which repo its folder belongs to"
+        return None, ""
+    common = Path(common.strip()).resolve()
+    return (common.parent if common.name == ".git" else None), ""
 
 
 @dataclass(frozen=True)
@@ -271,6 +272,7 @@ class Rules:
         self.no_screens = ""  # why no screen at all may be read
         self.unknown_folders = False  # a protected folder could be anywhere, so no session's folder is shown
         self.profiles_broken = False
+        self.repos = {}  # what find_repo said of each folder, so that git is asked once
         try:
             self.settings = pdlc_inbox.load_settings()
         except pdlc_profile.ProfileError as error:
@@ -354,11 +356,12 @@ class Rules:
         if self.protects(Path(cwd)) or self.protects(folder):
             session.unread, session.protected = "it is in a protected folder", True
             return
-        main = pdlc_profile._main_checkout(folder)  # the one rule for what a worktree belongs to
+        if folder not in self.repos:
+            self.repos[folder] = find_repo(folder)
+        main, lost = self.repos[folder]
         if main and self.protects(main):
             session.unread, session.protected = "it is in a protected folder", True
             return
-        lost = "" if main else lost_repo(folder)
         places = [folder, main] if main else [folder]
         session.folder = folder
         session.projects = self.find_projects(session, places)
@@ -380,13 +383,13 @@ class Rules:
 
     def find_projects(self, session, places):
         """The projects a session belongs to: one, unless several share the folder and its label names none."""
-        profiles = [p.profile for p in self.projects]
-        found = pdlc_profile.find_profile(places[0], profiles)
-        if found is None:
-            return []
-        shared = max((r for r in found.roots if any(p.is_relative_to(r) for p in places)), key=lambda r: len(r.parts))
-        projects = [p for p in self.projects if shared in p.profile.roots]
-        return [p for p in projects if label_stem(session.label) in p.names] or projects
+        for place in places:  # the main checkout counts only if no profile covers the folder itself, as in find_profile
+            roots = [r for p in self.projects for r in p.profile.roots if place.is_relative_to(r)]
+            if roots:
+                longest = max(roots, key=lambda r: len(r.parts))
+                projects = [p for p in self.projects if longest in p.profile.roots]
+                return [p for p in projects if label_stem(session.label) in p.names] or projects
+        return []
 
 
 def read_sessions(rules, wanted, notes):

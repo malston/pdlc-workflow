@@ -770,6 +770,42 @@ class WhichScreensTest(WfInboxTest):
         self.assert_closed("x", "git cannot tell which repo its folder belongs to")
         self.assertTrue((tree / ".git").exists())
 
+    def test_git_that_fails_or_hangs_does_not_lose_the_report(self):
+        # In a worktree of a registered project.
+        tree = self.add_worktree(self.acme, "acme-build-7")
+        self.add_session("acme-coordinator", self.acme / "src")
+        (self.acme / "src").mkdir()
+        self.add_session("x", tree)
+        self.add_session("y", tree)
+        self.add_issue("hub-1", "Pick a name")
+        real, git = shutil.which("git"), self.bin / "git"
+        for name, script in (
+            ("fails once", f'[ -e {self.tmp}/again ] && exec {real} "$@"\n: > {self.tmp}/again\nexit 1'),
+            ("hangs", f'case "$*" in *build-7*) sleep 40;; *) exec {real} "$@";; esac'),
+        ):
+            with self.subTest(name=name):
+                git.write_text(f"#!/bin/sh\n{script}\n")
+                git.chmod(0o755)
+                if name == "fails once":  # the worktree has to come first
+                    self.rex["sessions"].reverse()
+                start = time.monotonic()
+                report = self.report()
+                self.assertLess(time.monotonic() - start, 15)  # both sessions in the folder share one answer
+                self.assertIn("Pick a name", report)
+                for session in ("x", "y"):
+                    self.assert_not_read(report, session, "git cannot tell which repo its folder belongs to")
+                self.assertIn("state: idle", self.session(report, "acme-coordinator"))
+
+    def test_git_is_asked_once_for_each_folder(self):
+        tree = self.add_worktree(self.acme, "acme-build-7")
+        log, git, real = self.tmp / "git.log", self.bin / "git", shutil.which("git")
+        git.write_text(f'#!/bin/sh\necho "$2" >> {log}\nexec {real} "$@"\n')
+        git.chmod(0o755)
+        for label, folder in (("a", self.acme), ("b", tree), ("c", tree), ("d", self.folder("plain"))):
+            self.add_session(label, folder)
+        self.report()
+        self.assertEqual(sorted(log.read_text().split()), sorted(map(str, (self.acme, tree, self.code / "plain"))))
+
     def test_without_git_no_screen_is_read(self):
         self.set_inbox(open_screens=[str(self.code)])
         self.add_session("x", self.add_worktree(self.folder("notes"), "notes-build-7"))
