@@ -25,8 +25,9 @@ If no block runs Claude there, or more than one does, it types nothing, lists th
 blocks and exits 1. BLOCK is an ID from that list or from rex block ls.
 
 In a session with one terminal block and a shell in front, Claude is not running,
-so send types only a command that starts it: claude or claude-kit with --agent,
-with or without a launcher such as mise exec -- before it. -b skips this check.
+so send types only a single command that starts it: claude or claude-kit with
+--agent, with or without a launcher such as mise exec -- before it. -b skips this
+check.
 
 LABEL is the Rex session label (rex session ls), for example advisor or build-task-3.
 LINES and MAX_SECONDS are whole numbers. A session counts as working while its
@@ -103,9 +104,15 @@ def in_front(block):
     sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed")
 
 def starts_claude(text):
+    # As shlex.split does, but with ; & | and a new line as words of their own: outside
+    # quotes, each one ends a command, and the shell would run what comes after it too.
+    lexer = shlex.shlex(text.rstrip(), posix=True, punctuation_chars=";&|\n")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     try:
-        words = shlex.split(text)
+        words = list(lexer)
     except ValueError:
+        return False
+    if any(word and not word.strip(";&|\n") for word in words):
         return False
     starts = [0]
     if words[1:2] in (["exec"], ["x"]):  # a launcher, such as mise exec

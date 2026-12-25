@@ -689,6 +689,9 @@ STARTS_CLAUDE = (
     "asdf exec claude-kit addy --agent pdlc:builder",
     "mise x -- /opt/bin/claude --agent pdlc:builder",
     "asdf exec claude --agent pdlc:builder -- go",
+    "claude-kit addy --agent pdlc:builder 'first line\nsecond; line & more | and more'",
+    'claude-kit addy --agent pdlc:builder "first line\nsecond; line & more"',
+    "claude --agent pdlc:advisor ''",
 )
 DOES_NOT_START_CLAUDE = (
     "Restart the builder with claude-kit addy --agent pdlc:builder",
@@ -706,6 +709,15 @@ DOES_NOT_START_CLAUDE = (
     "--agent claude",
     "claude-kits --agent x",
     " ",
+    # Several commands: a shell would run each one.
+    "claude quit; touch RAN1; restart it with --agent x",
+    "claude quit\ntouch RAN1\nrestart it with --agent x",
+    "claude --agent x\nrm y",
+    "claude --agent x;rm y",
+    "claude --agent x && rm y",
+    "claude --agent x & rm y",
+    "claude --agent x | sh",
+    "mise exec -- claude --agent x; rm y",
 )
 
 
@@ -731,6 +743,10 @@ class ShellInFrontTest(WfSessionTest):
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
                         self.assertEqual(self.typed(), [text, "\r"])
                         self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_a_start_command_may_end_with_a_new_line(self):
+        self.assertEqual(self.run_session("send", "build", "claude --agent pdlc:advisor\n").returncode, 0)
+        self.assertEqual(self.typed(), ["claude --agent pdlc:advisor\n", "\r"])
 
     def test_any_other_text_is_refused_and_the_block_in_the_message_takes_it(self):
         for text in DOES_NOT_START_CLAUDE:
@@ -790,7 +806,7 @@ class ShellInFrontTest(WfSessionTest):
 
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
-        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
+        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
 
 
 if __name__ == "__main__":
