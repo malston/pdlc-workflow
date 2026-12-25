@@ -73,7 +73,7 @@ CLI = {"client_id": "client:cli", "info": {"kind": "cli"}, "principal": {"transp
 FIRST_MESSAGE = "Run your restart procedure."
 
 
-class WfStartTest(unittest.TestCase):
+class WfStartBase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -159,6 +159,8 @@ class WfStartTest(unittest.TestCase):
         self.assertEqual(call[7][-1], "\r")
         self.assertEqual(shlex.split(call[7][:-1]), command)
 
+
+class WfStartTest(WfStartBase):
     # Which project
 
     def test_a_name_opens_a_session_types_the_command_and_goes_there(self):
@@ -675,8 +677,80 @@ class WfStartTest(unittest.TestCase):
     def test_help_names_every_option(self):
         result = self.start("--help")
         self.assert_ok(result)
-        for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run"):
+        for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run", "--inbox"):
             self.assertIn(option, result.stdout)
+
+
+class InboxTest(WfStartBase):
+    """wf-start --inbox, which starts the inbox agent the way it starts a coordinator."""
+
+    COMMAND = ["claude-kit", "addy", "--agent", "pdlc:inbox", "--effort", "high", "-n", "inbox", "What needs me?"]
+
+    def setUp(self):
+        super().setUp()
+        # In a folder of its own, as ~/.config/pdlc is, with the registry beside it.
+        self.config = self.tmp / "config"
+        self.config.mkdir()
+        self.registry = self.registry.rename(self.config / "profiles.toml")
+        self.env["PDLC_REGISTRY"] = str(self.registry)
+        self.set_inbox('kit = "addy"\ntasks = "~/hub"\n')
+
+    def set_inbox(self, text):
+        (self.config / "inbox.toml").write_text(text)
+
+    def test_opens_a_session_in_the_settings_folder_and_types_the_command(self):
+        result = self.start("--inbox", cwd=self.tmp / "code" / "coderay")
+        self.assert_ok(result)
+        self.assertEqual(self.calls("rex", "new"), [["rex", "new", "inbox", "-c", str(self.config), "--json"]])
+        self.assert_typed("session:new", "block:new", self.COMMAND)
+        self.assertEqual(self.calls("rex", "-C")[0][-1], "session_id=session:new")
+        self.assertEqual(result.stdout, "Started inbox in a new Rex session, inbox.\n")
+
+    def test_goes_to_the_session_that_is_already_open(self):
+        self.set_sessions(("inbox-coordinator", "session:project"), ("inbox", "session:inbox"))
+        result = self.start("--inbox")
+        self.assert_ok(result)
+        self.assertEqual(self.changes(), [["rex", "-C", "client:app", "do", "session.select", "session_id=session:inbox"]])
+        self.assertEqual(result.stdout, "inbox is already open. If Claude has quit there, run `wf-start --inbox --here` in it.\n")
+
+    def test_here_starts_it_in_this_terminal(self):
+        self.assert_ok(self.start("--inbox", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "inbox"]])
+        self.assertEqual(self.calls("claude-kit"), [["claude-kit", str(self.config), *self.COMMAND[1:]]])
+
+    def test_a_project_beside_it_is_refused(self):
+        self.assert_refused(self.start("--inbox", "coderay"), "--inbox covers every project, so leave out coderay")
+
+    def test_with_no_settings_it_says_what_to_put_in_them(self):
+        (self.config / "inbox.toml").unlink()
+        self.assert_refused(self.start("--inbox"), str(self.config / "inbox.toml"), 'kit = "<kit>"', "tasks = ")
+
+    def test_broken_settings_are_refused(self):
+        self.set_inbox('kit = "addy"\ntasks = "~/hub"\nclosd = []\n')
+        self.assert_refused(self.start("--inbox"), "unknown key 'closd'")
+
+    def test_an_unknown_kit_is_refused_and_names_the_file(self):
+        self.set_inbox('kit = "nope"\ntasks = "~/hub"\n')
+        self.assert_refused(self.start("--inbox"), "there is no kit called nope", str(self.config / "inbox.toml"))
+
+    def test_kit_and_prompt_can_be_given(self):
+        self.assert_ok(self.start("--inbox", "--kit", "main", "--prompt", "What about coderay?"))
+        self.assert_typed("session:new", "block:new", ["claude-kit", "main", *self.COMMAND[2:-1], "What about coderay?"])
+
+    def test_an_empty_prompt_sends_no_message(self):
+        self.assert_ok(self.start("--inbox", "--prompt", ""))
+        self.assert_typed("session:new", "block:new", self.COMMAND[:-1])
+
+    def test_a_broken_registry_does_not_stop_it(self):
+        # The inbox is then the place that says so.
+        self.registry.write_text("[[profile]\n")
+        self.assert_ok(self.start("--inbox"))
+
+    def test_dry_run_changes_nothing(self):
+        result = self.start("--inbox", "--dry-run")
+        self.assert_ok(result)
+        self.assertEqual(result.stdout, f"Where:  a new Rex session, inbox\nFolder: {self.config}\nRuns:   {shlex.join(self.COMMAND)}\n")
+        self.assertEqual(self.changes(), [])
 
 
 if __name__ == "__main__":
