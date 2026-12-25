@@ -506,11 +506,26 @@ def read_handoffs(rules, wanted, notes):
     return handoffs
 
 
+def in_code_blocks(lines):
+    """The numbers of the lines from ``` to ```, or ~~~ to ~~~. A block that never ends is none, so it hides nothing."""
+    found, start, fence = set(), None, ""
+    for number, line in enumerate(lines):
+        if start is None:
+            if match := re.match(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})", line):
+                start, fence = number, match[1]
+        elif re.fullmatch(rf"\s*{fence}{fence[0]}*\s*", line):
+            found.update(range(start, number + 1))
+            start = None
+    return found
+
+
 def waiting_section(text):
     """The text under the heading, up to the next one of its level or above, or None if there is no such heading."""
     section, inside = None, False
-    for line in text.split("\n"):
-        if re.match(r"##? ", line):
+    lines = text.split("\n")
+    code = in_code_blocks(lines)
+    for number, line in enumerate(lines):
+        if number not in code and re.match(r"##? ", line):
             inside = line.rstrip() == SECTION
             if inside:
                 section = section or ""

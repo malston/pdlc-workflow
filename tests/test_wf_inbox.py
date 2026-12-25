@@ -1174,6 +1174,37 @@ class HandoffTest(WfInboxTest):
                 [entry] = self.entries(self.report(), "Handoffs", f"project: p{number}")
                 self.assertEqual(entry[-1], "the section is empty")
 
+    def test_any_heading_of_its_level_or_above_ends_the_section(self):
+        for number, heading in enumerate(("# Next part", "## Gotchas")):
+            with self.subTest(heading=heading):
+                self.add_profile(f"p{number}", handoff=f"## Waiting on the owner\n- a question\n{heading}\n- some gotcha\n")
+                report = self.report()
+                self.assertIn("  | - a question", report)
+                self.assertNotIn("some gotcha", report)
+
+    def test_a_line_in_a_code_block_is_no_heading(self):
+        for number, (start, end) in enumerate((
+            ("```sh", "```"), ("~~~", "~~~~"), ("````", "```\n# still inside\n````"), ("```", "~~~\n# still inside\n``` "),
+            ("  ```sh", "  ```"), ("- ```sh", "  ```"), ("1. ```", "   ```"), ("```", "``` x\n# still inside\n```"),
+        )):  # fmt: skip
+            with self.subTest(start=start, end=end):
+                name = f"p{number}"
+                self.add_profile(name, handoff=f"{start}\n## Waiting on the owner\n- an example\n{end}\n## Waiting on the owner\n- first\n{start}\n# a comment\n{end}\n- second\n## Gotchas\n- some gotcha\n")
+                [entry] = self.entries(self.report(), "Handoffs", f"project: {name}")
+                text = "\n".join(entry)
+                for part in ("  | - first", "  | # a comment", "  | - second"):
+                    self.assertIn(part, text)
+                for part in ("an example", "some gotcha"):
+                    self.assertNotIn(part, text)
+
+    def test_a_code_block_that_never_ends_hides_nothing(self):
+        for number, start in enumerate(("```", "```sh", "use ``` to\n```x``` start")):
+            with self.subTest(start=start):
+                self.add_profile(f"p{number}", handoff=f"{start}\n## Waiting on the owner\n- a question\n{start}x\n- another\n## Gotchas\n- some gotcha\n")
+                [entry] = self.entries(self.report(), "Handoffs", f"project: p{number}")
+                self.assertIn("  | - another", entry)
+                self.assertNotIn("some gotcha", "\n".join(entry))
+
     def test_a_handoff_with_no_such_section_is_a_line(self):
         report = self.handoff("## Waiting on the owner's reply\n\n- x\n\n### Waiting on the owner\n\n- y\n")
         self.assertIn('The handoff of acme has no "## Waiting on the owner" section.', self.notes(report))
