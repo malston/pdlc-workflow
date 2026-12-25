@@ -692,6 +692,7 @@ STARTS_CLAUDE = (
     "claude-kit addy --agent pdlc:builder 'first line\nsecond; line & more | and more'",
     'claude-kit addy --agent pdlc:builder "first line\nsecond; line & more"',
     "claude --agent pdlc:advisor ''",
+    "claude -n acme#1 --agent pdlc:advisor",
 )
 DOES_NOT_START_CLAUDE = (
     "Restart the builder with claude-kit addy --agent pdlc:builder",
@@ -709,6 +710,7 @@ DOES_NOT_START_CLAUDE = (
     "mise exec --agent x -- claude",
     "--agent claude",
     "claude-kits --agent x",
+    "claude --agent:x",
     " ",
     # Several commands: a shell would run each one.
     "claude quit; touch RAN1; restart it with --agent x",
@@ -718,6 +720,8 @@ DOES_NOT_START_CLAUDE = (
     "claude --agent x && rm y",
     "claude --agent x & rm y",
     "claude --agent x | sh",
+    "claude --agent x&rm y",
+    "claude --agent x|sh",
     "mise exec -- claude --agent x; rm y",
 )
 
