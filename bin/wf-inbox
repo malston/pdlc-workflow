@@ -102,8 +102,8 @@ def quoted(text):
     return lines
 
 
-def run(command, timeout, words=False):
-    """What a program prints. Raises Unread, with the program's own words only if they are asked for."""
+def run(command, timeout):
+    """What a program prints. Raises Unread, without the program's own words: they could name a protected folder."""
     name = os.path.basename(command[0])
     # GIT_DIR and friends would make git describe some other repo.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"PYTHONDONTWRITEBYTECODE": "1"}
@@ -116,14 +116,13 @@ def run(command, timeout, words=False):
     except OSError:
         raise Unread(f"{name} is not on PATH, or cannot be started") from None
     try:
-        out, error = process.communicate(timeout=timeout)
+        out, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
         raise TimedOut(f"{name} did not answer in {timeout} seconds") from None
     if process.returncode != 0:
-        said = plain(error.decode("utf-8", "replace"))[:LINE_LIMIT] if words else ""
-        raise Unread(f"{name} failed" + (f": {said}" if said else f" (exit {process.returncode})"))
+        raise Unread(f"{name} failed (exit {process.returncode})")
     return out.decode("utf-8", "replace")
 
 
@@ -286,6 +285,10 @@ class Rules:
     def has_needle(self, path):
         return any(needle in fold(path) for needle in self.needles)
 
+    def path_has_needle(self, path):
+        """The same for a path as it is written, and for where it leads."""
+        return self.has_needle(path) or self.has_needle(path.resolve())
+
     def protects(self, folder):
         return self.has_needle(folder) or any(within(folder, top, any_case=True) for top in self.folders)
 
@@ -444,7 +447,7 @@ def read_handoffs(rules, wanted, notes):
             continue
         try:
             path = Path(repo).expanduser() / state_dir / "handoff.md"
-            if rules.has_needle(path) or rules.has_needle(path.resolve()):
+            if rules.path_has_needle(path):
                 notes.append(f"{start} is in a protected folder, so it was not read.")
                 continue
             found = os.stat(path)
@@ -487,17 +490,27 @@ class Issue:
     blocked_by: list[str]
 
 
-def read_issues(settings, wanted, notes):
+def read_issues(rules, wanted, notes):
     """The issues to report, most urgent first. None if they are not known."""
-    if settings is None:
+    if rules.settings is None:
         return None
-    beads = ["beads", "-C", str(settings.tasks), "--readonly", "--sandbox"]
+    tasks = rules.settings.tasks
+    try:
+        # Not with the folders that variables lead to: those may be compared with session folders only.
+        protected = rules.path_has_needle(tasks)
+    except (OSError, RuntimeError, ValueError):
+        notes.append("The task list: tasks in inbox.toml cannot be followed to a folder. No issue is listed.")
+        return None
+    if protected:
+        notes.append("The task list: tasks in inbox.toml is in a protected folder, so beads was not run. No issue is listed.")
+        return None
+    beads = ["beads", "-C", str(tasks), "--readonly", "--sandbox"]
     # --limit 0: without it, a default limit can cut the list short.
     which = ["--label-any", ",".join(sorted(wanted)), "--all"] if wanted else ["--label-any", ",".join(WAITING_LABELS), "--status", "open"]
     try:
         issues = beads_list([*beads, "list", *which, "--json", "--limit", "0", "--brief"], make_issue)
     except Unread as error:
-        notes.append(f"The task list: {error}. No issue is listed.")
+        notes.append(f"The task list: {error}. Is tasks in inbox.toml the folder of a beads task list? No issue is listed.")
         return None
     issues = [issue for issue in issues if issue.status != "closed"]
     try:
@@ -510,7 +523,7 @@ def read_issues(settings, wanted, notes):
 
 
 def beads_list(command, make):
-    text = run(command, BEADS_TIMEOUT, words=True)
+    text = run(command, BEADS_TIMEOUT)
     try:
         return [make(item) for item in json.loads(text)]
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -640,7 +653,7 @@ def main():
         wanted = {project} | {name for name in set().union(*named) if PROJECT.fullmatch(name)}
     sessions, others = read_sessions(rules, wanted, notes)
     handoffs = read_handoffs(rules, wanted, notes)
-    issues = read_issues(rules.settings, wanted, notes)
+    issues = read_issues(rules, wanted, notes)
     if project and issues == [] and not sessions and not any(project in p.names for p in rules.projects):
         known = ", ".join(sorted(p.name for p in rules.projects)) or "none"
         notes.append(f"Nothing here is called {project}: no profile, open session or issue label. Projects with a profile: {known}.")

@@ -22,7 +22,7 @@ KEYS = ("kit", "tasks", *LISTS)
 @dataclass(frozen=True)
 class Settings:
     kit: str
-    tasks: Path
+    tasks: Path  # as written, so a link in it is still there to check
     open_screens: tuple[Path, ...]  # folders with no profile whose screens may be read
     closed_labels: tuple[str, ...]  # sessions whose screens are never read
     closed_folders: tuple[Path, ...]
@@ -69,9 +69,9 @@ def load_settings() -> Settings:
             if not entry.isprintable():
                 raise refused(f"{key} entry {number}", "has a character that does not show")
 
-    def folder(value, key):
+    def folder(value, key, expand=pdlc_profile._resolved):
         try:
-            return pdlc_profile._resolved(value, key)
+            return expand(value, key)
         except pdlc_profile.ProfileError:
             raise refused(key, "is not the full path of a folder, or one that starts with ~") from None
 
@@ -89,7 +89,7 @@ def load_settings() -> Settings:
             raise refused(f"may_compare entry {number}", "is not the name of a variable")
     return Settings(
         kit,
-        folder(data["tasks"], "tasks"),
+        folder(data["tasks"], "tasks", pdlc_profile._expand),
         tuple(folder(entry, f"open_screens entry {n}") for n, entry in enumerate(data.get("open_screens", []), 1)),
         tuple(labels),
         tuple(folders),

@@ -275,8 +275,8 @@ class IssuesTest(WfInboxTest):
         self.beads["fail"]["blocked"] = "database is locked"
         report = self.report()
         self.assertIn("issue: hub-1", report)
+        self.assertIn("beads failed (exit 1)", self.notes(report))
         self.assertIn("which issues are blocked", self.notes(report))
-        self.assertIn("database is locked", self.notes(report))
 
     def test_beads_is_called_only_to_read(self):
         self.report()
@@ -288,13 +288,18 @@ class IssuesTest(WfInboxTest):
 
     def test_a_beads_problem_is_a_line_and_the_rest_is_still_reported(self):
         self.add_profile("acme", handoff="## Waiting on the owner\n\n- Pick a color\n")
-        for how, reason in (("no beads project found", "no beads project found"), ("[7]", "cannot read"), ('["a"', "cannot read"), ('[{"title": "no id"}]', "cannot read")):
+        for how, reason in (("no beads project found", "beads failed (exit 1). Is tasks in inbox.toml the folder of a beads task list?"), ("[7]", "cannot read"), ('["a"', "cannot read"), ('[{"title": "no id"}]', "cannot read")):
             with self.subTest(how=how):
                 self.beads["fail"] = {"list": how}
                 report = self.report()
                 self.assertIn("task list", self.notes(report))
                 self.assertIn(reason, self.notes(report))
                 self.assertIn("  | - Pick a color", report)
+
+    def test_beads_own_words_are_not_repeated(self):
+        # They name the folder it looked in.
+        self.beads["fail"] = {"list": f"no beads project found in {self.tasks}"}
+        self.assertNotIn(str(self.tasks), self.report())
 
     def test_beads_missing_is_a_line(self):
         (self.bin / "beads").unlink()
@@ -812,6 +817,27 @@ class ProtectedTest(WfInboxTest):
         self.assertIn("plain question", report)
         self.assertNotIn("private question", report)
         self.assertIn("The handoff of gamma is in a protected folder, so it was not read.", self.notes(report))
+
+    def test_beads_is_not_run_on_a_task_list_whose_path_holds_a_needle(self):
+        self.add_profile("acme", '[[protected]]\nneedle = "Sealed"\n')
+        self.add_issue("hub-1", "private title")
+        self.add_session("open", self.code / "acme", "fine to read\n")
+        (self.code / "plain-link").symlink_to(self.folder("sealed"))
+        (self.code / "sealed-link").symlink_to(self.folder("plain"))
+        for name in ("sealed/hub", "SEALED", "plain-link", "sealed-link"):
+            with self.subTest(name=name):
+                self.set_inbox(tasks=str(self.code / name))
+                result = self.inbox_ok()
+                self.assertIn("The task list: tasks in inbox.toml is in a protected folder, so beads was not run. No issue is listed.", self.notes(result.stdout))
+                self.assertIn("# Issues: not known", result.stdout)
+                self.assertIn("  | fine to read", result.stdout)
+                self.assertEqual(self.calls("beads"), [])
+                self.assert_nowhere(result, "sealed", "plain-link", "private title")
+
+    def test_a_task_list_that_cannot_be_followed_is_a_line(self):
+        self.set_inbox(tasks=str(self.code) + "/x\0y")
+        self.assertIn("tasks in inbox.toml cannot be followed to a folder", self.notes(self.report()))
+        self.assertEqual(self.calls("beads"), [])
 
     # The variable
 
