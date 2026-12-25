@@ -679,5 +679,117 @@ class ChooseBlockTest(WfSessionTest):
         self.assertIn("If no block runs Claude there, or more than one does, it types nothing, lists the blocks and exits 1.", text)
 
 
+STARTS_CLAUDE = (
+    "claude-kit addy --agent pdlc:advisor --effort high -n acme-advisor",
+    "claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
+    "claude --agent pdlc:coordinator --effort high -n acme-coordinator",
+    "mise exec -- claude-kit addy --agent pdlc:builder",
+    "/Users/someone/.local/bin/mise exec -- claude --agent pdlc:advisor",
+    "mise exec python@3.14 -- claude-kit addy --agent pdlc:builder",
+    "asdf exec claude-kit addy --agent pdlc:builder",
+    "mise x -- /opt/bin/claude --agent pdlc:builder",
+    "asdf exec claude --agent pdlc:builder -- go",
+)
+DOES_NOT_START_CLAUDE = (
+    "Restart the builder with claude-kit addy --agent pdlc:builder",
+    "Use mise exec -- claude-kit addy --agent pdlc:builder",
+    "claude-kit addy --agent pdlc:builder didn't start",
+    "claude quit in the other tab, look at it",
+    "claude-kit addy 'ask it about --agent'",
+    "mise exec -- npm test",
+    "python3 --version",
+    "mise exec -- npm test -- claude --agent x",
+    "mise exec",
+    "mise exec --",
+    "mise run -- claude --agent x",
+    "--agent claude",
+    "claude-kits --agent x",
+    " ",
+)
+
+
+class ShellInFrontTest(WfSessionTest):
+    """A session with one block: Claude may have quit and left its shell in front, or not have started yet."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_blocks(block("only", ZSH))
+
+    def typed(self):
+        return [call[-1] for call in self.calls_except_ls() if call[0] == "send"]
+
+    def test_a_command_that_starts_claude_is_typed(self):
+        # The coordinators start every role this way, so Rex is not even asked what runs there.
+        for process in ({"foreground": ZSH}, None):
+            self.set_blocks(block("only", None, process=process))
+            for command in STARTS_CLAUDE:
+                for text in (command, command + " 'Read a.txt and do it. Whenever you stop, say so.'"):
+                    with self.subTest(text=text, process=process):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_session("send", "build", text)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(self.typed(), [text, "\r"])
+                        self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_any_other_text_is_refused_and_the_block_in_the_message_takes_it(self):
+        for text in DOES_NOT_START_CLAUDE:
+            with self.subTest(text=text):
+                self.log.unlink(missing_ok=True)
+                result = self.run_session("send", "build", text)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertEqual(result.stderr, "wf-session: a shell is in front in build, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b block:only send build TEXT\n")
+                self.assertEqual(self.calls_except_ls(), [])
+        result = self.run_session("-b", "block:only", "send", "build", "python3 --version")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.typed(), ["python3 --version", "\r"])
+
+    def test_every_shell_is_known(self):
+        for name in ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login"):
+            for foreground in ({"name": name}, {"name": "x", "argv0": f"-{name}"}, {"name": "x", "argv0": f"/bin/{name}"}):
+                with self.subTest(foreground=foreground):
+                    self.set_blocks(block("only", foreground))
+                    result = self.run_session("send", "build", "hi")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("a shell is in front in build", result.stderr)
+
+    def test_send_types_when_claude_or_another_program_is_in_front(self):
+        # A shell that runs a script is not at its prompt.
+        for foreground in (CLAUDE, {"name": "vim", "argv0": "vim"}, {"script": "/opt/deploy.sh", "argv0": "/bin/bash", "name": "bash"}):
+            with self.subTest(foreground=foreground):
+                self.log.unlink(missing_ok=True)
+                self.set_blocks(block("only", foreground))
+                result = self.run_session("send", "build", "hi")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(self.typed(), ["hi", "\r"])
+
+    def test_send_is_an_error_when_rex_cannot_say_what_is_in_front(self):
+        for process, message in (
+            (None, "rex block call failed for build"),
+            ({"foreground": None}, "Rex cannot say what block:only in build runs"),
+        ):
+            with self.subTest(process=process):
+                self.set_blocks(block("only", None, process=process))
+                result = self.run_session("send", "build", "hi")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Claude is not running", result.stderr)
+                self.assertEqual(self.calls_except_ls(), [])
+
+    def test_the_other_commands_do_not_ask_what_runs_there(self):
+        (self.tmp / "t.done").write_text("done\n")
+        self.set_blocks(block("only", None, process=None))
+        for args in EACH_COMMAND:
+            if args[0] != "send":
+                with self.subTest(args=args):
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stderr), (1 if args[0] == "busy" else 0, ""))
+                    self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_the_help_says_what_send_types_at_a_shell(self):
+        text = " ".join(self.run_session("--help").stdout.split())
+        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,10 @@ Option, before the command:
 If no block runs Claude there, or more than one does, it types nothing, lists the
 blocks and exits 1. BLOCK is an ID from that list or from rex block ls.
 
+In a session with one terminal block and a shell in front, Claude is not running,
+so send types only a command that starts it: claude or claude-kit with --agent,
+with or without a launcher such as mise exec -- before it. -b skips this check.
+
 LABEL is the Rex session label (rex session ls), for example advisor or build-task-3.
 LINES and MAX_SECONDS are whole numbers. A session counts as working while its
 footer shows "esc to interrupt" or a running background shell or agent. wait
@@ -65,9 +69,10 @@ print(match.get("session_id") or "")
 # take the focused block, where a shell in another tab would run the text as a command.
 choose_block() {
   python3 -c '
-import json, subprocess, sys
+import json, shlex, subprocess, sys
 
-sid, label = sys.argv[1:]
+sid, label, command, text = sys.argv[1:]
+SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login")
 
 def rex(*args):
     result = subprocess.run(["rex", *args], stdout=subprocess.PIPE)
@@ -97,10 +102,28 @@ def in_front(block):
         pass
     sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed")
 
+def starts_claude(text):
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return False
+    starts = [0]
+    if words[1:2] in (["exec"], ["x"]):  # a launcher, such as mise exec
+        starts.append(2)
+        if "--" in words[2:]:
+            starts.append(words.index("--", 2) + 1)
+    return any(
+        words[at].split("/")[-1] in ("claude", "claude-kit") and "--agent" in words[at + 1:]
+        for at in starts if at < len(words)
+    )
+
 blocks = terminal_blocks()
 if not blocks:
     sys.exit(f"wf-session: {label} has no terminal block, so Claude is not running there and nothing was typed")
 if len(blocks) == 1:
+    # A start command goes in without asking Rex what runs there: every role starts this way.
+    if command == "send" and not starts_claude(text) and in_front(blocks[0]).lstrip("-") in SHELLS:
+        sys.exit(f"wf-session: a shell is in front in {label}, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b {blocks[0]} send {label} TEXT")
     print(blocks[0])
     sys.exit()
 programs = {block: in_front(block) for block in blocks}
@@ -110,7 +133,7 @@ if len(claudes) != 1:
     listed = "".join("\n  {}  {}".format(block, name.lstrip("-")) for block, name in programs.items())
     sys.exit(f"wf-session: {problem}, so nothing was typed and no screen was read. Choose one with -b BLOCK:{listed}")
 print(claudes[0])
-' "$sid" "$label"
+' "$sid" "$label" "$cmd" "${3:-}"
 }
 
 block=()
@@ -138,7 +161,7 @@ esac
 # only that subshell, and an unknown session would read as idle.
 sid=$(session_id "$label")
 # Chosen once, so a tab opened while this runs cannot take over.
-if (( ${#block[@]} == 0 )); then chosen=$(choose_block); block=(-b "$chosen"); fi
+if (( ${#block[@]} == 0 )); then chosen=$(choose_block "$@"); block=(-b "$chosen"); fi
 
 # Reads the screen into $screen, without blank lines. Called in the main shell,
 # so a failed capture exits instead of looking like an idle, empty screen.
