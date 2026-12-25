@@ -171,9 +171,9 @@ Not covered:
 
 - A pane that a project's rules close when nobody has put it on the `closed` list. The inbox never loads those rules.
 - A handoff or the task list inside a folder known only by a variable, since the value is compared with session folders only. And with a broken or missing registry the needles are not known, so beads then runs on the task list without that check.
-- A protected folder's path that copied text already spells out. The owner ruled that the report may show it from a screen or a handoff, so copied text is not cleaned. The same goes for a title or a label. What the script writes itself never holds the value.
+- A protected folder's path that copied text already spells out. The owner ruled that the report may show it when a screen, a handoff, an issue title, an issue label or a session label already has it, so copied text is not cleaned. What the script writes itself never holds the value.
 - A worktree of a bare repo or of one made with `git init --separate-git-dir`, and a repo or submodule inside another repo's worktree. The first has no main checkout, and for the others `git` does not name it. So only their own folders are compared with the `closed` list and the protected folders.
-- A folder inside a repo, when `closed` or a protected variable names it and the session runs in the copy of that folder in a worktree. Only the top of the main checkout is compared. A needle in the folder's name still matches the copy.
+- A folder inside a repo, when `closed` or a protected variable names it and the session runs in the copy of that folder in a worktree. Only the top of the main checkout is compared. The same goes for a needle written as a path, such as `~/code/acme/sealed`. A needle that is a plain folder name, such as `sealed`, does cover the copy.
 - What was on a screen before Claude started there, if it is still in the last 40 lines, and a program that quits between the check and the reading.
 - A session where Claude runs under another program that is in front, such as `ssh` or `tmux`: it is not listed.
 - A hook in the owner's settings that rewrites commands: the guard sees the command before the rewrite. A shell alias or function named `wf-inbox` runs in place of the script.
