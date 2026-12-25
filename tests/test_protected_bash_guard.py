@@ -375,7 +375,8 @@ class HooksJsonTest(unittest.TestCase):
         hooks = json.loads((REPO / "hooks" / "hooks.json").read_text())["hooks"]
         entries = [e for e in hooks["PreToolUse"] if e.get("matcher") == "Bash|Monitor"]
         commands = [h["command"] for e in entries for h in e["hooks"] if h["type"] == "command"]
-        self.assertEqual(commands, ['python3 "${CLAUDE_PLUGIN_ROOT}/hooks/protected_bash_guard.py"'])
+        # inbox_guard.py runs for the same tools; test_inbox_guard.py covers it.
+        self.assertEqual(commands, [f'python3 "${{CLAUDE_PLUGIN_ROOT}}/hooks/{name}.py"' for name in ("protected_bash_guard", "inbox_guard")])
 
     def test_the_guard_blocks_when_it_cannot_start(self):
         # A bare python3 that cannot start is a non-blocking error unless onFailure is "block".
