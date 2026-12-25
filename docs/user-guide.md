@@ -74,6 +74,21 @@ Before you say yes to a merge, you can ask the coordinator:
 - `What did the advisor find?`
 - `What could go wrong?`
 
+## See what every project needs
+
+With several projects, it's easy to miss a question. The inbox checks them all for you. Someone has to [set it up](setup.md#optional-the-inbox) once. Then run:
+
+```sh
+wf-start --inbox
+```
+
+It opens in Rex and answers `What needs me?` right away: one short list, most urgent first, with the session to go to for each item. Later, run the same command to go back to it, and ask again. You can ask:
+
+- `What needs me?`
+- `What about coderay?` for everything open in one project
+
+The inbox only reads. It can't answer a question or approve anything for you, so go to the session it names and answer there. It also tells you what it couldn't see. For example, it doesn't read the screens of projects you haven't opened to it.
+
 ## If something looks wrong
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`

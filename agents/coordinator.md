@@ -94,7 +94,7 @@ Never pass the start command to `rex new` itself: a command started that way can
 
 Keep builders out of the main checkout. Docs branches and mutation runs happen only in a worktree of their own, never in the main checkout.
 
-Some panes must not be read; `workflow-rules.md` names them. For these:
+Some panes must not be read; `workflow-rules.md` names them. The owner's inbox does not load those rules, so when the owner adds such a pane there, tell them to put its session label or folder on the `closed` list in `inbox.toml` too. For these:
 
 - Read only a marker line: `rex capture -s <session> -b <block> | grep -E '^<marker>'`.
 - Watch the process with `ps`, not the pane.

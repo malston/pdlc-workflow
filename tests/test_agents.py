@@ -674,6 +674,25 @@ class InboxTest(unittest.TestCase):
     def test_text_in_an_input_box_may_be_a_suggestion(self):
         self.assert_says("may be Claude Code's suggested reply, not something the owner typed")
 
+    def test_the_docs_say_how_to_set_it_up_and_use_it(self):
+        setup = " ".join((ROOT / "docs" / "setup.md").read_text().split("\n## Optional: the inbox\n")[1].split("\n## ")[0].split())
+        for words in ("open_screens", "closed", "`may_compare` is your decision, one variable at a time", "never the folder itself", "wf-start --inbox"):
+            with self.subTest(words=words):
+                self.assertIn(words, setup)
+        guide = (ROOT / "docs" / "user-guide.md").read_text()
+        self.assertIn("wf-start --inbox", guide)
+        self.assertIn("What needs me?", guide)
+        reference = (ROOT / "docs" / "reference.md").read_text()
+        for part in ("`bin/wf-inbox`", "`agents/inbox.md`", "`hooks/inbox_guard.py`", "`lib/pdlc_inbox.py`", "`lib/pdlc_rex.py`", "`inbox.toml`"):
+            with self.subTest(part=part):
+                self.assertIn(part, reference)
+
+    def test_a_pane_that_must_not_be_read_goes_on_the_closed_list_too(self):
+        # The inbox never loads a project's rules.
+        for path in (AGENTS / "coordinator.md", ROOT / "docs" / "setup.md"):
+            with self.subTest(path=path.name):
+                self.assertRegex(" ".join(path.read_text().split()), r"`closed` list in `inbox\.toml`")
+
     def test_the_coordinator_keeps_a_section_the_inbox_can_read(self):
         _, body = split(read("coordinator"))
         text = " ".join(body.split())
