@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import pdlc_profile  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
+NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
 ROLE_LABEL = re.compile(r"-(coordinator|advisor)$|-build-task-")
@@ -36,8 +37,8 @@ PROJECT is the project's session prefix, the name of its folder, or a path. With
 none, it is the project the current folder is in. A registered project's name
 wins over a folder of that name here, so write ./NAME for the folder.
 
-A project that is not set up yet needs --kit. The coordinator then offers to set
-it up.
+To set up a new project, run `wf-start --kit <kit>` in its folder. The coordinator
+then offers to set it up. Without --kit, wf-start lists your kits.
 
 examples:
   wf-start coderay                 a new Rex session, and the app goes to it
@@ -169,7 +170,7 @@ def find_project(wanted):
         known = ", ".join(sorted(set().union(*map(names, profiles)))) or "none"
         folder = real_folder(
             wanted or ".",
-            f"no project or folder called {wanted}. Projects that are set up: {known}."
+            f"no project or folder called {wanted}. Projects that are set up: {known}. To set up a new one, {NEW_PROJECT}."
             if wanted
             else f"cannot find the current folder. Name a project instead: {known}.",
         )
@@ -206,12 +207,17 @@ def find_project(wanted):
     return Project(folder, prefix, filled(workflow.get("kit")), source, labels)
 
 
-def check_kit(kit, source):
-    """Refuse a kit claude-kit does not list, before a session is opened for it."""
+def list_kits():
+    """The names of the kits claude-kit lists."""
     result = subprocess.run(["claude-kit", "kits"], capture_output=True, text=True)
     if result.returncode != 0:
         raise StartError(f"`claude-kit kits` failed: {' '.join(result.stderr.split())}")
-    kits = [line.split("\t")[0] for line in result.stdout.splitlines() if "\t" in line]
+    return [line.split("\t")[0] for line in result.stdout.splitlines() if "\t" in line]
+
+
+def check_kit(kit, source):
+    """Refuse a kit claude-kit does not list, before a session is opened for it."""
+    kits = list_kits()
     if kit not in kits:
         fix = f" Fix `kit` in {source}, or use --kit." if source else ""
         raise StartError(f"there is no kit called {kit}. Yours are: {', '.join(kits)}.{fix}")
@@ -253,9 +259,8 @@ def start(args):
     project = find_project(args.project)
     kit = args.kit or project.kit
     if not kit:
-        raise StartError(
-            f"{project.prefix} is not set up yet, so say which kit to use: --kit NAME. `claude-kit kits` lists yours."
-        )
+        kits = ", ".join(list_kits()) or "none"
+        raise StartError(f"{project.prefix} is not set up yet. To set it up, {NEW_PROJECT}. Your kits: {kits}.")
     check_kit(kit, None if args.kit else project.source)
     block = os.environ.get("REX_BLOCK")
     # Rex names no session when REX_BLOCK is left over from a block that is gone.

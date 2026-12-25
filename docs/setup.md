@@ -2,6 +2,18 @@
 
 How to install pdlc and set up a project. For daily use, see the [user guide](user-guide.md).
 
+## New project? Start here
+
+In the project's folder, run this, with one of your kits in place of `<kit>`. Leave `--kit` out to see their names:
+
+```sh
+wf-start --kit <kit>
+```
+
+It opens the coordinator in Rex, which offers to set the project up and asks you for what it cannot work out ([Set up a project](#set-up-a-project) has the details). If you have not installed pdlc on this computer, or not under that kit, do [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) and [step 2](#2-install-the-user-level-guard) first.
+
+## Who does what
+
 Most of this page is done for you:
 
 | When | Who | What |
@@ -51,7 +63,11 @@ Plugin hooks run only where the plugin is enabled, so the protected-folder guard
 <pdlc>/bin/wf-init --install-guard
 ```
 
-It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`) and prints a PreToolUse entry. Add that entry to the `"PreToolUse"` list under `"hooks"` in `~/.claude/settings.json` and in each kit's `settings.json`. The file needs this shape. If `"hooks"` or `"PreToolUse"` is missing, add it next to the keys already there:
+It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`). Then it checks `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names for a PreToolUse entry that runs the guard. If one lacks it, or it could not check them all, it prints the entry and says where to add it: the `"PreToolUse"` list under `"hooks"`. If an entry is there but does not work, it says what to fix. If every file has a working entry, it says nothing needs adding.
+
+A kit that no profile names yet is not checked, and that includes the kit for your first project. Its `settings.json` needs the entry too. If the entry was not printed, copy it from a file that has it.
+
+The file needs this shape. If `"hooks"` or `"PreToolUse"` is missing, add it next to the keys already there:
 
 ```json
 {

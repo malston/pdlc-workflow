@@ -255,6 +255,14 @@ class NotBlockedTest(WfCheckTest):
         self.assertIn("can't open file", result.stdout)
         self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 2)
 
+    def test_a_refusal_with_another_exit_code_is_not_blocked(self):
+        # Claude Code blocks on exit 2, whatever the hook says.
+        for code in (0, 1):
+            with self.subTest(code=code):
+                command = f"echo 'Refused: this command names a protected folder' >&2; exit {code}; {self.guard_command}"
+                self.write_settings(self.kit_settings, [self.guard_group(command)])
+                self.assert_fails(self.run_check(), outcome("NOT BLOCKED", LS_CALL) + f" (exit {code})")
+
     def test_a_guard_that_hits_a_broken_registry_is_an_error(self):
         broken = self.tmp / "broken.toml"
         broken.write_text("not toml [")
@@ -337,6 +345,13 @@ class SettingsEntryTest(WfCheckTest):
         self.assert_fails(result, f"FAIL     {self.kit_settings}: disableAllHooks is set")
         self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 2)
 
+    def test_the_plugin_hook_does_not_run_under_the_env_of_a_file_with_hooks_disabled(self):
+        settings = json.loads(self.kit_settings.read_text())
+        self.kit_settings.write_text(json.dumps({**settings, "disableAllHooks": True, "env": {"KIT_ONLY": "1"}}))
+        result = self.run_check()
+        self.assert_fails(result, f"FAIL     {self.kit_settings}: disableAllHooks is set")
+        self.assertNotIn(f"with the env of {self.kit_settings}", result.stdout)
+
     def test_disable_all_hooks_false_passes(self):
         settings = json.loads(self.kit_settings.read_text())
         settings["disableAllHooks"] = False
@@ -357,6 +372,7 @@ class SettingsEntryTest(WfCheckTest):
         self.assert_passes(self.run_check())
 
     def test_the_entry_wf_init_prints_passes_as_printed(self):
+        self.user_settings.unlink()  # wf-init prints the entry only when a file lacks it
         result = subprocess.run(
             [sys.executable, str(WF_INIT), "--install-guard", "--python", sys.executable],
             capture_output=True,
