@@ -676,7 +676,7 @@ class InboxTest(unittest.TestCase):
 
     def test_the_docs_say_how_to_set_it_up_and_use_it(self):
         setup = " ".join((ROOT / "docs" / "setup.md").read_text().split("\n## Optional: the inbox\n")[1].split("\n## ")[0].split())
-        for words in ("open_screens", "closed", "`may_compare` is your decision, one variable at a time", "never the folder itself", "wf-start --inbox"):
+        for words in ("open_screens", "closed", "`may_compare` is your decision, one variable at a time", "never the folder itself", "wf-start --inbox", "text from every project goes to the Claude account behind that kit"):
             with self.subTest(words=words):
                 self.assertIn(words, setup)
         guide = (ROOT / "docs" / "user-guide.md").read_text()

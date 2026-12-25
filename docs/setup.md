@@ -228,6 +228,8 @@ The inbox is one read-only session that lists what every project needs from you:
    tasks = "<folder of your beads task list>"
    ```
 
+   Choose the kit with care: text from every project goes to the Claude account behind that kit, screens, handoffs and issue titles included. If one project's rules keep its data out of an account, use a kit on another one, or put that project's sessions on the `closed` list. `closed` covers screens only, not handoffs or issues. The same goes for `wf-start --inbox --kit <name>`, which overrides the file.
+
 2. It reads the screens of sessions in projects that pdlc is set up for, and no others. To let it read more, list folders: `open_screens = ["~/code/<folder>"]`.
 3. To keep a session closed to it, list its label or folder: `closed = ["<session label>", "~/<folder>"]`. Do this for every pane that a project's `workflow-rules.md` says must not be read, since the inbox does not load those rules.
 4. If a project has a `[[protected]]` entry with a `variable`, the inbox reads no screen at all until it can tell where that folder is. It says so, and names the variable. Putting that name under `may_compare` is your decision, one variable at a time. It lets the `wf-inbox` script, and no agent, look the folder up, only to stay out of it. Write the variable's name, never the folder itself. The variable must also be set in the shell the inbox starts in.

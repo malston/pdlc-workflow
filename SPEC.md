@@ -174,6 +174,7 @@ Not covered:
 - What was on a screen before Claude started there, if it is still in the last 40 lines, and a program that quits between the check and the reading.
 - A session where Claude runs under another program that is in front, such as `ssh` or `tmux`: it is not listed.
 - A hook in the owner's settings that rewrites commands: the guard sees the command before the rewrite. A shell alias or function named `wf-inbox` runs in place of the script.
+- Which Claude account the kit uses. Text from every project goes to that one account, and nothing checks it against a project's rules.
 - Other Macs, and how long a session has waited: Rex does not say.
 
 ## Guards
