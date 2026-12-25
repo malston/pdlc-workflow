@@ -738,9 +738,12 @@ def main():
     handoffs = read_handoffs(rules, wanted, notes)
     issues = read_issues(rules, wanted, notes)
     if project and issues == [] and not sessions.shown and not any(project in p.names for p in rules.projects):
-        known = ", ".join(sorted(p.name for p in rules.projects)) or "none"
         start = "Nothing here is called" if sessions.count == "0" else "wf-inbox knows nothing called"
-        notes.append(f"{start} {project}: no profile, open session or issue label. Projects with a profile: {known}.")
+        if rules.profiles_broken:
+            notes.append(f"{start} {project}: no open session or issue label. The profiles are not known, so there may be one.")
+        else:
+            known = ", ".join(sorted(p.name for p in rules.projects)) or "none"
+            notes.append(f"{start} {project}: no profile, open session or issue label. Projects with a profile: {known}.")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(make_report(wanted, project, notes, sessions, handoffs, issues))
 

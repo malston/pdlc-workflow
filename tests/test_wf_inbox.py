@@ -1242,6 +1242,16 @@ class ProtectedTest(WfInboxTest):
                 self.assertIn("session: open", result.stdout)
                 self.assertIn("Pick a name", result.stdout)
 
+    def test_an_unknown_name_with_a_broken_or_missing_registry(self):
+        self.add_profile("acme")
+        for name, breaks in (("broken", lambda: self.registry.write_text("[[profile]\n")), ("missing", self.registry.unlink)):
+            with self.subTest(name=name):
+                breaks()
+                notes = self.notes(self.report("acme"))
+                self.assertIn("Nothing here is called acme: no open session or issue label. The profiles are not known, so there may be one.", notes)
+                self.assertNotIn("no profile", notes)
+                self.assertNotIn("Projects with a profile", notes)
+
     def test_a_missing_registry_stops_screens_and_handoffs(self):
         # Without it, nothing tells which folders are protected. An empty one says there are none.
         self.set_inbox(open_screens=[str(self.code)])
