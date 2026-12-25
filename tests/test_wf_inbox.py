@@ -643,10 +643,22 @@ class WhichScreensTest(WfInboxTest):
         other = str(notes).replace("notes", "NOTES")
         self.set_inbox(open_screens=[other])
         self.add_session("n", notes)
+        self.add_session("deep", self.folder("notes/deep"))
+        self.add_session("gone", notes / "gone")
         if os.path.exists(other):
-            self.assert_read("n")
+            self.assert_read("n", "deep", "gone")
         else:
-            self.assert_closed("n")
+            for name in ("n", "deep", "gone"):
+                self.assert_closed(name)
+
+    def test_a_folder_on_the_list_that_is_gone_covers_only_paths_written_like_it(self):
+        # With no folder left on the disk, nothing shows that another case means the same one.
+        self.set_inbox(open_screens=[str(self.code / "gone")])
+        self.add_session("same", self.code / "gone" / "deep")
+        self.add_session("other", self.code / "GONE" / "deep")
+        report = self.report()
+        self.assertIn("state: idle", self.session(report, "same"))
+        self.assert_not_read(report, "other", "open_screens does not list it")
 
     def test_git_variables_for_another_repo_are_ignored(self):
         self.git(self.acme, "init", "-q")
@@ -714,6 +726,16 @@ class ProtectedTest(WfInboxTest):
                 self.assertNotIn("sealed", report.casefold())
                 self.assertEqual(self.captures(), [])
 
+    def test_a_link_with_a_needle_in_its_name_is_not_read_or_shown(self):
+        # The folder it leads to has another name.
+        acme = self.add_profile("acme", '[[protected]]\nneedle = "sealed"\n')
+        (acme / "sealed-link").symlink_to(self.folder("acme/plain"))
+        self.add_session("s", acme / "sealed-link")
+        report = self.report()
+        self.assert_not_read(report, "s", "it is in a protected folder")
+        self.assertNotIn("folder: ", "\n".join(self.session(report, "s")))
+        self.assertEqual(self.captures(), [])
+
     def test_no_command_is_run_on_a_protected_folder(self):
         self.add_profile("acme", '[[protected]]\nneedle = "sealed"\n')
         (self.bin / "git").write_text(f'#!/bin/sh\necho "[\\"git\\", \\"$*\\"]" >> "{self.log}"\nexit 1\n')
@@ -769,6 +791,18 @@ class ProtectedTest(WfInboxTest):
                     self.assert_not_read(result.stdout, f"shut{number}", "it is in a protected folder")
                 self.assertEqual(self.captures(), [("session:1", "block:1")])
                 self.assert_nowhere(result, "vault-place", "way-in", "private text")
+
+    @unittest.skipUnless(os.path.exists("/System/Volumes/Data/private"), "only macOS has a second path to each folder")
+    def test_the_second_path_macos_gives_the_variables_folder_is_not_read(self):
+        self.add_profile("acme", VAULT)
+        self.set_inbox(may_compare=["VAULT_ONE"], open_screens=["/System/Volumes/Data"])
+        for number, folder in enumerate((self.vault, self.folder("acme/vault-place/deep"), self.vault / "gone")):
+            self.add_session(f"shut{number}", f"/System/Volumes/Data{folder}")
+        result = self.inbox_ok(VAULT_ONE=str(self.vault))
+        for number in range(3):
+            self.assert_not_read(result.stdout, f"shut{number}", "it is in a protected folder")
+        self.assertEqual(self.captures(), [])
+        self.assert_nowhere(result, "vault-place")
 
     def test_a_folder_beside_the_variables_folder_is_read(self):
         self.add_profile("acme", VAULT)
