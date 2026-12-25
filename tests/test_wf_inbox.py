@@ -771,6 +771,7 @@ class ProtectedTest(WfInboxTest):
         self.add_profile("acme", VAULT)
         self.set_inbox(may_compare=["VAULT_ONE"])
         self.folder("acme/vault-place/deep")
+        self.folder("beta")
         (self.tmp / "way-in").symlink_to(self.vault)
         self.add_session("open", self.code / "acme", "fine to read\n")
         shut = (self.vault, self.vault / "deep", self.vault / "gone", self.tmp / "way-in")
@@ -783,7 +784,7 @@ class ProtectedTest(WfInboxTest):
             str(self.tmp / "way-in"),
             f"{self.code}/./acme//vault-place",
             f"{self.code}/beta/../acme/vault-place",
-            str(self.vault).upper(),
+            *([str(self.vault).upper()] if os.path.exists(str(self.vault).upper()) else []),  # the disk ignores case
         ):
             with self.subTest(value=value):
                 result = self.inbox_ok(VAULT_ONE=value)
@@ -866,16 +867,19 @@ class ProtectedTest(WfInboxTest):
         self.assertIn("SOME_TOKEN", self.notes(result.stdout))
         self.assertIn("no [[protected]] entry names it", self.notes(result.stdout))
 
-    def test_a_variable_whose_folder_is_gone_is_still_compared(self):
+    def test_a_variable_that_leads_to_no_folder_stops_every_screen(self):
+        # A stale or mistyped value says nothing about where the real folder is.
         self.add_profile("acme", VAULT)
         self.set_inbox(may_compare=["VAULT_ONE"])
-        gone = self.code / "acme" / "gone-place"
+        (self.code / "gone-link").symlink_to(self.code / "gone-place")
+        (self.code / "file-place").touch()
         self.add_session("open", self.code / "acme", "fine to read\n")
-        self.add_session("shut", gone / "deep")
-        result = self.inbox_ok(VAULT_ONE=str(gone).upper())
-        self.assertIn("  | fine to read", result.stdout)
-        self.assert_not_read(result.stdout, "shut", "it is in a protected folder")
-        self.assert_nowhere(result, "gone-place")
+        self.add_session("shut", self.vault)
+        for value in (self.code / "gone-place", f"{self.vault} ", self.code / "gone-link", self.code / "file-place"):
+            with self.subTest(value=value):
+                result = self.inbox_ok(VAULT_ONE=str(value))
+                self.assert_no_screen(result, "VAULT_ONE", str(self.config / "acme" / "workflow.toml"), "does not lead to a folder")
+                self.assert_nowhere(result, "vault-place", "gone-place", "gone-link", "file-place")
 
     def test_a_failure_does_not_show_the_folder(self):
         self.add_profile("acme", VAULT)

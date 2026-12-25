@@ -161,7 +161,7 @@ An entry can name its folder by a variable only, and the rule for every agent an
 
 - It reads the value of a variable only when a `[[protected]]` entry names it and the owner has put its name under `may_compare`. That is the owner's decision, one variable at a time. No default, example or message lists one.
 - It uses the value only to compare it with session folders, a worktree's main checkout included. The value is in no report, no error and no argument of a command. A session in that folder is reported by its label, without the folder.
-- When an entry's variable is not listed, not set or empty, or is not a full path, `wf-inbox` does not know where the folder is. It then reads no screen, leaves out every session's folder, since any of them could be the protected one, and names the variable and its `workflow.toml`. For one that is not listed, it does not say whether it is set.
+- When an entry's variable is not listed, not set or empty, or does not lead to an existing folder by a full path, `wf-inbox` does not know where the folder is. It then reads no screen, leaves out every session's folder, since any of them could be the protected one, and names the variable and its `workflow.toml`. For one that is not listed, it does not say whether it is set.
 
 **Copied text.** Every copied line starts with `  | `, control characters are removed, and names and labels stay on one line, so nothing copied can pass for the report's own words. Claude Code gives a session about 30,000 characters of a command's output and saves the rest to a file (tools-reference.md), which this agent cannot open. So the report stays under 28,000: it shortens screens and handoffs first, and says when it did.
 

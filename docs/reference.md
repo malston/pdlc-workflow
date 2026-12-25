@@ -61,4 +61,4 @@ may_compare = []                            # see below
 
 `kit` and `tasks` are required. The other three are empty when left out. An unknown key is an error. Folders are full paths or start with `~`, and each covers what is inside it and its git worktrees.
 
-`may_compare` holds names of variables from `[[protected]]` entries, never their values. `wf-inbox` may then look up such a folder, only to stay out of it, and never shows where it is. While a protected variable is not listed or not set, `wf-inbox` reads no screen at all and says why. Whether to list one is the owner's decision, one variable at a time. [`SPEC.md`](../SPEC.md) ("The inbox") has the limits.
+`may_compare` holds names of variables from `[[protected]]` entries, never their values. `wf-inbox` may then look up such a folder, only to stay out of it, and never shows where it is. While a protected variable is not listed, not set, or does not lead to a folder, `wf-inbox` reads no screen at all and says why. Whether to list one is the owner's decision, one variable at a time. [`SPEC.md`](../SPEC.md) ("The inbox") has the limits.

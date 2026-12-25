@@ -243,10 +243,12 @@ class Rules:
             else:
                 try:
                     folder = Path(os.environ[entry.variable]).expanduser()
-                    if folder.is_absolute():
-                        self.folders += [folder, folder.resolve()]
-                    else:
+                    if not folder.is_absolute():
                         problem = "is not the full path of a folder"
+                    elif not folder.is_dir():
+                        problem = "does not lead to a folder"
+                    else:
+                        self.folders += [folder, folder.resolve()]
                 except (OSError, RuntimeError, ValueError):
                     problem = "is not the full path of a folder"
             if problem:
