@@ -21,8 +21,8 @@ GUARD = REPO / "hooks" / "inbox_guard.py"
 REFUSED = "Refused: the inbox agent is read-only."
 
 
-def call(command, agent="pdlc:inbox", tool="Bash", **more):
-    return json.dumps({"tool_name": tool, "tool_input": {"command": command}, "agent_type": agent, **more})
+def call(command, agent="pdlc:inbox", tool="Bash", options={}, **more):
+    return json.dumps({"tool_name": tool, "tool_input": {"command": command, **options}, "agent_type": agent, **more})
 
 
 class InboxGuardTest(unittest.TestCase):
@@ -50,6 +50,19 @@ class InboxGuardTest(unittest.TestCase):
                 # Without this, Claude Code asks the owner about each run in manual mode.
                 answer = json.loads(result.stdout)["hookSpecificOutput"]
                 self.assertEqual((answer["hookEventName"], answer["permissionDecision"]), ("PreToolUse", "allow"))
+
+    def test_the_inbox_agent_may_not_leave_the_sandbox_or_run_in_the_background(self):
+        for option in ("dangerouslyDisableSandbox", "run_in_background"):
+            for value in (True, "true", "false", 1, [False], {}):
+                with self.subTest(option=option, value=value):
+                    self.assert_blocked(self.run_guard(call("wf-inbox", options={option: value})), REFUSED, option)
+            for value in (False, None):
+                with self.subTest(option=option, value=value):
+                    result = self.run_guard(call("wf-inbox acme", options={option: value, "description": "Read the report", "timeout": 60000}))
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                    self.assertIn('"allow"', result.stdout)
+            with self.subTest(option=option, agent=None):
+                self.assert_silent(self.run_guard(call("ls", agent=None, options={option: True})))
 
     def test_a_subagent_is_held_to_the_same(self):
         self.assertEqual(self.run_guard(call("wf-inbox", agent_id="a1")).returncode, 0)
@@ -101,7 +114,7 @@ class InboxGuardTest(unittest.TestCase):
     # Fail closed
 
     def test_input_that_cannot_be_read_blocks(self):
-        for payload in ("", "not json", "[]", "null", "7", '"pdlc:inbox"', '{"agent_type": "pdlc:inbox"', '{"agent_type": ["pdlc:inbox"]}', '{"agent_type": {"name": "pdlc:inbox"}}', '{"agent_type": 7}'):
+        for payload in ("", "not json", "[]", "null", "7", '"pdlc:inbox"', '{"agent_type": "pdlc:inbox"', '{"agent_type": ["pdlc:inbox"]}', '{"agent_type": {"name": "pdlc:inbox"}}', '{"agent_type": 7}', '{"agent_type": []}', '{"agent_type": false}', '{"agent_type": 0}', '{"agent_type": {}}'):
             with self.subTest(payload=payload):
                 self.assert_blocked(self.run_guard(payload), "inbox guard failed, call blocked")
 

@@ -12,9 +12,10 @@ the plugin's name in front, also when it was started as plain `inbox`. For
 pdlc:inbox, only a Bash call is allowed whose command is exactly `wf-inbox`,
 `wf-inbox PROJECT` or `wf-inbox --help`, with PROJECT a plain name. Everything
 else is refused: any Monitor call, a second command, a pipe, a redirect, a
-$(...), or a path to some other wf-inbox. An allowed call also skips Claude
-Code's permission prompt. For every other agent, and for a
-session with no agent_type, the call is allowed and nothing is printed.
+$(...), a path to some other wf-inbox, or a call that asks to leave the sandbox
+or to run in the background. An allowed call also skips Claude Code's
+permission prompt. For every other agent, and for a session with no agent_type,
+the call is allowed and nothing is printed.
 
 Fails closed, as protected_bash_guard.py does: an old interpreter, a failed
 import, unreadable input or any other error exits 2, which blocks the call. Keep
@@ -42,6 +43,9 @@ except BaseException as error:  # SystemExit included: a guard that cannot load 
 AGENT = "pdlc:inbox"
 # wf-inbox takes the same names. None of these characters means anything to a shell.
 ALLOWED = re.compile(r"wf-inbox(?: (?:--help|[A-Za-z0-9][A-Za-z0-9._-]*))?")
+# An allowed call skips the permission prompt, so it must not ask for more than the
+# command. The agent could not open the output file of a background run either.
+OPTIONS = ("dangerouslyDisableSandbox", "run_in_background")
 
 
 def main():
@@ -51,8 +55,10 @@ def main():
         raise ValueError("agent_type is not a string")
     if agent != AGENT:
         return 0
-    command = call["tool_input"].get("command") if call.get("tool_name") == "Bash" else None
-    if isinstance(command, str) and ALLOWED.fullmatch(command):
+    given = call["tool_input"] if call.get("tool_name") == "Bash" else {}
+    command = given.get("command")
+    asked = [option for option in OPTIONS if given.get(option) not in (None, False)]
+    if isinstance(command, str) and ALLOWED.fullmatch(command) and not asked:
         # It only reads, so the owner is not asked to approve each run. A refusal by another hook still wins.
         reason = "wf-inbox only reads"
         answer = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": reason}
@@ -60,7 +66,7 @@ def main():
         return 0
     sys.stderr.write(
         "Refused: the inbox agent is read-only. It may run only `wf-inbox`, `wf-inbox PROJECT` or "
-        "`wf-inbox --help`, each as the whole command.\n"
+        "`wf-inbox --help`, each as the whole command%s.\n" % (", without " + " or ".join(asked) if asked else "")
     )
     return 2
 

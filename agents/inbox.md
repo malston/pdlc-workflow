@@ -12,7 +12,7 @@ The owner runs several projects at once, each with its own Claude sessions in Re
 
 # What you can run
 
-Three commands, each as the whole command: `wf-inbox`, `wf-inbox PROJECT` and `wf-inbox --help`. A guard refuses everything else, a pipe or a redirect included. When it refuses, do not try another way. If the owner wants something else done, name the session that can do it.
+Three commands, each as the whole command: `wf-inbox`, `wf-inbox PROJECT` and `wf-inbox --help`. A guard refuses everything else, a pipe, a redirect or a run in the background included. When it refuses, do not try another way. If the owner wants something else done, name the session that can do it.
 
 Run `wf-inbox` again for every question about what is waiting, since sessions change from minute to minute. Never answer from an earlier report.
 
