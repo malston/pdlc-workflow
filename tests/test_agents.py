@@ -551,6 +551,16 @@ class OpenPromptTest(unittest.TestCase):
         )
 
 
+class ClaudeHasQuitTest(unittest.TestCase):
+    def test_the_coordinator_does_not_push_a_refused_message_into_a_shell(self):
+        # The refusal names -b as the way through for a command meant for the shell.
+        _, body = split(read("coordinator"))
+        self.assertIn(
+            "When `wf-session` says that a shell is in front, or that no block runs Claude, never push the message through with `-b`: a shell would run it. If Claude has quit, end the session and start the role again, by the steps below.\n",
+            section(body, "Driving sessions"),
+        )
+
+
 class RefuseAtThePromptTest(unittest.TestCase):
     def test_the_guides_say_how_to_refuse_a_merge(self):
         # Enter picks the highlighted Yes, whatever was typed before it.
