@@ -16,9 +16,19 @@ wf-session: drive a Claude Code session running in a Rex session.
   wf-session busy LABEL                 exit 0 if LABEL is working, 1 if idle
 
 Option, before the command:
-  -b BLOCK, --block BLOCK   use this terminal block of the session (rex capture
-                            and rex send -b); without it, Rex uses REX_BLOCK if it
-                            names a live block, else the focused block
+  -b BLOCK, --block BLOCK   use this terminal block of the session, whatever runs in
+                            it; without it, wf-session uses the session's only
+                            terminal block, or, if it has more, the one where Claude
+                            is running, whatever block is focused or REX_BLOCK names
+
+If it has more than one, and none of them or more than one runs Claude, wf-session
+types nothing, lists the blocks and exits 1. BLOCK is an ID from that list or from
+rex block ls.
+
+In a session with one terminal block and a shell in front, Claude is not running,
+so send types only a single command that starts it: claude or claude-kit with
+--agent, with or without a launcher such as mise exec -- before it. -b skips this
+check.
 
 LABEL is the Rex session label (rex session ls), for example advisor or build-task-3.
 LINES and MAX_SECONDS are whole numbers. A session counts as working while its
@@ -57,6 +67,83 @@ print(match.get("session_id") or "")
   echo "$id"
 }
 
+# Prints the ID of the block to use, or says why there is none and exits 1. Rex would
+# take the focused block, where a shell in another tab would run the text as a command.
+choose_block() {
+  python3 -c '
+import json, shlex, subprocess, sys
+
+sid, label, command, text = sys.argv[1:]
+SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login")
+
+def rex(*args):
+    """What a rex command prints, as JSON. A failed one raises CalledProcessError."""
+    return json.loads(subprocess.run(["rex", *args], stdout=subprocess.PIPE, check=True).stdout)
+
+def terminal_blocks():
+    try:
+        blocks = rex("block", "ls", "-s", sid, "--json")["blocks"]
+        # Only terminal blocks can say what they run.
+        ids = [b["block_id"] for b in blocks if b["flavor"] == "com.superlogical.terminal.shell"]
+        if all(isinstance(i, str) and i for i in ids):
+            return ids
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        pass
+    sys.exit(f"wf-session: cannot read the blocks of {label} from rex block ls, so nothing was typed")
+
+def in_front(block):
+    """The program in front in a block, by the rule Rex names a process with."""
+    try:
+        front = rex("block", "call", "-s", sid, "-b", block, "process")["foreground"]
+        name = (front.get("script") or front.get("argv0") or front.get("name")).split("/")[-1]
+        if name:
+            return name
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed. Choose the block where Claude is running with -b BLOCK; rex block ls -s {label} lists them.")
+
+def starts_claude(text):
+    # As shlex.split does, but with ; & | and a new line as words of their own: outside
+    # quotes, each one ends a command, and the shell would run what comes after it too.
+    # So does a carriage return, which a terminal takes as Enter.
+    ends = ";&|\n\r"
+    lexer = shlex.shlex(text.rstrip(), posix=True, punctuation_chars=ends)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t", True, ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return False
+    if any(word and not word.strip(ends) for word in words):
+        return False
+    starts = [0]
+    if words[1:2] in (["exec"], ["x"]):  # a launcher, such as mise exec
+        starts.append(2)
+        if "--" in words[2:]:
+            starts.append(words.index("--", 2) + 1)
+    return any(
+        words[at].split("/")[-1] in ("claude", "claude-kit") and "--agent" in words[at + 1:]
+        for at in starts if at < len(words)
+    )
+
+blocks = terminal_blocks()
+if not blocks:
+    sys.exit(f"wf-session: {label} has no terminal block, so Claude is not running there and nothing was typed")
+if len(blocks) == 1:
+    # A start command goes in without asking Rex what runs there: every role starts this way.
+    if command == "send" and not starts_claude(text) and in_front(blocks[0]).lstrip("-") in SHELLS:
+        sys.exit(f"wf-session: a shell is in front in {label}, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b {blocks[0]} send {label} TEXT")
+    print(blocks[0])
+    sys.exit()
+programs = {block: in_front(block) for block in blocks}
+claudes = [block for block in blocks if programs[block] == "claude"]
+if len(claudes) != 1:
+    problem = f"more than one block in {label} runs Claude" if claudes else f"no block in {label} runs Claude"
+    listed = "".join("\n  {}  {}".format(block, name.lstrip("-")) for block, name in programs.items())
+    sys.exit(f"wf-session: {problem}, so nothing was typed and no screen was read. Choose one with -b BLOCK:{listed}")
+print(claudes[0])
+' "$sid" "$label" "$cmd" "${3:-}"
+}
+
 block=()
 case "${1:-}" in
   -b|--block)
@@ -81,13 +168,14 @@ esac
 # Looked up here, not inside a function in a pipeline: an exit there would end
 # only that subshell, and an unknown session would read as idle.
 sid=$(session_id "$label")
+# Chosen once, so a tab opened while this runs cannot take over.
+if (( ${#block[@]} == 0 )); then chosen=$(choose_block "$@"); block=(-b "$chosen"); fi
 
 # Reads the screen into $screen, without blank lines. Called in the main shell,
 # so a failed capture exits instead of looking like an idle, empty screen.
-# ${block[@]+...}: an empty array under set -u fails in bash before 4.4 (macOS ships 3.2).
 read_screen() {
   local out
-  if ! out=$(rex capture -s "$sid" ${block[@]+"${block[@]}"}); then
+  if ! out=$(rex capture -s "$sid" "${block[@]}"); then
     echo "wf-session: rex capture failed for $label" >&2; exit 1
   fi
   screen=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' || true)
@@ -116,13 +204,13 @@ case "$cmd" in
       echo "wf-session: a prompt is open in $label, so nothing was typed: Enter would choose its highlighted answer. Leave the prompt to the owner, and send this again once it is answered. If the screen shows no prompt, ask the owner to send it." >&2; exit 1
     fi
     # --: rex reads flags with pflag, so text starting with - would be taken as flags.
-    rex send -s "$sid" ${block[@]+"${block[@]}"} -- "$3"; sleep 1
+    rex send -s "$sid" "${block[@]}" -- "$3"; sleep 1
     # Checked again, since a prompt can open while the text is typed.
     read_screen
     if prompt_open; then
       echo "wf-session: a prompt opened in $label while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box. If the screen shows no prompt, ask the owner to send it." >&2; exit 1
     fi
-    rex send -s "$sid" ${block[@]+"${block[@]}"} -- $'\r'
+    rex send -s "$sid" "${block[@]}" -- $'\r'
     ;;
   wait|wait-for)
     if [[ "$cmd" == wait-for ]]; then file=$3; max=${4:-3600}; else file=""; max=${3:-3600}; fi

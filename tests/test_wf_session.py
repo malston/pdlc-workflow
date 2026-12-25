@@ -1,7 +1,8 @@
 """Tests for bin/wf-session, with a fake rex on PATH that records its arguments.
 
 The real rex needs the Rex app, so the fake serves a session list and a screen
-from files and logs every call. PATH is the fake's folder plus /usr/bin:/bin,
+from files and logs every call. It also serves the session's blocks, and what
+each one runs, in the shapes Rex 1.0.1 prints. PATH is the fake's folder plus /usr/bin:/bin,
 so on macOS the script runs under the system bash 3.2.
 """
 
@@ -22,11 +23,32 @@ import json, os, sys, time
 from pathlib import Path
 with open(os.environ["FAKE_REX_LOG"], "a") as log:
     log.write(json.dumps([time.time(), *sys.argv[1:]]) + "\\n")
+def block_named():  # the block -b names, else the focused one, as Rex chooses it
+    blocks = json.loads(Path(os.environ["FAKE_REX_BLOCKS"]).read_text())
+    if "-b" in sys.argv:
+        return next((b for b in blocks if b["block_id"] == sys.argv[sys.argv.index("-b") + 1]), {{}})
+    return next((b for b in blocks if b.get("focused")), blocks[0])
 if sys.argv[1:3] == ["session", "ls"]:
     print(Path(os.environ["FAKE_REX_SESSIONS"]).read_text())
+elif sys.argv[1:3] == ["block", "ls"]:
+    text = Path(os.environ["FAKE_REX_BLOCKS"]).read_text()
+    if text.startswith("["):  # else a test's own text, printed as it is
+        private = ("process", "screen", "focused")
+        text = json.dumps({{"blocks": [{{k: v for k, v in b.items() if k not in private}} for b in json.loads(text)]}})
+    print(text)
+    sys.exit(int(os.environ.get("FAKE_REX_BLOCK_LS_EXIT", "0")))
+elif sys.argv[1:3] == ["block", "call"]:
+    process = block_named().get("process") if "-s" in sys.argv and sys.argv[-1] == "process" else None
+    if process is None:
+        print("Error: block target not found", file=sys.stderr)
+        sys.exit(3)
+    print(process if isinstance(process, str) else json.dumps(process))
 elif sys.argv[1] == "capture":
     if "-b" in sys.argv and sys.argv[sys.argv.index("-b") + 1] == "BAD":
         sys.exit("Error: block BAD not found")
+    if "screen" in block_named():
+        sys.stdout.write(block_named()["screen"])
+        sys.exit()
     screens = sorted(Path(os.environ["FAKE_REX_SCREENS"]).iterdir())
     count = Path(os.environ["FAKE_REX_COUNT"])
     n = int(count.read_text()) if count.exists() else 0
@@ -37,6 +59,21 @@ elif sys.argv[1] == "capture":
         Path(os.environ["FAKE_REX_DONE_FILE"]).write_text("PR 7 is open\\n")
     sys.stdout.write(screens[min(n, len(screens) - 1)].read_text(encoding="utf-8"))
 """
+
+TERMINAL = "com.superlogical.terminal.shell"
+CLAUDE = {"name": "claude", "argv0": "claude"}
+ZSH = {"name": "zsh", "path": "/bin/zsh", "argv0": "-zsh"}
+
+
+def block(name, foreground, **more):
+    """A terminal block for the fake rex. `child` is there as a trap: it is login for most real blocks."""
+    process = {"child": {"name": "login", "path": "/usr/bin/login"}, "foreground": foreground}
+    return {"block_id": f"block:{name}", "label": "shell", "flavor": TERMINAL, "placement": "placed", "window_id": f"window:{name}", "process": process, **more}
+
+
+FILES = {"block_id": "block:files", "label": "files", "flavor": "com.superlogical.filesystem", "placement": "placed", "window_id": "window:files"}
+# What every call names in the usual test session, which has one block.
+ONLY = ["-b", "block:only"]
 
 IDLE = "line 1\n\nline 2\n  \nline 3\n> \n\n  ? for shortcuts\n \n"
 BUSY = "line 1\nline 2\n* Working... (esc to interrupt)\n"
@@ -74,12 +111,15 @@ class WfSessionTest(unittest.TestCase):
         self.screens = self.tmp / "screens"
         self.screens.mkdir()
         self.set_screens(IDLE)
+        self.blocks = self.tmp / "blocks.json"
+        self.set_blocks(block("only", CLAUDE))
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.tmp),
             "FAKE_REX_LOG": str(self.log),
             "FAKE_REX_SESSIONS": str(self.sessions),
             "FAKE_REX_SCREENS": str(self.screens),
+            "FAKE_REX_BLOCKS": str(self.blocks),
             "FAKE_REX_COUNT": str(self.tmp / "count"),
         }
 
@@ -89,6 +129,9 @@ class WfSessionTest(unittest.TestCase):
             old.unlink()
         for number, text in enumerate(screens):
             (self.screens / f"{number:03}.txt").write_text(text, encoding="utf-8")
+
+    def set_blocks(self, *blocks):
+        self.blocks.write_text(json.dumps(blocks))
 
     def run_session(self, *args, timeout=60):
         return subprocess.run(
@@ -102,7 +145,11 @@ class WfSessionTest(unittest.TestCase):
         return calls if times else [call[1:] for call in calls]
 
     def calls_except_ls(self):
-        return [call for call in self.rex_calls() if call[:2] != ["session", "ls"]]
+        """The calls that read a screen or type, without the ones that look up the session and its block."""
+        return [call for call in self.rex_calls() if call[0] != "block" and call[:2] != ["session", "ls"]]
+
+    def block_calls(self):
+        return [call for call in self.rex_calls() if call[0] == "block"]
 
     def assert_usage_error(self, result):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -184,7 +231,7 @@ class HelpTest(WfSessionTest):
     def test_the_session_list_may_be_a_bare_list_and_labels_match_exactly(self):
         self.sessions.write_text(json.dumps([{"label": "advisor-old", "session_id": "S0"}, {"label": "advisor", "session_id": "S1"}, {"label": "advisor", "session_id": "S9"}]))
         self.run_session("busy", "advisor")
-        self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S1"]])
+        self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S1", *ONLY]])
         self.assertIn("no Rex session labelled advis", self.run_session("busy", "advis").stderr)
 
     def test_a_session_without_an_id_is_unknown(self):
@@ -238,7 +285,7 @@ class CommandTest(WfSessionTest):
         result = self.run_session("send", "build", "ok")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, "wf-session: a prompt opened in build while this was being typed, so Enter was not pressed. Leave the prompt to the owner. Once it is answered, read the screen before you send again: the text may still be in the input box. If the screen shows no prompt, ask the owner to send it.\n")
-        self.assertEqual(self.sends(), [["send", "-s", "S2", "--", "ok"]])
+        self.assertEqual(self.sends(), [["send", "-s", "S2", *ONLY, "--", "ok"]])
 
     def test_send_reads_the_block_it_types_into(self):
         self.run_session("-b", "B7", "send", "build", "hi")
@@ -281,7 +328,7 @@ class CommandTest(WfSessionTest):
     def test_send_types_the_text_then_presses_enter(self):
         result = self.run_session("send", "build", "do the task")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.sends(), [["send", "-s", "S2", "--", "do the task"], ["send", "-s", "S2", "--", "\r"]])
+        self.assertEqual(self.sends(), [["send", "-s", "S2", *ONLY, "--", "do the task"], ["send", "-s", "S2", *ONLY, "--", "\r"]])
 
     def test_send_passes_the_block_to_both_calls(self):
         for flag in ("-b", "--block"):
@@ -301,7 +348,7 @@ class CommandTest(WfSessionTest):
             with self.subTest(text=text):
                 self.log.unlink(missing_ok=True)
                 self.run_session("send", "build", text)
-                self.assertEqual(self.sends()[0], ["send", "-s", "S2", "--", text])
+                self.assertEqual(self.sends()[0], ["send", "-s", "S2", *ONLY, "--", text])
 
     def test_send_pauses_a_second_before_pressing_enter(self):
         self.run_session("send", "build", "hi")
@@ -312,7 +359,7 @@ class CommandTest(WfSessionTest):
         result = self.run_session("tail", "advisor", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "> \n  ? for shortcuts\n")
-        self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S1"]])
+        self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S1", *ONLY]])
 
     def test_tail_defaults_to_40_lines(self):
         self.set_screens("".join(f"line {n}\n" for n in range(60)))
@@ -471,6 +518,300 @@ class WaitForTest(WfSessionTest):
         result = self.run_session("wait-for", "advisor", "t.done", "60")
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("t.done", result.stderr)
+
+
+# Each command with the arguments it needs. t.done exists where these are used.
+EACH_COMMAND = (("tail", "build"), ("busy", "build"), ("send", "build", "hi"), ("wait", "build", "60"), ("wait-for", "build", "t.done", "60"))
+
+
+class ChooseBlockTest(WfSessionTest):
+    """Rex's default is the focused block, which can be a shell: text typed there runs as a command."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "t.done").write_text("done\n")
+
+    def test_every_command_uses_the_block_that_runs_claude(self):
+        shell = block("zsh", ZSH, focused=True, screen="shell screen\n")
+        claude = block("claude", CLAUDE, screen="claude screen\n")
+        self.env["REX_BLOCK"] = "block:zsh"
+        for blocks in ((shell, claude), (claude, shell), (FILES, shell, claude)):
+            self.set_blocks(*blocks)
+            # The waits take 5 seconds each, so they run with one order only.
+            for args in EACH_COMMAND if blocks[0] is shell else EACH_COMMAND[:3]:
+                with self.subTest(args=args, blocks=[b["block_id"] for b in blocks]):
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stderr), (1 if args[0] == "busy" else 0, ""))
+                    self.assertGreaterEqual(len(self.calls_except_ls()), 1)
+                    for call in self.calls_except_ls():
+                        self.assertEqual(call[1:5], ["-s", "S2", "-b", "block:claude"])
+                    if args[0] not in ("busy", "send"):
+                        self.assertEqual(result.stdout.splitlines()[-1], "claude screen")
+
+    def test_no_block_or_more_than_one_running_claude_is_refused_with_a_list(self):
+        vim = {"name": "vim", "argv0": "vim"}
+        for blocks, message in (
+            ((block("a", ZSH), block("b", vim)), "no block in build runs Claude, so nothing was typed and no screen was read. Choose one with -b BLOCK:\n  block:a  zsh\n  block:b  vim\n"),
+            ((block("a", CLAUDE), block("b", ZSH), block("c", CLAUDE)), "more than one block in build runs Claude, so nothing was typed and no screen was read. Choose one with -b BLOCK:\n  block:a  claude\n  block:b  zsh\n  block:c  claude\n"),
+        ):
+            self.set_blocks(*blocks)
+            # busy too: its exit 1 also means idle, so the message has to be there.
+            for args in EACH_COMMAND:
+                with self.subTest(args=args, message=message):
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: " + message))
+                    self.assertEqual(self.calls_except_ls(), [])
+
+    def test_a_start_command_is_not_typed_when_two_shells_could_take_it(self):
+        self.set_blocks(block("a", ZSH), block("b", ZSH))
+        result = self.run_session("send", "build", "claude-kit addy --agent pdlc:builder")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no block in build runs Claude", result.stderr)
+        self.assertEqual(self.calls_except_ls(), [])
+
+    def test_a_block_picked_by_hand_is_used_whatever_runs_there(self):
+        self.set_blocks(block("a", ZSH), block("b", ZSH))
+        result = self.run_session("-b", "block:b", "send", "build", "make test")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual({tuple(call[3:5]) for call in self.calls_except_ls()}, {("-b", "block:b")})
+        self.assertEqual(self.block_calls(), [])
+
+    def test_a_block_of_another_kind_does_not_count(self):
+        # It has no process method, so asking what it runs would be an error.
+        for blocks in ((FILES, block("only", ZSH)), (block("only", ZSH), FILES)):
+            with self.subTest(blocks=[b["block_id"] for b in blocks]):
+                self.set_blocks(*blocks)
+                self.log.unlink(missing_ok=True)
+                result = self.run_session("tail", "build", "1")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "  ? for shortcuts\n", ""))
+                self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S2", *ONLY]])
+
+    def test_a_session_with_no_terminal_block_is_an_error(self):
+        for blocks in ((), (FILES,)):
+            self.set_blocks(*blocks)
+            for args in EACH_COMMAND:
+                with self.subTest(args=args, blocks=len(blocks)):
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: build has no terminal block, so Claude is not running there and nothing was typed\n"))
+        self.assertEqual(self.calls_except_ls(), [])
+
+    def test_the_block_is_chosen_once_and_named_in_every_call(self):
+        # A tab opened during a wait, or between the text and Enter, would else take over.
+        for args in (("send", "build", "hi"), ("wait", "build", "60")):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_session(*args).returncode, 0)
+                self.assertEqual([call for call in self.block_calls() if call[1] == "ls"], [["block", "ls", "-s", "S2", "--json"]])
+                self.assertGreaterEqual(len(self.calls_except_ls()), 3)
+                for call in self.calls_except_ls():
+                    self.assertEqual(call[1:5], ["-s", "S2", *ONLY])
+
+    def test_blocks_that_cannot_be_listed_are_an_error(self):
+        no_id = {k: v for k, v in FILES.items() if k != "block_id"} | {"flavor": TERMINAL}
+        for text in ("Error: cannot connect", "", "3", '{"blocks": null}', '{"blocks": ["a"]}', '{"blocks": [{"block_id": "block:a"}]}', json.dumps({"blocks": [no_id]}), json.dumps({"blocks": [no_id | {"block_id": None}]}), json.dumps({"blocks": [no_id | {"block_id": ""}]}), json.dumps({"blocks": [no_id | {"block_id": 7}]})):
+            self.blocks.write_text(text)
+            for args in EACH_COMMAND:
+                with self.subTest(text=text, args=args):
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: cannot read the blocks of build from rex block ls, so nothing was typed\n"))
+        self.assertEqual(self.calls_except_ls(), [])
+
+    def test_a_failed_block_list_is_an_error_even_when_it_printed_one(self):
+        self.env["FAKE_REX_BLOCK_LS_EXIT"] = "1"
+        for args in EACH_COMMAND:
+            with self.subTest(args=args):
+                result = self.run_session(*args)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: cannot read the blocks of build from rex block ls, so nothing was typed\n"))
+        self.assertEqual(self.calls_except_ls(), [])
+
+    def test_a_block_that_cannot_be_read_is_an_error_though_another_runs_claude(self):
+        # The unread one could run Claude too.
+        unreadable = "wf-session: Rex cannot say what block:x in build runs, so nothing was typed. Choose the block where Claude is running with -b BLOCK; rex block ls -s build lists them.\n"
+        for process, message in (
+            (None, "Error: block target not found\n" + unreadable),
+            ("not JSON", unreadable),
+            ("3", unreadable),
+            ({"child": {"name": "claude"}}, unreadable),
+            ({"foreground": None}, unreadable),
+            ({"foreground": {}}, unreadable),
+            ({"foreground": {"pid": 7, "name": ""}}, unreadable),
+            ({"foreground": {"name": 7}}, unreadable),
+        ):
+            unread = block("x", None, process=process)
+            for blocks in ((unread, block("claude", CLAUDE)), (block("claude", CLAUDE), unread)):
+                with self.subTest(process=process, first=blocks[0]["block_id"]):
+                    self.set_blocks(*blocks)
+                    result = self.run_session("send", "build", "hi")
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", message))
+        self.assertEqual(self.calls_except_ls(), [])
+
+    def test_a_program_is_named_the_way_rex_names_it(self):
+        # The first of script, argv0 and name that is there, by the last part of its path.
+        for foreground, name in (
+            ({"script": "/opt/bin/claude", "argv0": "node", "name": "node"}, "claude"),
+            ({"script": "/opt/bin/run.js", "argv0": "claude", "name": "claude"}, "run.js"),
+            ({"argv0": "/opt/bin/claude", "name": "node"}, "claude"),
+            ({"argv0": "vim", "name": "claude"}, "vim"),
+            ({"script": "", "argv0": "", "name": "claude"}, "claude"),
+            ({"argv0": "claude-kit", "name": "bash"}, "claude-kit"),
+        ):
+            with self.subTest(foreground=foreground):
+                self.set_blocks(block("a", foreground), block("b", ZSH))
+                result = self.run_session("tail", "build")
+                if name == "claude":
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                else:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"\n  block:a  {name}\n", result.stderr)
+
+    def test_a_prompt_open_in_claudes_block_stops_send_while_a_shell_is_focused(self):
+        self.set_blocks(block("zsh", ZSH, focused=True, screen="$ \n"), block("claude", CLAUDE, screen=PROMPTS["merge"]))
+        result = self.run_session("send", "build", "ok")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a prompt is open in build", result.stderr)
+        self.assertEqual([call[0] for call in self.calls_except_ls()], ["capture"])
+
+    def test_the_help_says_how_the_block_is_chosen(self):
+        text = " ".join(self.run_session("--help").stdout.split())
+        self.assertIn("without it, wf-session uses the session's only terminal block, or, if it has more, the one where Claude is running, whatever block is focused or REX_BLOCK names", text)
+        self.assertIn("If it has more than one, and none of them or more than one runs Claude, wf-session types nothing, lists the blocks and exits 1.", text)
+
+
+STARTS_CLAUDE = (
+    "claude-kit addy --agent pdlc:advisor --effort high -n acme-advisor",
+    "claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
+    "claude --agent pdlc:coordinator --effort high -n acme-coordinator",
+    "mise exec -- claude-kit addy --agent pdlc:builder",
+    "/Users/someone/.local/bin/mise exec -- claude --agent pdlc:advisor",
+    "mise exec python@3.14 -- claude-kit addy --agent pdlc:builder",
+    "asdf exec claude-kit addy --agent pdlc:builder",
+    "mise x -- /opt/bin/claude --agent pdlc:builder",
+    "asdf exec claude --agent pdlc:builder -- go",
+    "claude-kit addy --agent pdlc:builder 'first line\nsecond; line & more | and more'",
+    'claude-kit addy --agent pdlc:builder "first line\nsecond; line & more"',
+    "claude --agent pdlc:advisor 'first line\rsecond'",
+    "claude\t--agent\tpdlc:advisor",
+    "claude --agent pdlc:advisor ''",
+    "claude -n acme#1 --agent pdlc:advisor",
+)
+DOES_NOT_START_CLAUDE = (
+    "Restart the builder with claude-kit addy --agent pdlc:builder",
+    "Use mise exec -- claude-kit addy --agent pdlc:builder",
+    "Restart claude-kit addy --agent pdlc:builder",
+    "claude-kit addy --agent pdlc:builder didn't start",
+    "claude quit in the other tab, look at it",
+    "claude-kit addy 'ask it about --agent'",
+    "mise exec -- npm test",
+    "python3 --version",
+    "mise exec -- npm test -- claude --agent x",
+    "mise exec",
+    "mise exec --",
+    "mise run -- claude --agent x",
+    "mise exec --agent x -- claude",
+    "--agent claude",
+    "claude-kits --agent x",
+    "claude --agent:x",
+    " ",
+    # Several commands: a shell would run each one.
+    "claude quit; touch RAN1; restart it with --agent x",
+    "claude quit\ntouch RAN1\nrestart it with --agent x",
+    "claude quit\rtouch RAN1\rrestart it with --agent x",
+    "claude --agent x\nrm y",
+    "claude --agent x;rm y",
+    "claude --agent x && rm y",
+    "claude --agent x & rm y",
+    "claude --agent x | sh",
+    "claude --agent x&rm y",
+    "claude --agent x|sh",
+    "mise exec -- claude --agent x; rm y",
+)
+
+
+class ShellInFrontTest(WfSessionTest):
+    """A session with one block: Claude may have quit and left its shell in front, or not have started yet."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_blocks(block("only", ZSH))
+
+    def typed(self):
+        return [call[-1] for call in self.calls_except_ls() if call[0] == "send"]
+
+    def test_a_command_that_starts_claude_is_typed(self):
+        # The coordinators start every role this way, so Rex is not even asked what runs there.
+        for process in ({"foreground": ZSH}, None):
+            self.set_blocks(block("only", None, process=process))
+            for command in STARTS_CLAUDE:
+                for text in (command, command + " 'Read a.txt and do it. Whenever you stop, say so.'"):
+                    with self.subTest(text=text, process=process):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_session("send", "build", text)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(self.typed(), [text, "\r"])
+                        self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_a_start_command_may_end_with_a_new_line(self):
+        self.assertEqual(self.run_session("send", "build", "claude --agent pdlc:advisor\n").returncode, 0)
+        self.assertEqual(self.typed(), ["claude --agent pdlc:advisor\n", "\r"])
+
+    def test_any_other_text_is_refused_and_the_block_in_the_message_takes_it(self):
+        for text in DOES_NOT_START_CLAUDE:
+            with self.subTest(text=text):
+                self.log.unlink(missing_ok=True)
+                result = self.run_session("send", "build", text)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertEqual(result.stderr, "wf-session: a shell is in front in build, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b block:only send build TEXT\n")
+                self.assertEqual(self.calls_except_ls(), [])
+        result = self.run_session("-b", "block:only", "send", "build", "python3 --version")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.typed(), ["python3 --version", "\r"])
+
+    def test_every_shell_is_known(self):
+        for name in ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login"):
+            for foreground in ({"name": name}, {"name": "x", "argv0": f"-{name}"}, {"name": "x", "argv0": f"/bin/{name}"}):
+                with self.subTest(foreground=foreground):
+                    self.set_blocks(block("only", foreground))
+                    result = self.run_session("send", "build", "hi")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("a shell is in front in build", result.stderr)
+
+    def test_send_types_when_claude_or_another_program_is_in_front(self):
+        # By Rex's rule a script's own name wins over its shell's. Rex 1.0.1 sets script for
+        # a Python program, but not for a bash script, which it reports as bash.
+        for foreground in (CLAUDE, {"name": "vim", "argv0": "vim"}, {"script": "/opt/deploy.sh", "argv0": "/bin/bash", "name": "bash"}):
+            with self.subTest(foreground=foreground):
+                self.log.unlink(missing_ok=True)
+                self.set_blocks(block("only", foreground))
+                result = self.run_session("send", "build", "hi")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(self.typed(), ["hi", "\r"])
+
+    def test_send_is_an_error_when_rex_cannot_say_what_is_in_front(self):
+        for process in (None, {"foreground": None}):
+            with self.subTest(process=process):
+                self.set_blocks(block("only", None, process=process))
+                result = self.run_session("send", "build", "hi")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Rex cannot say what block:only in build runs", result.stderr)
+                self.assertNotIn("Claude is not running", result.stderr)
+                self.assertEqual(self.calls_except_ls(), [])
+
+    def test_the_other_commands_do_not_ask_what_runs_there(self):
+        (self.tmp / "t.done").write_text("done\n")
+        self.set_blocks(block("only", None, process=None))
+        for args in EACH_COMMAND:
+            if args[0] != "send":
+                with self.subTest(args=args):
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_session(*args)
+                    self.assertEqual((result.returncode, result.stderr), (1 if args[0] == "busy" else 0, ""))
+                    self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_the_help_says_what_send_types_at_a_shell(self):
+        text = " ".join(self.run_session("--help").stdout.split())
+        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
 
 
 if __name__ == "__main__":
