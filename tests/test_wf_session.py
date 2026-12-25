@@ -610,7 +610,7 @@ class ChooseBlockTest(WfSessionTest):
 
     def test_blocks_that_cannot_be_listed_are_an_error(self):
         no_id = {k: v for k, v in FILES.items() if k != "block_id"} | {"flavor": TERMINAL}
-        for text in ("Error: cannot connect", "", "3", '{"blocks": null}', '{"blocks": ["a"]}', '{"blocks": [{"block_id": "block:a"}]}', json.dumps({"blocks": [no_id]}), json.dumps({"blocks": [no_id | {"block_id": None}]}), json.dumps({"blocks": [no_id | {"block_id": ""}]})):
+        for text in ("Error: cannot connect", "", "3", '{"blocks": null}', '{"blocks": ["a"]}', '{"blocks": [{"block_id": "block:a"}]}', json.dumps({"blocks": [no_id]}), json.dumps({"blocks": [no_id | {"block_id": None}]}), json.dumps({"blocks": [no_id | {"block_id": ""}]}), json.dumps({"blocks": [no_id | {"block_id": 7}]})):
             self.blocks.write_text(text)
             for args in EACH_COMMAND:
                 with self.subTest(text=text, args=args):
@@ -702,6 +702,7 @@ DOES_NOT_START_CLAUDE = (
     "mise exec",
     "mise exec --",
     "mise run -- claude --agent x",
+    "mise exec --agent x -- claude",
     "--agent claude",
     "claude-kits --agent x",
     " ",
@@ -753,7 +754,8 @@ class ShellInFrontTest(WfSessionTest):
                     self.assertIn("a shell is in front in build", result.stderr)
 
     def test_send_types_when_claude_or_another_program_is_in_front(self):
-        # A shell that runs a script is not at its prompt.
+        # By Rex's rule a script's own name wins over its shell's. Rex 1.0.1 sets script for
+        # a Python program, but not for a bash script, which it reports as bash.
         for foreground in (CLAUDE, {"name": "vim", "argv0": "vim"}, {"script": "/opt/deploy.sh", "argv0": "/bin/bash", "name": "bash"}):
             with self.subTest(foreground=foreground):
                 self.log.unlink(missing_ok=True)
