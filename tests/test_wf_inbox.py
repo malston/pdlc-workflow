@@ -393,6 +393,16 @@ class ProjectTest(WfInboxTest):
         self.assertIn("Unregistered work", report)
         self.assert_not_read(report, "delta-coordinator", "open_screens")
 
+    def test_a_label_counts_beside_the_project_of_the_folder(self):
+        self.add_session("notes-coordinator", self.folder("acme"))
+        self.add_issue("hub-1", labels=("human", "notes"))
+        self.add_issue("hub-2", labels=("human", "acme"))
+        lines = [line for line in self.report().splitlines() if line.startswith("issue: ")]
+        self.assertEqual([line.split("  ")[-1] for line in lines], ["open session: notes-coordinator"] * 2)
+        for name in ("notes", "acme"):
+            with self.subTest(name=name):
+                self.assertIn("state: idle", self.session(self.report(name), "notes-coordinator"))
+
     def test_an_unknown_name_says_so_and_lists_the_projects(self):
         self.assertIn("Nothing here is called nope: no profile, open session or issue label. Projects with a profile: acme, beta.", self.notes(self.report("nope")))
 

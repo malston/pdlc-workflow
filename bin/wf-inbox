@@ -342,7 +342,7 @@ class Rules:
         session.folder = folder
         session.projects = self.find_projects(session, places)
         if session.projects:
-            session.names = set().union(*(p.names for p in session.projects))
+            session.names = session.names.union(*(p.names for p in session.projects))
         else:
             session.names.add(places[-1].name)
         if self.no_screens:
