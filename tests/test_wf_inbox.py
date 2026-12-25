@@ -584,12 +584,61 @@ class WhichScreensTest(WfInboxTest):
                 report = self.assert_closed("x", "no profile covers its folder, and open_screens does not list it")
                 self.assertIn(f"folder: {self.code / name}", self.session(report, "x"))
 
-    def test_a_folder_that_is_gone_is_judged_by_its_path(self):
-        self.add_session("in", self.code / "acme" / "gone")
+    def test_a_folder_that_is_gone_is_not_read(self):
+        # It may have been a worktree of a repo on the closed list, or of a protected one.
+        self.set_inbox(open_screens=[str(self.code)])
+        self.add_session("in", self.acme / "gone")
         self.add_session("out", self.code / "gone")
         report = self.report()
-        self.assertIn("state: idle", self.session(report, "in"))
-        self.assert_not_read(report, "out")
+        for name in ("in", "out"):
+            self.assert_not_read(report, name, "its folder is gone, so wf-inbox cannot tell which repo it belonged to")
+        self.assertIn("project: acme", self.session(report, "in"))
+        self.assertEqual(self.captures(), [])
+
+    def test_a_worktree_git_cannot_place_is_not_read(self):
+        notes = self.folder("notes")
+        tree = self.add_worktree(notes, "notes-build-7")
+        self.set_inbox(open_screens=[str(self.code)], closed=[str(notes)])
+        self.add_session("x", self.folder("notes-build-7/src"))
+        self.assert_closed("x", "closed list")
+        git = self.bin / "git"
+        for name, breaks in (
+            ("git fails", lambda: (git.write_text("#!/bin/sh\nexit 128\n"), git.chmod(0o755))),
+            ("git fails once", lambda: git.write_text(f'#!/bin/sh\n[ -e {self.tmp}/again ] && exec {shutil.which("git")} "$@"\n: > {self.tmp}/again\nexit 1\n')),
+            ("the repo is gone", lambda: (git.unlink(), notes.rename(self.code / "moved"))),
+        ):
+            with self.subTest(name=name):
+                breaks()
+                self.assert_closed("x", "git cannot tell which repo its folder belongs to")
+        self.git(self.acme, "init", "-q")
+        self.env["GIT_DIR"] = str(self.acme / ".git")  # would answer for another repo
+        self.assert_closed("x", "git cannot tell which repo its folder belongs to")
+        self.assertTrue((tree / ".git").exists())
+
+    def test_without_git_no_screen_is_read(self):
+        self.set_inbox(open_screens=[str(self.code)])
+        self.add_session("x", self.add_worktree(self.folder("notes"), "notes-build-7"))
+        self.add_session("y", self.folder("plain"))
+        for name in ("bash", "dirname", "python3", "cat", "sed", "grep", "tail", "head", "tr", "sleep"):  # wf-session needs these
+            if found := shutil.which(name, path="/usr/bin:/bin"):
+                (self.bin / name).symlink_to(found)
+        self.env["PATH"] = str(self.bin)
+        report = self.report()
+        for name in ("x", "y"):
+            self.assert_not_read(report, name, "git is not on PATH, so wf-inbox cannot tell which repo its folder belongs to")
+        self.assertEqual(self.captures(), [])
+
+    def test_a_folder_in_no_repo_or_in_a_bare_repos_worktree_is_read(self):
+        # Neither has a main checkout that could be on the closed list.
+        self.set_inbox(open_screens=[str(self.code)])
+        self.add_session("plain", self.folder("plain"))
+        repo = self.folder("seed")
+        self.git(repo, "init", "-q")
+        self.git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        self.git(self.code, "clone", "-q", "--bare", str(repo), "store.git")
+        self.git(self.code / "store.git", "worktree", "add", "-q", "--detach", str(self.code / "from-bare"))
+        self.add_session("bare", self.code / "from-bare")
+        self.assert_read("plain", "bare")
 
     def test_a_link_counts_as_the_folder_it_leads_to(self):
         self.folder("private")
@@ -645,21 +694,11 @@ class WhichScreensTest(WfInboxTest):
         self.set_inbox(open_screens=[other])
         self.add_session("n", notes)
         self.add_session("deep", self.folder("notes/deep"))
-        self.add_session("gone", notes / "gone")
         if os.path.exists(other):
-            self.assert_read("n", "deep", "gone")
+            self.assert_read("n", "deep")
         else:
-            for name in ("n", "deep", "gone"):
+            for name in ("n", "deep"):
                 self.assert_closed(name)
-
-    def test_a_folder_on_the_list_that_is_gone_covers_only_paths_written_like_it(self):
-        # With no folder left on the disk, nothing shows that another case means the same one.
-        self.set_inbox(open_screens=[str(self.code / "gone")])
-        self.add_session("same", self.code / "gone" / "deep")
-        self.add_session("other", self.code / "GONE" / "deep")
-        report = self.report()
-        self.assertIn("state: idle", self.session(report, "same"))
-        self.assert_not_read(report, "other", "open_screens does not list it")
 
     def test_git_variables_for_another_repo_are_ignored(self):
         self.git(self.acme, "init", "-q")

@@ -21,6 +21,7 @@ import argparse  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+import shutil  # noqa: E402
 import signal  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
@@ -43,6 +44,7 @@ PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STATES = {"prompt": "stopped at a prompt", "idle": "idle", "busy": "working"}
 # Seconds to wait for one answer. A Bash call ends after 120 by default.
 REX_TIMEOUT = 8
+GIT_TIMEOUT = 8
 BEADS_TIMEOUT = 15
 # Claude Code gives a session about 30,000 characters of a command's output and
 # saves the rest to a file, which the agent cannot open. So the report uses the
@@ -103,7 +105,8 @@ def quoted(text):
 def run(command, timeout, words=False):
     """What a program prints. Raises Unread, with the program's own words only if they are asked for."""
     name = os.path.basename(command[0])
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    # GIT_DIR and friends would make git describe some other repo.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"PYTHONDONTWRITEBYTECODE": "1"}
     try:
         # In a session of its own, so a program it started stops with it. In /, so
         # python3 in wf-session finds no module in the caller's folder.
@@ -155,6 +158,25 @@ def within(folder, top, any_case=False):
         except OSError:  # one of them is gone
             pass
     return False
+
+
+def lost_repo(folder):
+    """Why wf-inbox cannot tell which repo a folder with no known main checkout belongs to.
+
+    "" if it is in no repo, or in one that has no main checkout, such as a bare one.
+    """
+    if not os.path.isdir(folder):
+        return "its folder is gone, so wf-inbox cannot tell which repo it belonged to"
+    if shutil.which("git") is None:
+        return "git is not on PATH, so wf-inbox cannot tell which repo its folder belongs to"
+    if not any(os.path.lexists(parent / ".git") for parent in (folder, *folder.parents)):
+        return ""
+    try:
+        common = run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_TIMEOUT)
+    except Unread:
+        common = ".git"
+    # A main checkout after all means that git failed the first time.
+    return "git cannot tell which repo its folder belongs to" if Path(common.strip()).name == ".git" else ""
 
 
 @dataclass(frozen=True)
@@ -289,6 +311,7 @@ class Rules:
         if main and self.protects(main):
             session.unread = "it is in a protected folder"
             return
+        lost = "" if main else lost_repo(folder)
         places = [folder, main] if main else [folder]
         session.folder = folder
         session.projects = self.find_projects(session, places)
@@ -302,6 +325,8 @@ class Rules:
             within(place, top, any_case=True) for place in places for top in self.settings.closed_folders
         ):
             session.unread = "it is on the closed list in inbox.toml"
+        elif lost:  # the repo could be on the closed list, or a protected one
+            session.unread = lost
         elif not session.projects and not any(within(place, top) for place in places for top in self.settings.open_screens):
             session.unread = "no profile covers its folder, and open_screens does not list it"
 
