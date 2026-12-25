@@ -692,6 +692,7 @@ STARTS_CLAUDE = (
     "claude-kit addy --agent pdlc:builder 'first line\nsecond; line & more | and more'",
     'claude-kit addy --agent pdlc:builder "first line\nsecond; line & more"',
     "claude --agent pdlc:advisor 'first line\rsecond'",
+    "claude\t--agent\tpdlc:advisor",
     "claude --agent pdlc:advisor ''",
     "claude -n acme#1 --agent pdlc:advisor",
 )
