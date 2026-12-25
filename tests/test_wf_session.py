@@ -38,7 +38,7 @@ elif sys.argv[1:3] == ["block", "ls"]:
     print(text)
     sys.exit(int(os.environ.get("FAKE_REX_BLOCK_LS_EXIT", "0")))
 elif sys.argv[1:3] == ["block", "call"]:
-    process = block_named().get("process") if "-s" in sys.argv else None
+    process = block_named().get("process") if "-s" in sys.argv and sys.argv[-1] == "process" else None
     if process is None:
         print("Error: block target not found", file=sys.stderr)
         sys.exit(3)
@@ -623,14 +623,14 @@ class ChooseBlockTest(WfSessionTest):
         for args in EACH_COMMAND:
             with self.subTest(args=args):
                 result = self.run_session(*args)
-                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: rex block ls failed for build, so nothing was typed\n"))
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-session: cannot read the blocks of build from rex block ls, so nothing was typed\n"))
         self.assertEqual(self.calls_except_ls(), [])
 
     def test_a_block_that_cannot_be_read_is_an_error_though_another_runs_claude(self):
         # The unread one could run Claude too.
-        unreadable = "wf-session: Rex cannot say what block:x in build runs, so nothing was typed\n"
+        unreadable = "wf-session: Rex cannot say what block:x in build runs, so nothing was typed. Choose the block where Claude is running with -b BLOCK; rex block ls -s build lists them.\n"
         for process, message in (
-            (None, "Error: block target not found\nwf-session: rex block call failed for build, so nothing was typed\n"),
+            (None, "Error: block target not found\n" + unreadable),
             ("not JSON", unreadable),
             ("3", unreadable),
             ({"child": {"name": "claude"}}, unreadable),
@@ -676,7 +676,7 @@ class ChooseBlockTest(WfSessionTest):
     def test_the_help_says_how_the_block_is_chosen(self):
         text = " ".join(self.run_session("--help").stdout.split())
         self.assertIn("without it, wf-session uses the session's only terminal block, or, if it has more, the one where Claude is running, whatever block is focused or REX_BLOCK names", text)
-        self.assertIn("If no block runs Claude there, or more than one does, it types nothing, lists the blocks and exits 1.", text)
+        self.assertIn("If it has more than one, and none of them or more than one runs Claude, wf-session types nothing, lists the blocks and exits 1.", text)
 
 
 STARTS_CLAUDE = (
@@ -696,6 +696,7 @@ STARTS_CLAUDE = (
 DOES_NOT_START_CLAUDE = (
     "Restart the builder with claude-kit addy --agent pdlc:builder",
     "Use mise exec -- claude-kit addy --agent pdlc:builder",
+    "Restart claude-kit addy --agent pdlc:builder",
     "claude-kit addy --agent pdlc:builder didn't start",
     "claude quit in the other tab, look at it",
     "claude-kit addy 'ask it about --agent'",
@@ -761,7 +762,7 @@ class ShellInFrontTest(WfSessionTest):
         self.assertEqual(self.typed(), ["python3 --version", "\r"])
 
     def test_every_shell_is_known(self):
-        for name in ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login"):
+        for name in ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login"):
             for foreground in ({"name": name}, {"name": "x", "argv0": f"-{name}"}, {"name": "x", "argv0": f"/bin/{name}"}):
                 with self.subTest(foreground=foreground):
                     self.set_blocks(block("only", foreground))
@@ -781,15 +782,12 @@ class ShellInFrontTest(WfSessionTest):
                 self.assertEqual(self.typed(), ["hi", "\r"])
 
     def test_send_is_an_error_when_rex_cannot_say_what_is_in_front(self):
-        for process, message in (
-            (None, "rex block call failed for build"),
-            ({"foreground": None}, "Rex cannot say what block:only in build runs"),
-        ):
+        for process in (None, {"foreground": None}):
             with self.subTest(process=process):
                 self.set_blocks(block("only", None, process=process))
                 result = self.run_session("send", "build", "hi")
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(message, result.stderr)
+                self.assertIn("Rex cannot say what block:only in build runs", result.stderr)
                 self.assertNotIn("Claude is not running", result.stderr)
                 self.assertEqual(self.calls_except_ls(), [])
 

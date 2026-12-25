@@ -21,8 +21,9 @@ Option, before the command:
                             terminal block, or, if it has more, the one where Claude
                             is running, whatever block is focused or REX_BLOCK names
 
-If no block runs Claude there, or more than one does, it types nothing, lists the
-blocks and exits 1. BLOCK is an ID from that list or from rex block ls.
+If it has more than one, and none of them or more than one runs Claude, wf-session
+types nothing, lists the blocks and exits 1. BLOCK is an ID from that list or from
+rex block ls.
 
 In a session with one terminal block and a shell in front, Claude is not running,
 so send types only a single command that starts it: claude or claude-kit with
@@ -73,35 +74,33 @@ choose_block() {
 import json, shlex, subprocess, sys
 
 sid, label, command, text = sys.argv[1:]
-SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login")
+SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login")
 
 def rex(*args):
-    result = subprocess.run(["rex", *args], stdout=subprocess.PIPE)
-    if result.returncode:
-        sys.exit("wf-session: rex {} {} failed for {}, so nothing was typed".format(*args[:2], label))
-    return result.stdout
+    """What a rex command prints, as JSON. A failed one raises CalledProcessError."""
+    return json.loads(subprocess.run(["rex", *args], stdout=subprocess.PIPE, check=True).stdout)
 
 def terminal_blocks():
     try:
-        blocks = json.loads(rex("block", "ls", "-s", sid, "--json"))["blocks"]
+        blocks = rex("block", "ls", "-s", sid, "--json")["blocks"]
         # Only terminal blocks can say what they run.
         ids = [b["block_id"] for b in blocks if b["flavor"] == "com.superlogical.terminal.shell"]
         if all(isinstance(i, str) and i for i in ids):
             return ids
-    except (ValueError, KeyError, TypeError):
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         pass
     sys.exit(f"wf-session: cannot read the blocks of {label} from rex block ls, so nothing was typed")
 
 def in_front(block):
     """The program in front in a block, by the rule Rex names a process with."""
     try:
-        front = json.loads(rex("block", "call", "-s", sid, "-b", block, "process"))["foreground"]
+        front = rex("block", "call", "-s", sid, "-b", block, "process")["foreground"]
         name = (front.get("script") or front.get("argv0") or front.get("name")).split("/")[-1]
         if name:
             return name
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed")
+    sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed. Choose the block where Claude is running with -b BLOCK; rex block ls -s {label} lists them.")
 
 def starts_claude(text):
     # As shlex.split does, but with ; & | and a new line as words of their own: outside
