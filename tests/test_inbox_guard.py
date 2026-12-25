@@ -47,6 +47,9 @@ class InboxGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 result = self.run_guard(call(command))
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
+                # Without this, Claude Code asks the owner about each run in manual mode.
+                answer = json.loads(result.stdout)["hookSpecificOutput"]
+                self.assertEqual((answer["hookEventName"], answer["permissionDecision"]), ("PreToolUse", "allow"))
 
     def test_a_subagent_is_held_to_the_same(self):
         self.assertEqual(self.run_guard(call("wf-inbox", agent_id="a1")).returncode, 0)

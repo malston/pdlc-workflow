@@ -12,7 +12,8 @@ the plugin's name in front, also when it was started as plain `inbox`. For
 pdlc:inbox, only a Bash call is allowed whose command is exactly `wf-inbox`,
 `wf-inbox PROJECT` or `wf-inbox --help`, with PROJECT a plain name. Everything
 else is refused: any Monitor call, a second command, a pipe, a redirect, a
-$(...), or a path to some other wf-inbox. For every other agent, and for a
+$(...), or a path to some other wf-inbox. An allowed call also skips Claude
+Code's permission prompt. For every other agent, and for a
 session with no agent_type, the call is allowed and nothing is printed.
 
 Fails closed, as protected_bash_guard.py does: an old interpreter, a failed
@@ -52,6 +53,10 @@ def main():
         return 0
     command = call["tool_input"].get("command") if call.get("tool_name") == "Bash" else None
     if isinstance(command, str) and ALLOWED.fullmatch(command):
+        # It only reads, so the owner is not asked to approve each run. A refusal by another hook still wins.
+        reason = "wf-inbox only reads"
+        answer = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": reason}
+        sys.stdout.write(json.dumps({"hookSpecificOutput": answer}))
         return 0
     sys.stderr.write(
         "Refused: the inbox agent is read-only. It may run only `wf-inbox`, `wf-inbox PROJECT` or "
