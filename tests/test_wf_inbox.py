@@ -119,6 +119,7 @@ class WfInboxTest(unittest.TestCase):
             "FAKE_BEADS": str(self.tmp / "beads.json"),
         }
         self.set_inbox()
+        self.registry.touch()
 
     # The made-up world
 
@@ -921,6 +922,17 @@ class ProtectedTest(WfInboxTest):
                 self.assertNotIn("a question", result.stdout)
                 self.assertIn("session: open", result.stdout)
                 self.assertIn("Pick a name", result.stdout)
+
+    def test_a_missing_registry_stops_screens_and_handoffs(self):
+        # Without it, nothing tells which folders are protected. An empty one says there are none.
+        self.set_inbox(open_screens=[str(self.code)])
+        self.add_session("open", self.folder("notes"), "fine to read\n")
+        self.assertIn("  | fine to read", self.report())
+        self.registry.unlink()
+        self.add_issue("hub-1", "Pick a name")
+        result = self.inbox_ok()
+        self.assert_no_screen(result, f"there is no {self.registry}", "create it as an empty file", "no screen and no handoff is read")
+        self.assertIn("Pick a name", result.stdout)
 
     def test_a_relative_registry_path_is_a_line(self):
         self.assertIn("PDLC_REGISTRY", self.notes(self.report(PDLC_REGISTRY="profiles.toml")))

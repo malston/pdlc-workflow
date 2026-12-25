@@ -155,7 +155,7 @@ The owner runs several projects at once, and a question or a permission prompt c
 
 **Which screens it reads.** `wf-inbox` decides this for each session before any capture. It reads a screen only when Claude is the program in front in that block, when a registered profile or a folder under `open_screens` covers the folder Claude runs in, and when neither the session's label nor its folder is on the `closed` list. A git worktree counts as part of its main checkout. `closed` wins over everything else, and there a difference in upper and lower case does not matter. For any other session it gives the label and folder, and says why the screen was not read. The text of a working session is left out. With no `inbox.toml`, or a broken one, the closed list is not known, so it reads no screen.
 
-**Protected folders.** This check comes before every other one on a session, and before any command runs on its folder. It covers every `[[protected]]` entry in every registered profile. A session whose folder contains a needle, in any case, is not read, and neither is a handoff at such a path. When a registry or profile is broken, `wf-inbox` reads no screen and no handoff.
+**Protected folders.** This check comes before every other one on a session, and before any command runs on its folder. It covers every `[[protected]]` entry in every registered profile. A session whose folder contains a needle, in any case, is not read, and neither is a handoff at such a path. When the registry is missing, or it or a profile is broken, `wf-inbox` cannot tell what is protected, so it reads no screen and no handoff. An empty registry file says that no project is registered.
 
 An entry can name its folder by a variable only, and the rule for every agent and script is that nothing gets at that value. `may_compare` is the one exception, ruled by the owner, for `wf-inbox` alone:
 
@@ -165,7 +165,7 @@ An entry can name its folder by a variable only, and the rule for every agent an
 
 **Copied text.** Every copied line starts with `  | `, control characters are removed, and names and labels stay on one line, so nothing copied can pass for the report's own words. Claude Code gives a session about 30,000 characters of a command's output and saves the rest to a file (tools-reference.md), which this agent cannot open. So the report stays under 28,000: it shortens screens and handoffs first, and says when it did.
 
-**What it cannot read is a line in the report**, never a silent gap: a missing or broken `inbox.toml`, beads or Rex missing, failing or not answering in time, a session or block Rex cannot describe, a broken registry or profile, and a handoff that is missing or lacks the section. Rex's own error text is not repeated, since it could name a folder. An unexpected error prints its kind and place only.
+**What it cannot read is a line in the report**, never a silent gap: a missing or broken `inbox.toml`, beads or Rex missing, failing or not answering in time, a session or block Rex cannot describe, a missing or broken registry, a broken profile, and a handoff that is missing or lacks the section. Rex's own error text is not repeated, since it could name a folder. An unexpected error prints its kind and place only.
 
 Not covered:
 

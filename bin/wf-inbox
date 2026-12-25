@@ -213,6 +213,9 @@ class Rules:
             notes.append(f"{error} Until then no screen is read and no issue is listed.")
         try:
             profiles = pdlc_profile.load_registry()
+            registry = pdlc_profile.registry_path()
+            if not registry.exists():  # for load_registry that means no profiles, and so nothing protected
+                raise pdlc_profile.ProfileError(f"there is no {registry}. If no project is registered, create it as an empty file.")
             entries = pdlc_profile.protected_entries(profiles)
             self.projects = [Project(p, pdlc_profile.load_workflow(p)) for p in profiles]
         except pdlc_profile.ProfileError as error:
