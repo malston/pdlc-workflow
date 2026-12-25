@@ -43,7 +43,7 @@ If nothing needs the owner, say so, and still say what could not be read.
 
 # One project
 
-Asked about one project, run `wf-inbox PROJECT`, with the name the owner used. Answer in the same order, and show the blocked issues too, marked as blocked, with what blocks them. Its issues can include work for agents, so say which ones need the owner: those labelled `human`, `ready-for-human` or `needs-info`.
+Asked about one project, run `wf-inbox PROJECT`, with the name the owner used. If the report names sessions whose project it cannot tell, pass that on. Answer in the same order, and show the blocked issues too, marked as blocked, with what blocks them. Its issues can include work for agents, so say which ones need the owner: those labelled `human`, `ready-for-human` or `needs-info`.
 
 # Rules you must keep
 

@@ -213,6 +213,8 @@ class Session:
     folder: Path | None = None  # left out of the report when None
     projects: list[Project] = field(default_factory=list)
     names: set[str] = field(default_factory=set)  # the projects and issue labels it goes with
+    placed: bool = False  # whether its folder told which project it is in, if any
+    protected: bool = False  # whether it is known to be in a protected folder
     state: str = ""
     lines: list[str] = field(default_factory=list)
     unread: str = ""  # why its screen was not read
@@ -228,10 +230,20 @@ class Sessions:
     complete: bool = True  # whether it described everything on it
 
     @property
+    def unplaced(self):
+        """Those that may belong to the wanted project, though nothing shows it."""
+        return [s for s in self.found if not s.placed and s not in self.shown]
+
+    @property
     def count(self):
         if not self.listed:
             return "not known"
-        return str(len(self.shown)) + ("" if self.complete else ", and maybe more")
+        return str(len(self.shown)) + ("" if self.complete and not self.unplaced else ", and maybe more")
+
+    @property
+    def sure(self):
+        """Whether a project with no session here has none. A protected one is out of bounds, so it does not count."""
+        return self.complete and all(s.placed or s.protected for s in self.found)
 
 
 def label_stem(label):
@@ -331,16 +343,17 @@ class Rules:
             return
         # First of all, and before git runs there.
         if self.protects(Path(cwd)) or self.protects(folder):
-            session.unread = "it is in a protected folder"
+            session.unread, session.protected = "it is in a protected folder", True
             return
         main = pdlc_profile._main_checkout(folder)  # the one rule for what a worktree belongs to
         if main and self.protects(main):
-            session.unread = "it is in a protected folder"
+            session.unread, session.protected = "it is in a protected folder", True
             return
         lost = "" if main else lost_repo(folder)
         places = [folder, main] if main else [folder]
         session.folder = folder
         session.projects = self.find_projects(session, places)
+        session.placed = bool(session.projects) or not lost
         if session.projects:
             session.names = session.names.union(*(p.names for p in session.projects))
         else:
@@ -585,9 +598,9 @@ def go_to(names, sessions):
     found = [s for s in sessions.found if s.names & set(names)]
     coordinators = [s for s in found if s.label.endswith("-coordinator")]
     if not found:
-        return "no open session" if sessions.complete else "open sessions not known"
+        return "no open session" if sessions.sure else "open sessions not known"
     line = f"open session: {plain(', '.join(s.name for s in coordinators or found))}"
-    return line if coordinators or sessions.complete else f"{line}; others not known"
+    return line if coordinators or sessions.sure else f"{line}; others not known"
 
 
 def issue_lines(issue, sessions):
@@ -663,7 +676,10 @@ def make_report(wanted, project, notes, sessions, handoffs, issues):
         body = [f"# Sessions where Claude is running: {sessions.count}", ""]
         for session in sessions.shown:
             body += session_lines(session, screen)
-        if others := len(sessions.found) - len(sessions.shown):
+        if sessions.unplaced:
+            names = plain(", ".join(s.name for s in sessions.unplaced))
+            body += [f"wf-inbox cannot tell the project of these, so they may belong here too: {names}", ""]
+        if others := len(sessions.found) - len(sessions.shown) - len(sessions.unplaced):
             body += [f"{others} other session{'s' if others > 1 else ''} where Claude is running {'are' if others > 1 else 'is'} not shown.", ""]
         body += ["# Handoffs: what each one lists as waiting on the owner", ""]
         for entry in handoffs:
@@ -696,7 +712,8 @@ def main():
     issues = read_issues(rules, wanted, notes)
     if project and issues == [] and not sessions.shown and not any(project in p.names for p in rules.projects):
         known = ", ".join(sorted(p.name for p in rules.projects)) or "none"
-        notes.append(f"Nothing here is called {project}: no profile, open session or issue label. Projects with a profile: {known}.")
+        start = "Nothing here is called" if sessions.count == "0" else "wf-inbox knows nothing called"
+        notes.append(f"{start} {project}: no profile, open session or issue label. Projects with a profile: {known}.")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(make_report(wanted, project, notes, sessions, handoffs, issues))
 

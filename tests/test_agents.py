@@ -660,6 +660,9 @@ class InboxTest(unittest.TestCase):
     def test_blocked_issues_are_counted_and_shown_only_for_one_project(self):
         self.assert_says("Leave out the issues that another open issue blocks, and end the list with their count", "show the blocked issues too, marked as blocked")
 
+    def test_it_passes_on_sessions_whose_project_is_not_known(self):
+        self.assert_says("If the report names sessions whose project it cannot tell, pass that on")
+
     def test_it_always_says_what_it_could_not_read(self):
         self.assert_says("If nothing needs the owner, say so, and still say what could not be read")
 

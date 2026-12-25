@@ -403,6 +403,33 @@ class ProjectTest(WfInboxTest):
             with self.subTest(name=name):
                 self.assertIn("state: idle", self.session(self.report(name), "notes-coordinator"))
 
+    def test_a_session_whose_project_is_not_known_is_counted_apart(self):
+        self.add_issue("hub-1", labels=("human", "acme"))
+        self.add_issue("hub-2", labels=("human", "beta"))
+        beta = self.config / "beta" / "workflow.toml"
+        plain = beta.read_text()
+        for name, folder, extra, unsure, place in (
+            ("no folder", None, "", "scratch", "open sessions not known"),
+            ("a folder that is gone", self.code / "gone", "", "scratch", "open sessions not known"),
+            # It is known to be out of bounds, so nobody should look for an issue's session there.
+            ("a protected folder", self.folder("sealed"), '[[protected]]\nneedle = "sealed"\n', "scratch", "no open session"),
+            ("a variable that is not listed", self.folder("acme"), VAULT, "scratch, beta-coordinator", "open sessions not known"),
+        ):
+            with self.subTest(name=name):
+                beta.write_text(plain + extra)
+                self.rex["sessions"] = []
+                self.add_session("scratch", folder)
+                self.add_session("beta-coordinator", self.folder("beta"))
+                report = self.report("acme")
+                part = self.part(report, "Sessions")
+                self.assertEqual(part[0], "# Sessions where Claude is running: 0, and maybe more")
+                self.assertIn(f"wf-inbox cannot tell the project of these, so they may belong here too: {unsure}", part)
+                self.assertEqual("1 other session where Claude is running is not shown." in part, unsure == "scratch")
+                self.assertIn(f"labels: human, acme  {place}\n", report)
+                self.assertIn(f"labels: human, acme  {place}\n", self.report())
+                self.assertIn("labels: human, beta  open session: beta-coordinator\n", self.report())
+                self.assertIn("wf-inbox knows nothing called nope", self.notes(self.report("nope")))
+
     def test_an_unknown_name_says_so_and_lists_the_projects(self):
         self.assertIn("Nothing here is called nope: no profile, open session or issue label. Projects with a profile: acme, beta.", self.notes(self.report("nope")))
 
