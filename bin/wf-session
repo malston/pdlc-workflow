@@ -105,13 +105,15 @@ def in_front(block):
 def starts_claude(text):
     # As shlex.split does, but with ; & | and a new line as words of their own: outside
     # quotes, each one ends a command, and the shell would run what comes after it too.
-    lexer = shlex.shlex(text.rstrip(), posix=True, punctuation_chars=";&|\n")
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    # So does a carriage return, which a terminal takes as Enter.
+    ends = ";&|\n\r"
+    lexer = shlex.shlex(text.rstrip(), posix=True, punctuation_chars=ends)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t", True, ""
     try:
         words = list(lexer)
     except ValueError:
         return False
-    if any(word and not word.strip(";&|\n") for word in words):
+    if any(word and not word.strip(ends) for word in words):
         return False
     starts = [0]
     if words[1:2] in (["exec"], ["x"]):  # a launcher, such as mise exec

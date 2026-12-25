@@ -691,6 +691,7 @@ STARTS_CLAUDE = (
     "asdf exec claude --agent pdlc:builder -- go",
     "claude-kit addy --agent pdlc:builder 'first line\nsecond; line & more | and more'",
     'claude-kit addy --agent pdlc:builder "first line\nsecond; line & more"',
+    "claude --agent pdlc:advisor 'first line\rsecond'",
     "claude --agent pdlc:advisor ''",
     "claude -n acme#1 --agent pdlc:advisor",
 )
@@ -715,6 +716,7 @@ DOES_NOT_START_CLAUDE = (
     # Several commands: a shell would run each one.
     "claude quit; touch RAN1; restart it with --agent x",
     "claude quit\ntouch RAN1\nrestart it with --agent x",
+    "claude quit\rtouch RAN1\rrestart it with --agent x",
     "claude --agent x\nrm y",
     "claude --agent x;rm y",
     "claude --agent x && rm y",
