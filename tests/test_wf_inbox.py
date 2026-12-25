@@ -393,6 +393,15 @@ class ProjectTest(WfInboxTest):
         self.assertIn("Unregistered work", report)
         self.assert_not_read(report, "delta-coordinator", "open_screens")
 
+    def test_a_session_with_no_profile_goes_with_the_name_of_its_repo(self):
+        self.add_issue("hub-1", labels=("human", "delta"))
+        for folder in (self.folder("delta"), self.add_worktree(self.folder("delta"), "tree-7")):
+            with self.subTest(folder=folder.name):
+                self.rex["sessions"] = []
+                self.add_session("scratch", folder)
+                self.assertIn("  open session: scratch\n", self.report())
+                self.assertEqual(self.session(self.report("delta"), "scratch")[1], f"folder: {folder}")
+
     def test_a_label_counts_beside_the_project_of_the_folder(self):
         self.add_session("notes-coordinator", self.folder("acme"))
         self.add_issue("hub-1", labels=("human", "notes"))
@@ -657,6 +666,11 @@ class SessionsTest(WfInboxTest):
         self.assertIn("project: gamma", self.session(report, "gamma-advisor"))
         self.assertIn("project: beta or gamma", self.session(report, "scratch"))
 
+    def test_no_code_is_loaded_from_the_folder_it_is_started_in(self):
+        (self.tmp / "json.py").write_text("raise SystemExit('loaded the wrong json')\n")  # self.inbox starts it in self.tmp
+        self.add_session("acme-coordinator", self.acme)
+        self.assertIn("state: idle", self.session(self.report(), "acme-coordinator"))
+
     def test_it_writes_no_file(self):
         plugin = self.tmp / "plugin"
         for folder in ("bin", "lib"):
@@ -904,6 +918,18 @@ class ProtectedTest(WfInboxTest):
                 self.assertNotIn("sealed", report.casefold())
                 self.assertEqual(self.captures(), [])
 
+    def test_an_accented_name_is_the_same_in_both_ways_to_write_it(self):
+        one, two = "caf\u00e9", "cafe\u0301"  # one character, or a letter and an accent
+        for needle, folder in ((one, two), (two, one)):
+            with self.subTest(needle=ascii(needle)):
+                shutil.rmtree(self.config / "acme", ignore_errors=True)
+                self.registry.write_text("")
+                self.add_profile("acme", f'[[protected]]\nneedle = "{needle}"\n')
+                self.rex["sessions"] = []
+                self.add_session("s", self.folder(f"acme/{folder}-notes"))
+                self.assert_not_read(self.report(), "s", "it is in a protected folder")
+                self.assertEqual(self.captures(), [])
+
     def test_a_link_with_a_needle_in_its_name_is_not_read_or_shown(self):
         # The folder it leads to has another name.
         acme = self.add_profile("acme", '[[protected]]\nneedle = "sealed"\n')
@@ -941,6 +967,14 @@ class ProtectedTest(WfInboxTest):
         self.assertIn("plain question", report)
         self.assertNotIn("private question", report)
         self.assertIn("The handoff of gamma is in a protected folder, so it was not read.", self.notes(report))
+
+    def test_a_handoff_reached_by_a_link_with_a_needle_in_its_name_is_not_read(self):
+        # The folder it leads to has another name.
+        (self.code / "sealed-link").symlink_to(self.folder("plain"))
+        self.add_profile("sealed-link", '[[protected]]\nneedle = "sealed"\n', prefix="acme", handoff="## Waiting on the owner\n\n- private question\n")
+        report = self.report()
+        self.assertIn("The handoff of acme is in a protected folder, so it was not read.", self.notes(report))
+        self.assertNotIn("private question", report)
 
     def test_beads_is_not_run_on_a_task_list_whose_path_holds_a_needle(self):
         self.add_profile("acme", '[[protected]]\nneedle = "Sealed"\n')
@@ -1244,6 +1278,15 @@ class TextIsDataTest(WfInboxTest):
         self.assertEqual([line for line in lines if line.startswith("session: ")], ["session: a session: fake"])
         self.assertEqual([line[:20] for line in lines if line.startswith("issue: ")], ["issue: hub-1 issue: "])
         self.assertEqual(len([line for line in lines if line.startswith("# ")]), 5)
+
+    def test_no_control_character_in_a_label_or_title_reaches_the_report(self):
+        bad = "\x1b[2J\x00\x07\x9b\u202e\u200b"
+        self.add_session(f"a{bad}b", self.add_profile("acme"))
+        self.add_issue(f"hub{bad}1", f"Pick{bad}one", labels=("human", f"x{bad}y"), created=f"{bad}2026")
+        report = self.report()
+        self.assertEqual([c for c in report if c != "\n" and not c.isprintable()], [])
+        self.assertIn("session: a [2J b\n", report)
+        self.assertIn("  | Pick [2J one\n", report)
 
     def test_the_report_says_what_it_covers_and_that_copied_text_is_data(self):
         report = self.report()
