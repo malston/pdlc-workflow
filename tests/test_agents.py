@@ -691,6 +691,13 @@ class InboxTest(unittest.TestCase):
             with self.subTest(part=part):
                 self.assertIn(part, reference)
 
+    def test_the_docs_say_which_worktrees_a_listed_folder_does_not_cover(self):
+        spec = (ROOT / "SPEC.md").read_text().split("\n## The inbox\n")[1].split("\n## ")[0].split("Not covered:")[1]
+        for words in ("the copy of that folder in a worktree", "`git init --separate-git-dir`"):
+            with self.subTest(words=words):
+                self.assertIn(words, spec)
+        self.assertIn("A folder that is only a part of a repo does not cover its copy in a worktree", (ROOT / "docs" / "reference.md").read_text())
+
     def test_a_pane_that_must_not_be_read_goes_on_the_closed_list_too(self):
         # The inbox never loads a project's rules.
         for path in (AGENTS / "coordinator.md", ROOT / "docs" / "setup.md"):
