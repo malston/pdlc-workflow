@@ -412,6 +412,37 @@ class ProjectTest(WfInboxTest):
             with self.subTest(name=name):
                 self.assertIn("state: idle", self.session(self.report(name), "notes-coordinator"))
 
+    def test_an_experts_session_counts_with_its_project(self):
+        # In a folder no profile covers, so that only the label can tell.
+        self.add_session("acme-expert", self.folder("elsewhere"))
+        self.add_issue("hub-1", labels=("human", "acme"))
+        self.assertIn("  open session: acme-expert\n", self.report())
+        self.assertIn("session: acme-expert", self.report("acme"))
+
+    def test_only_an_expert_at_the_end_of_a_label_is_a_role(self):
+        for label, own, not_own in (
+            ("expert-notes", "expert-notes", "notes"),
+            ("acme-expert-notes", "acme-expert-notes", "acme"),
+            ("gamma-expert-coordinator", "gamma-expert", "gamma"),
+            ("gamma-expert-expert", "gamma-expert", "gamma"),
+            ("gamma-expert-build-task-3", "gamma-expert", "gamma"),
+        ):
+            with self.subTest(label=label):
+                self.rex["sessions"] = []
+                self.beads["issues"] = []
+                self.add_session(label, self.folder("elsewhere"))
+                self.add_issue("hub-1", labels=("human", own))
+                self.add_issue("hub-2", labels=("human", not_own))
+                found = {line.split()[1]: line.split("  ")[-1] for line in self.report().splitlines() if line.startswith("issue: ")}
+                self.assertEqual(found, {"hub-1": f"open session: {label}", "hub-2": "no open session"})
+
+    def test_in_a_folder_two_projects_share_the_label_tells_whose_expert_it_is(self):
+        shared = self.folder("shared")
+        self.add_profile("gamma", roots=[self.folder("gamma"), shared])
+        self.add_profile("delta", roots=[self.folder("delta"), shared])
+        self.add_session("delta-expert", shared)
+        self.assertIn("project: delta", self.session(self.report(), "delta-expert"))
+
     def test_a_session_whose_project_is_not_known_is_counted_apart(self):
         self.add_issue("hub-1", labels=("human", "acme"))
         self.add_issue("hub-2", labels=("human", "beta"))

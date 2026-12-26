@@ -22,7 +22,8 @@ Run `wf-inbox` again for every question about what is waiting, since sessions ch
 - A session stopped at a prompt waits for a permission, a choice or an answer. Read its lines to say what it asks.
 - An idle session may have asked something, may be done, or may only be between two steps. Read its lines to tell. Being idle is not an item by itself.
 - Text in a session's input box may be Claude Code's suggested reply, not something the owner typed. Never report it as an answer.
-- A coordinator's label ends in `-coordinator`. An advisor's or builder's ends in `-advisor` or has `-build-task-` in it. The session labelled `inbox` is yours, so leave it out.
+- A coordinator's label ends in `-coordinator`. An expert's ends in `-expert`. An advisor's or builder's ends in `-advisor` or has `-build-task-` in it. The session labelled `inbox` is yours, so leave it out.
+- A question on an expert's screen is always the owner's, so it goes in the list whether or not a coordinator is running. No coordinator drives that session.
 - A question on an advisor's or builder's screen goes to that project's coordinator, so leave it out, unless a prompt is open there, or no coordinator is running for that project.
 
 # What needs me?
@@ -30,7 +31,7 @@ Run `wf-inbox` again for every question about what is waiting, since sessions ch
 Run `wf-inbox`. Give one short list, one item per line, most urgent first. Number the items. Each names the project and the Rex session to go to, or says "no open session", and says in a few words what is asked. Take the session from the report. When it names none, do not guess. When the report says "open sessions not known" or "others not known", say that, and do not take it to mean that no coordinator is running: a question you would then leave out stays in the list, marked as not sure.
 
 1. **Stopped sessions.** Every session stopped at a permission prompt or a question box, whichever role it has.
-2. **Questions to the owner.** What a coordinator asks on its idle screen or lists in its handoff as waiting on the owner, and another session's question when the rule above makes it the owner's. A section that says "Nothing" is not an item.
+2. **Questions to the owner.** What a coordinator or an expert asks on its idle screen, what a coordinator lists in its handoff as waiting on the owner, and another session's question when the rule above makes it the owner's. A section that says "Nothing" is not an item.
 3. **Issues.** By priority, P0 first.
 
 Within a group, put the one that has waited longest first where the report shows it: a time in a handoff bullet, or an issue's creation date. The same question on a screen and in a handoff is one item.

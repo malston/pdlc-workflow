@@ -675,6 +675,11 @@ class InboxTest(unittest.TestCase):
     def test_an_advisors_or_builders_question_goes_to_the_coordinator(self):
         self.assert_says("goes to that project's coordinator, so leave it out", "unless a prompt is open there, or no coordinator is running for that project")
 
+    def test_an_experts_question_is_the_owners(self):
+        # The owner talks to the expert, and the coordinator does not drive it.
+        self.assert_says("An expert's ends in `-expert`", "A question on an expert's screen is always the owner's, so it goes in the list whether or not a coordinator is running")
+        self.assert_says("2. **Questions to the owner.** What a coordinator or an expert asks on its idle screen")
+
     def test_text_in_an_input_box_may_be_a_suggestion(self):
         self.assert_says("may be Claude Code's suggested reply, not something the owner typed")
 

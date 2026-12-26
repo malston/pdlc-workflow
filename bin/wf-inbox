@@ -258,7 +258,7 @@ class Sessions:
 
 def label_stem(label):
     """The session prefix in a role's label, or the label itself."""
-    return re.sub(r"-(coordinator|advisor|build-task-.*)$", "", label)
+    return re.sub(r"-(coordinator|advisor|expert|build-task-.*)$", "", label)
 
 
 class Rules:
