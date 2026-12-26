@@ -908,7 +908,7 @@ class ExpertTest(unittest.TestCase):
     def test_it_keeps_the_entries_that_are_there(self):
         self.assert_says(
             "The principles file",
-            "Right before each write, read the file if it is there, and keep every entry in it: Write replaces the whole file.",
+            "Right before each write, read the file again if it is there, even when you read it earlier in this session, and keep every entry in it: Write replaces the whole file.",
             "When there is no draft, look in `workflow.toml` again, since a draft is deleted once it has landed. If `spec_files` has a principles file for the subject, start from that one.",
         )
 
@@ -1062,6 +1062,7 @@ class ExpertDocsTest(unittest.TestCase):
             "A `[[protected]]` entry alone does not block a file read.",
             "Write could reach other files",
             "Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says",
+            "Each is told to read it right before it writes.",
         )
 
     def test_the_spec_says_why_it_has_these_tools(self):

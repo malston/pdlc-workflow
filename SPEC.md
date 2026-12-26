@@ -204,7 +204,7 @@ Not covered:
 - A protected folder, by pdlc itself. pdlc's guard checks shell commands only. What keeps the expert out is the Read deny rule from setup, and its instructions. A `[[protected]]` entry alone does not block a file read.
 - Write could reach other files. Only its instructions limit it to the two in `reports/`.
 - In its own session, Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says (sub-agents.md). So the expert has that text in view without opening it, and only its instructions keep it out of a search.
-- The owner's own session and the advisor can still change the draft in the same moment. Each reads it right before it writes.
+- The owner's own session and the advisor can still change the draft in the same moment. Each is told to read it right before it writes.
 - Whether a quote is really on the page. The expert asks for the exact words, but another model reads the page for it. The owner can open the link.
 
 ## Guards
