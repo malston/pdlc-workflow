@@ -1064,6 +1064,7 @@ class ExpertDocsTest(unittest.TestCase):
             "Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says",
             "Each is told to read it right before it writes.",
             "In one live run with such a file loaded, no name or code word from it went into a search. One run does not show that it never will.",
+            "A helper sees the git status, with the branch, the git user's name and the last commit subjects. Only the rule on searches keeps that out of a search.",
             "In auto mode, Claude Code can block the expert's write.",
             'In a live run the owner typed "yes, go on" in that session, and the write went through.',
         )
