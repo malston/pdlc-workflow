@@ -876,7 +876,7 @@ class ExpertTest(unittest.TestCase):
             "Every claim about practice has exactly one.",
             "two sources that do not rest on each other, or one with real authority on the point: a standard, the tool's own documentation, or a widely used textbook",
             "You have opened each source, and you give its link and a short quote.",
-            "Two pages by the same author or publisher, or two that quote the same original, count as one source.",
+            "Two pages by the same author or publisher, or two that quote the same original, count as one source. Each source must support the whole claim. When one supports only a part, label the parts apart.",
             "**Judgment:** your own reasoning, or good sources that disagree. Say what the advice rests on, or who disagrees.",
             "**Not verified:** you could not open a source.",
             "A page you saw only in search results counts as not opened.",
