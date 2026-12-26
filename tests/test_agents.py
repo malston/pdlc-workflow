@@ -1063,7 +1063,12 @@ class ExpertDocsTest(unittest.TestCase):
             "Write could reach other files",
             "Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says",
             "Each is told to read it right before it writes.",
+            "In one live run with such a file loaded, no name or code word from it went into a search. One run does not show that it never will.",
+            "In auto mode, Claude Code can block the expert's write.",
         )
+
+    def test_the_spec_says_how_it_reads_a_pdf(self):
+        self.assert_says("SPEC.md", "\n## The expert\n", "\n## Guards", "It reads a PDF from the copy that WebFetch saves, by page.")
 
     def test_the_spec_says_why_it_has_these_tools(self):
         tools = split(read("expert"))[0]["tools"]
