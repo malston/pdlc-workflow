@@ -1064,7 +1064,7 @@ class ExpertDocsTest(unittest.TestCase):
             "Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says",
             "Each is told to read it right before it writes.",
             "In one live run with such a file loaded, no name or code word from it went into a search. One run does not show that it never will.",
-            "A helper sees the git status, with the branch, the git user's name and the last commit subjects. Only the rule on searches keeps that out of a search.",
+            "A helper sees more than the advisor's message. In a live run Claude Code also gave it what the owner had typed to the advisor, and the git status, with the branch, the git user's name and the last commit subjects. Only the rule on searches keeps these out of a search.",
             "In auto mode, Claude Code can block the expert's write.",
             'In a live run the owner typed "yes, go on" in that session, and the write went through.',
         )
@@ -1073,6 +1073,8 @@ class ExpertDocsTest(unittest.TestCase):
         self.assert_says(
             "SPEC.md", "\n## The expert\n", "\n## Guards",
             "In a live run the project's rules did not reach the helper by themselves: it had them only after it read the file that the message named.",
+            "The CLAUDE.md files did not reach it either, which is what `omitClaudeMd` is for.",
+            'A helper does not get the advisor\'s conversation, apart from what the owner typed there (see "Not covered"), and cannot ask the owner anything',
         )
 
     def test_the_spec_says_how_it_reads_a_pdf(self):
