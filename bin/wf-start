@@ -379,7 +379,8 @@ def start(args):
         # Another role's session keeps its name: the agents find each other by it.
         # One called just what the project is, such as wine-expert, is no role's.
         named = sessions.get(own, "")
-        if named == project.prefix or not ROLE_LABEL.search(named):
+        own_name = named == project.prefix and named.endswith("-expert")
+        if own_name or not ROLE_LABEL.search(named):
             rex("session", "rename", own, label)
         os.execvp(command[0], command)
     # The command is typed into a shell, not passed to rex. A shell Rex opens

@@ -923,6 +923,16 @@ class ExpertTest(WfStartBase):
         self.assert_ok(self.start("wine-expert", "--here", in_rex=True))
         self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "wine-expert-coordinator"]])
 
+    def test_here_leaves_the_other_roles_names_alone_even_when_a_project_has_one(self):
+        # wine-advisor can be the advisor of a project called wine.
+        for name in ("wine-advisor", "wine-coordinator", "wine-build-task-7"):
+            with self.subTest(name=name):
+                self.log.unlink(missing_ok=True)
+                self.add_project(name)
+                self.set_sessions((name, "session:me"))
+                self.assert_ok(self.start(name, "--here", in_rex=True))
+                self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
     def test_here_names_a_session_with_the_word_in_the_middle(self):
         self.set_sessions(("team-expert-notes", "session:me"))
         self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
