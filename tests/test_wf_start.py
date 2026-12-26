@@ -827,6 +827,7 @@ class ExpertTest(WfStartBase):
         self.assert_refused(result, "--expert is too long")
         self.assertNotIn("--prompt", result.stderr)
         self.assert_refused(self.start("coderay", "--expert", "x" * 400, "--prompt", "y" * 600), "--expert and --prompt together are too long")
+        self.assert_refused(self.start("coderay", "--prompt", "x" * 950), "wf-start: --prompt is too long")
         self.assert_ok(self.start("coderay", "--expert", long, "--here", in_rex=True))
 
     def test_window_split_and_kit_work_as_for_a_coordinator(self):
@@ -921,6 +922,11 @@ class ExpertTest(WfStartBase):
         self.set_sessions(("wine-expert", "session:me"))
         self.assert_ok(self.start("wine-expert", "--here", in_rex=True))
         self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "wine-expert-coordinator"]])
+
+    def test_here_names_a_session_with_the_word_in_the_middle(self):
+        self.set_sessions(("team-expert-notes", "session:me"))
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "coderay-expert"]])
 
     def test_a_project_that_is_not_set_up_is_refused_even_with_a_kit(self):
         new = self.tmp / "code" / "recipes"
