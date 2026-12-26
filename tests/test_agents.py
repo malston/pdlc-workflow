@@ -948,7 +948,8 @@ class AskTheExpertTest(unittest.TestCase):
     def test_when_the_advisor_may_ask(self):
         self.assert_says(
             "advisor", "Asking the expert",
-            "You may ask it without asking the owner first, but only when a question for the owner, or a task prompt, depends on the subject and the principles file has no answer.",
+            "You may ask it without asking the owner first, but only when a question for the owner, or a task prompt, depends on the subject and neither the project's principles file nor the draft has an answer.",
+            "Look in both first. An open entry is an answer too: bring it to the owner.",
             "One question at a time, and never two runs at once",
             "Never ask it for the full list of decisions unless the owner asked for that.",
             "When `workflow-rules.md` or the owner says not to use the expert here, do not.",

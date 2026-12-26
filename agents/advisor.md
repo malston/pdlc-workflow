@@ -72,7 +72,7 @@ For an owner-only task (one tagged with `[owner_only].task_tags`), write the own
 
 `pdlc:expert` researches one subject on the web. It says what people usually do, how sure that is, and from which sources. It advises, and the owner decides.
 
-You may ask it without asking the owner first, but only when a question for the owner, or a task prompt, depends on the subject and the principles file has no answer. One question at a time, and never two runs at once, since each run uses the owner's plan. Never ask it for the full list of decisions unless the owner asked for that. When `workflow-rules.md` or the owner says not to use the expert here, do not.
+You may ask it without asking the owner first, but only when a question for the owner, or a task prompt, depends on the subject and neither the project's principles file nor the draft has an answer. Look in both first. An open entry is an answer too: bring it to the owner. One question at a time, and never two runs at once, since each run uses the owner's plan. Never ask it for the full list of decisions unless the owner asked for that. When `workflow-rules.md` or the owner says not to use the expert here, do not.
 
 1. Start it with the Agent tool, as `pdlc:expert`. It has not seen your conversation, so the message gives all it needs: the subject, one question in general terms, the full path of the profile's `workflow-rules.md`, and the full paths of the spec files to read. No name of the project, a client or a person goes in the subject or the question.
 2. It runs in the background. Wait for its answer before you finish your work or create a done file.

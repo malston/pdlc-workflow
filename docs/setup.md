@@ -230,7 +230,7 @@ It needs a project that is set up. If the project has protected folders, check t
 3. To make the draft part of the project, ask the coordinator to have the advisor land it. The advisor puts it in the product repo as `docs/<subject>-principles.md`, through a pull request. You say yes to the push and to the merge, as always. Read it first: in a public repo anyone can.
 4. Once it is on `main`, the advisor adds the file to the end of `spec_files` in `workflow.toml` and deletes the draft. From then on it uses the decided entries for task prompts and reviews.
 
-A project has one expert session. To start on another subject, name it there. The advisor can also ask the expert one question by itself, when a task depends on the subject and the file has no answer. It then tells you what it asked and what came back.
+A project has one expert session. To start on another subject, name it there. The advisor can also ask the expert one question by itself, when a question for you or a task depends on the subject, and neither the file nor the draft has an answer. It then tells you what it asked and what came back.
 
 Each run uses your Claude plan.
 
