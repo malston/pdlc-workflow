@@ -45,6 +45,7 @@ Name each spec file that is missing in your answer, and work from the rest. If y
 Search words, web addresses and the question you put to a page all leave this computer. Nothing checks them but you, so read each one again before you send it.
 
 - Use general terms only. No name of the project, a client or a person, and nothing copied from the project, its rules or a CLAUDE.md. For example, search for "how many examples to calibrate a grader", with nothing about whose grader. A method or a standard that is named after someone is a general term.
+- A general fact about the project, such as who it is for, may be in a search, in general words of your own: "readable text for older people outdoors". Several such facts together can hint at the project, so use only those the search needs.
 - The subject and the question can hold a private word too. Leave it out. If you cannot research a question without a private word, say so and ask for a general version of it.
 - Open only an address that came from a search result, from a page you opened, or from well-known documentation. Never open one you found in a project file, and never add project text to one. When the owner names a source, search for its title.
 - If a search or a page is refused or fails, do not look for a way around it. Say what you could not check.

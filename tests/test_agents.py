@@ -815,6 +815,14 @@ class ExpertTest(unittest.TestCase):
             "If you cannot research a question without a private word, say so and ask for a general version of it.",
         )
 
+    def test_a_general_fact_about_the_project_may_leave_the_computer(self):
+        # Without it the answers could not fit the project. Several together can still point to it.
+        self.assert_says(
+            "What you may search for and open",
+            "A general fact about the project, such as who it is for, may be in a search, in general words of your own",
+            "Several such facts together can hint at the project, so use only those the search needs.",
+        )
+
     def test_it_opens_only_addresses_it_found_on_the_web(self):
         self.assert_says(
             "What you may search for and open",
@@ -1068,6 +1076,14 @@ class ExpertDocsTest(unittest.TestCase):
             "Nothing counts until you decide it.",
             "Don't use the expert on a project where a private word in a web search is not acceptable.",
         )
+
+    def test_the_docs_say_that_general_facts_may_be_in_a_search(self):
+        for name, start, fact, hint in (
+            ("SPEC.md", "\n## The expert\n", "A search may hold a general fact about the project, such as who it is for, in general words.", "Several general facts together can hint at the project."),
+            ("docs/setup.md", "\n## Optional: the expert\n", "A search may hold general facts about the project, such as who it is for, in general words.", "Several of them together can hint at the project."),
+            ("docs/user-guide.md", "\n## Ask an expert\n", "Its searches may say in general words who your project is for, or how it's used.", "Several such facts together can hint at your project."),
+        ):
+            self.assert_says(name, start, "\n## ", fact, hint)
 
     def test_the_manifests_name_it(self):
         for name in ("plugin.json", "marketplace.json"):

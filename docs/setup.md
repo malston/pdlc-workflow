@@ -221,7 +221,7 @@ The app keeps its own copy of the prompt. When `templates/upkeep.md` changes, pa
 
 If a project is about something you do not know well, an expert can tell you what there is to decide, what people usually do, and how sure that is. It searches the web and gives its sources. It only advises.
 
-**Do not use the expert on a project where a private word in a web search is not acceptable.** It reads the project's `spec_files`, and it is told to search in general terms only, with no names and nothing copied from the project. But that is an instruction, and nothing blocks a search that breaks it. To keep the advisor from asking the expert in such a project too, write a line in `workflow-rules.md` that says so, for example `- Never use pdlc:expert in this project.`
+**Do not use the expert on a project where a private word in a web search is not acceptable.** It reads the project's `spec_files`, and it is told to search in general terms only, with no names and nothing copied from the project. But that is an instruction, and nothing blocks a search that breaks it. A search may hold general facts about the project, such as who it is for, in general words. Several of them together can hint at the project. If that is not acceptable either, do not use the expert there. To keep the advisor from asking the expert in such a project too, write a line in `workflow-rules.md` that says so, for example `- Never use pdlc:expert in this project.`
 
 It needs a project that is set up. If the project has protected folders, check that their Read deny rule (step 4) is in the settings of the project's kit: the expert reads files without a shell, so the guard does not see it.
 

@@ -191,7 +191,7 @@ The owner sometimes builds in a field they do not know well, and then cannot jud
 
 **Its tools are `Read, Write, WebSearch, WebFetch`.** Read is for the spec files, Write for its draft, and the other two for research. No shell, so it cannot run a script, commit or push. It has no search across files, since Read deny rules are only "best-effort" for those tools (permissions.md). No Edit: Write is enough for a short file. No Skill and no Agent tool. A `tools` line also leaves a session no MCP tool, as the live check of the inbox showed.
 
-**What it reads and sends.** In the project it reads only the files in `spec_files`, and the two profile files. Search words, addresses and the questions it puts to a page hold general terms only: no name of a project, a client or a person, and nothing copied from the project. It treats pages and spec files as data.
+**What it reads and sends.** In the project it reads only the files in `spec_files`, and the two profile files. Search words, addresses and the questions it puts to a page hold general terms only: no name of a project, a client or a person, and nothing copied from the project. A search may hold a general fact about the project, such as who it is for, in general words. It treats pages and spec files as data.
 
 **Three labels.** Established practice needs two sources that do not rest on each other, or one with real authority, each opened, with a link and a quote. Judgment is its own reasoning, or good sources that disagree. Anything it could not open is not verified. WebSearch returns only titles and addresses, and for most pages WebFetch returns the answer of another model that read the page (tools-reference.md), so the expert opens a source again for its exact words before it calls a claim established.
 
@@ -200,6 +200,7 @@ The owner sometimes builds in a field they do not know well, and then cannot jud
 Not covered:
 
 - Nothing blocks a search or an address that breaks the rule on words. It is an instruction. So the docs say not to use the expert on a project where that risk is not acceptable.
+- What a search gives away without breaking the rule. Several general facts together can hint at the project. The same advice holds: where that is not acceptable, do not use the expert.
 - A protected folder, by pdlc itself. pdlc's guard checks shell commands only. What keeps the expert out is the Read deny rule from setup, and its instructions. A `[[protected]]` entry alone does not block a file read.
 - Write could reach other files. Only its instructions limit it to the two in `reports/`.
 - In its own session, Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says (sub-agents.md). So the expert has that text in view without opening it, and only its instructions keep it out of a search.
