@@ -1068,6 +1068,12 @@ class ExpertDocsTest(unittest.TestCase):
             'In a live run the owner typed "yes, go on" in that session, and the write went through.',
         )
 
+    def test_the_spec_says_that_the_rules_do_not_reach_a_helper(self):
+        self.assert_says(
+            "SPEC.md", "\n## The expert\n", "\n## Guards",
+            "In a live run the project's rules did not reach the helper by themselves: it had them only after it read the file that the message named.",
+        )
+
     def test_the_spec_says_how_it_reads_a_pdf(self):
         self.assert_says("SPEC.md", "\n## The expert\n", "\n## Guards", "It reads a PDF from the copy that WebFetch saves, by page.")
 
