@@ -1065,6 +1065,7 @@ class ExpertDocsTest(unittest.TestCase):
             "Each is told to read it right before it writes.",
             "In one live run with such a file loaded, no name or code word from it went into a search. One run does not show that it never will.",
             "In auto mode, Claude Code can block the expert's write.",
+            'In a live run the owner typed "yes, go on" in that session, and the write went through.',
         )
 
     def test_the_spec_says_how_it_reads_a_pdf(self):

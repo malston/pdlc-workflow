@@ -206,7 +206,7 @@ Not covered:
 - In its own session, Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says (sub-agents.md). So the expert has that text in view without opening it, and only its instructions keep it out of a search. In one live run with such a file loaded, no name or code word from it went into a search. One run does not show that it never will.
 - The owner's own session and the advisor can still change the draft in the same moment. Each is told to read it right before it writes.
 - Whether a quote is really on the page. The expert asks for the exact words, but another model reads the page for it. The owner can open the link.
-- In auto mode, Claude Code can block the expert's write. Claude Code shows the owner the block, and the owner can allow it there or under `/permissions`, "Recently blocked" (auto-mode-config.md). The expert may say only what is left to do, since Claude Code tells it to leave the block and its reason out.
+- In auto mode, Claude Code can block the expert's write. Claude Code shows the owner the block. In a live run the owner typed "yes, go on" in that session, and the write went through. The docs also name `/permissions`, "Recently blocked" (auto-mode-config.md). The expert may say only what is left to do, since Claude Code tells it to leave the block and its reason out.
 
 ## Guards
 
