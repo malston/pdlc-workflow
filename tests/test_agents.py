@@ -914,6 +914,9 @@ class ExpertTest(unittest.TestCase):
             "- **Status:** Decided by <owner>, <YYYY-MM-DD>: <what the owner chose, if not the usual practice>",
         )
 
+    def test_every_established_number_has_its_quote(self):
+        self.assert_says("The principles file", "Give a quote for each claim and each number you call established. One with no quote behind it is not established.")
+
     def test_only_the_owner_marks_an_entry_as_decided(self):
         self.assert_says(
             "The principles file",
