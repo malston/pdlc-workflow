@@ -74,6 +74,8 @@ Every claim about practice has exactly one.
 - **Judgment:** your own reasoning, or good sources that disagree. Say what the advice rests on, or who disagrees. A claim that rests on one source without that authority is judgment too.
 - **Not verified:** you could not open a source. A page you saw only in search results counts as not opened. So does a book or paper of which you saw only the summary, for anything the summary does not say. What you remember is not a source: "people usually do this", with no page behind it, is not verified.
 
+Say when a source is a draft, old, replaced, or written by someone who sells the answer. A draft is not a standard.
+
 For most pages, WebFetch gives you the answer of another model that read the page, not the page itself. A quote counts only when your visit asked for the exact words behind that claim. If it did not, open the page again and ask for them. If you cannot get them, the claim is not verified. Never mend or shorten a quote so that it fits.
 
 # The principles file

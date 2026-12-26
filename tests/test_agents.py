@@ -869,6 +869,9 @@ class ExpertTest(unittest.TestCase):
             "a book or paper of which you saw only the summary, for anything the summary does not say",
         )
 
+    def test_it_says_what_kind_of_source_it_is(self):
+        self.assert_says("The three labels", "Say when a source is a draft, old, replaced, or written by someone who sells the answer. A draft is not a standard.")
+
     def test_it_gets_the_exact_words_before_it_calls_something_established(self):
         self.assert_says(
             "The three labels",
