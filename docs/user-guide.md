@@ -86,7 +86,7 @@ It opens in Rex and lists the decisions the subject will bring up. You can ask i
 
 Each thing it tells you has one of three labels:
 
-- **Established practice:** good sources agree, and it shows you where they say so.
+- **Established practice:** good sources agree, or one with real authority says so, such as an official standard. It shows you where.
 - **Judgment:** its own view, or good sources disagree.
 - **Not verified:** it couldn't check this. Be careful with it.
 

@@ -1081,7 +1081,7 @@ class ExpertDocsTest(unittest.TestCase):
         self.assert_says(
             "docs/user-guide.md", "\n## Ask an expert\n", "\n## ",
             'wf-start coderay --expert "color contrast"',
-            "**Established practice:**", "**Judgment:**", "**Not verified:**",
+            "**Established practice:** good sources agree, or one with real authority says so", "**Judgment:**", "**Not verified:**",
             "Nothing counts until you decide it.",
             "Don't use the expert on a project where a private word in a web search is not acceptable.",
         )
