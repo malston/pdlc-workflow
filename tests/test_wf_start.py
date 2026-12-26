@@ -925,7 +925,7 @@ class ExpertTest(WfStartBase):
 
     def test_here_leaves_the_other_roles_names_alone_even_when_a_project_has_one(self):
         # wine-advisor can be the advisor of a project called wine.
-        for name in ("wine-advisor", "wine-coordinator", "wine-build-task-7"):
+        for name in ("wine-advisor", "wine-coordinator", "wine-build-task-7", "wine-expert-advisor"):
             with self.subTest(name=name):
                 self.log.unlink(missing_ok=True)
                 self.add_project(name)
