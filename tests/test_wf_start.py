@@ -933,10 +933,30 @@ class ExpertTest(WfStartBase):
                 self.assert_ok(self.start(name, "--here", in_rex=True))
                 self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
 
-    def test_here_names_a_session_with_the_word_in_the_middle(self):
-        self.set_sessions(("team-expert-notes", "session:me"))
-        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
-        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "coderay-expert"]])
+    def test_here_names_a_session_that_only_holds_the_word(self):
+        for label in ("team-expert-notes", "teamexpert", "expert"):
+            with self.subTest(label=label):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((label, "session:me"))
+                self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
+                self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "coderay-expert"]])
+
+    def test_here_goes_by_the_prefix_and_not_by_the_folders_name(self):
+        # The folder's name is no reason: wine-expert is the expert of the project wine.
+        self.add_project("wine-expert", prefix="wine")
+        self.add_project("cellar", prefix="beer-expert")
+        self.set_sessions(("wine-expert", "session:me"))
+        self.assert_ok(self.start("wine", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [])
+        self.set_sessions(("beer-expert", "session:me"))
+        self.assert_ok(self.start("cellar", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "beer-expert-coordinator"]])
+
+    def test_a_filled_in_value_may_hold_a_bracket(self):
+        repo = str(self.tmp / "code" / "coderay")
+        self.set_workflow(f'owner = "Robin <robin@example.com>"\nproduct_repo = {json.dumps(repo)}\nkit = "addy"\nsession_prefix = "coderay"\n')
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT))
+        self.assertEqual(self.calls("rex", "new")[0][2], "coderay-expert")
 
     def test_a_project_that_is_not_set_up_is_refused_even_with_a_kit(self):
         new = self.tmp / "code" / "recipes"

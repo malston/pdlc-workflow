@@ -422,6 +422,7 @@ class ProjectTest(WfInboxTest):
     def test_only_an_expert_at_the_end_of_a_label_is_a_role(self):
         for label, own, not_own in (
             ("expert-notes", "expert-notes", "notes"),
+            ("teamexpert", "teamexpert", "team"),
             ("acme-expert-notes", "acme-expert-notes", "acme"),
             ("gamma-expert-coordinator", "gamma-expert", "gamma"),
             ("gamma-expert-expert", "gamma-expert", "gamma"),
