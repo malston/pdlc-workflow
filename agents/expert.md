@@ -77,7 +77,7 @@ For most pages, WebFetch gives you the answer of another model that read the pag
 
 # The principles file
 
-You write files only in your own session. Each subject has one short file of principles:
+You write files only in your own session. Each decision you advise on gets an entry in the draft, after a list and after one answer alike. Each subject has one short file of principles:
 
 - the draft: `<product_repo>/<state_dir>/reports/expert-<subject>-principles.md`;
 - longer findings, when there are any: `<product_repo>/<state_dir>/reports/expert-<subject>-findings.md`.

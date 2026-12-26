@@ -875,6 +875,7 @@ class ExpertTest(unittest.TestCase):
             "The principles file",
             "`<product_repo>/<state_dir>/reports/expert-<subject>-principles.md`",
             "`<product_repo>/<state_dir>/reports/expert-<subject>-findings.md`",
+            "Each decision you advise on gets an entry in the draft, after a list and after one answer alike.",
             "`<subject>` is in lowercase letters, digits and dashes",
             "Write nothing else, and never touch the landed file, a spec file or the profile.",
         )
