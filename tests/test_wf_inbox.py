@@ -451,7 +451,26 @@ class ProjectTest(WfInboxTest):
         self.assertNotIn("cannot tell the project", report)
 
     def test_an_unknown_name_says_so_and_lists_the_projects(self):
-        self.assertIn("Nothing here is called nope: no profile, open session or issue label. Projects with a profile: acme, beta.", self.notes(self.report("nope")))
+        self.add_profile("able")
+        start = "Nothing here is called nope: no profile, open session or issue label. Projects with a profile:"
+        self.assertIn(f"{start} able, acme, beta.", self.notes(self.report("nope")))
+        self.registry.write_text("")
+        self.assertIn(f"{start} none.", self.notes(self.report("nope")))
+
+    def test_the_longest_root_that_holds_the_folder_tells_the_project(self):
+        self.add_profile("outer", roots=[self.code])
+        self.add_profile("deep", roots=[self.folder("acme/deep")])
+        for label, folder, project in (("a", "acme/deep/src", "deep"), ("b", "acme/src", "acme"), ("c", "plain", "outer")):
+            self.add_session(label, self.folder(folder))
+            with self.subTest(folder=folder):
+                self.assertIn(f"project: {project}", self.session(self.report(), label))
+
+    def test_a_worktree_with_a_root_of_its_own_does_not_go_with_its_main_checkout(self):
+        tree = self.add_worktree(self.code / "acme", "tree-7")
+        self.add_session("x", tree)
+        self.assertIn("project: acme", self.session(self.report(), "x"))
+        self.add_profile("gamma", roots=[tree])
+        self.assertIn("project: gamma", self.session(self.report(), "x"))
 
     def test_a_name_that_is_not_plain_is_refused(self):
         for name in ("a b", "a;b", "", "-x", "../acme", "a\n", "a,b", "~", "caf\u00e9"):
@@ -765,6 +784,9 @@ class WhichScreensTest(WfInboxTest):
             with self.subTest(name=name):
                 breaks()
                 self.assert_closed("x", "git cannot tell which repo its folder belongs to")
+        (self.folder("lost") / ".git").symlink_to(self.code / "gone-place")
+        self.add_session("lost", self.code / "lost")
+        self.assert_closed("lost", "git cannot tell which repo its folder belongs to")
         self.git(self.code, "init", "-q", "--bare", "store.git")
         self.env["GIT_DIR"] = str(self.code / "store.git")  # would answer for another repo, one with no main checkout
         self.assert_closed("x", "git cannot tell which repo its folder belongs to")
@@ -830,6 +852,24 @@ class WhichScreensTest(WfInboxTest):
         self.git(self.code / "store.git", "worktree", "add", "-q", "--detach", str(self.code / "from-bare"))
         self.add_session("bare", self.code / "from-bare")
         self.assert_read("plain", "bare")
+
+    def test_a_bare_repos_worktree_does_not_go_with_the_folder_that_holds_the_repo(self):
+        repo = self.folder("seed")
+        self.git(repo, "init", "-q")
+        self.git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        self.git(self.code, "clone", "-q", "--bare", str(repo), str(self.acme / "store.git"))
+        self.git(self.acme / "store.git", "worktree", "add", "-q", "--detach", str(self.code / "from-bare"))
+        self.add_session("bare", self.code / "from-bare")
+        self.assert_closed("bare", "no profile covers its folder")
+
+    def test_a_worktree_can_be_on_the_closed_list_by_itself(self):
+        tree = self.add_worktree(self.acme, "acme-build-7")
+        self.add_session("main", self.acme)
+        self.add_session("tree", tree)
+        self.set_inbox(closed=[str(tree)])
+        report = self.report()
+        self.assert_not_read(report, "tree", "closed list")
+        self.assertIn("state: idle", self.session(report, "main"))
 
     def test_a_link_counts_as_the_folder_it_leads_to(self):
         self.folder("private")
