@@ -873,7 +873,7 @@ class ExpertTest(unittest.TestCase):
         self.assert_says(
             "The three labels",
             "gives you the answer of another model that read the page, not the page itself",
-            "Before you call something established, open the source again and ask for the exact words behind the claim. If you cannot get them, the claim is not verified.",
+            "A quote counts only when your visit asked for the exact words behind that claim. If it did not, open the page again and ask for them. If you cannot get them, the claim is not verified.",
         )
 
     # 7. The principles file
