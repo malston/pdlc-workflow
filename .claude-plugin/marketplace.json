@@ -8,7 +8,7 @@
     {
       "name": "pdlc",
       "source": "./",
-      "description": "Coordinator, advisor and builder workflow plugin."
+      "description": "Coordinator, advisor and builder workflow plugin, with an inbox and an expert to consult."
     }
   ]
 }

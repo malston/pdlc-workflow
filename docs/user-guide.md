@@ -74,6 +74,28 @@ Before you say yes to a merge, you can ask the coordinator:
 - `What did the advisor find?`
 - `What could go wrong?`
 
+## Ask an expert
+
+Your project may be about something you don't know well. Then it's hard to answer the advisor's questions. An expert can help you first. It tells you what there is to decide, what people usually do, and how sure that is.
+
+```sh
+wf-start coderay --expert "color contrast"
+```
+
+It opens in Rex and lists the decisions the subject will bring up. You can ask it anything about them. If you have only one question, add `--prompt "How much contrast is enough?"`.
+
+Each thing it tells you has one of three labels:
+
+- **Established practice:** good sources agree, and it shows you where they say so.
+- **Judgment:** its own view, or good sources disagree.
+- **Not verified:** it couldn't check this. Be careful with it.
+
+Nothing counts until you decide it. The expert keeps a short list, where each item is "Open" until you say what you want. Tell it, for example, `I decided the first one: use the usual practice.` Numbers it gives are suggestions too.
+
+The advisor can ask the expert a question as well. It tells you when it did, and what came back.
+
+**Don't use the expert on a project where a private word in a web search is not acceptable.** It's told to leave out names and anything from your project, but nothing stops a search that gets this wrong. [Setup](setup.md#optional-the-expert) says how to keep the advisor from using it too.
+
 ## See what every project needs
 
 With several projects, it's easy to miss a question. The inbox checks them all for you. Someone has to [set it up](setup.md#optional-the-inbox) once. Then run:

@@ -1011,6 +1011,69 @@ class AskTheExpertTest(unittest.TestCase):
         self.assertIn('"--expert", metavar="SUBJECT"', (ROOT / "bin" / "wf-start").read_text())
 
 
+class ExpertDocsTest(unittest.TestCase):
+    """What the docs say about the expert, above all what nothing enforces."""
+
+    def assert_says(self, name, start, end, *texts):
+        doc = (ROOT / name).read_text()
+        part = " ".join(doc.split(start)[1].split(end)[0].split())
+        for words in texts:
+            with self.subTest(file=name, words=words):
+                self.assertIn(words, part)
+
+    def test_the_spec_lists_what_nothing_enforces(self):
+        self.assert_says(
+            "SPEC.md", "\n## The expert\n", "\n## Guards",
+            "Not covered:",
+            "Nothing blocks a search or an address that breaks the rule on words.",
+            "pdlc's guard checks shell commands only.",
+            "A `[[protected]]` entry alone does not block a file read.",
+            "Write could reach other files",
+            "Claude Code loads the CLAUDE.md files whatever `omitClaudeMd` says",
+        )
+
+    def test_the_spec_says_why_it_has_these_tools(self):
+        tools = split(read("expert"))[0]["tools"]
+        self.assert_says("SPEC.md", "\n## The expert\n", "\n## Guards", f"`{tools}`", "No shell", "no search across files")
+
+    def test_the_layout_and_the_reference_list_it(self):
+        self.assertRegex((ROOT / "SPEC.md").read_text(), r"(?m)^agents/expert\.md  ")
+        reference = (ROOT / "docs" / "reference.md").read_text()
+        self.assertIn("| `agents/expert.md` |", reference)
+        self.assertIn("`wf-start PROJECT --expert \"SUBJECT\"`", reference)
+
+    def test_setup_counts_the_agents_that_are_there(self):
+        names = sorted(path.stem for path in AGENTS.glob("*.md"))
+        self.assertEqual(names, sorted(AGENT_NAMES))
+        self.assertEqual(len(names), 5)
+        self.assertIn(f"should list five agents ({', '.join(names)})", (ROOT / "docs" / "setup.md").read_text())
+
+    def test_setup_says_how_to_use_it_and_when_not_to(self):
+        self.assert_says(
+            "docs/setup.md", "\n## Optional: the expert\n", "\n## ",
+            "Do not use the expert on a project where a private word in a web search is not acceptable.",
+            "write a line in `workflow-rules.md` that says so",
+            'wf-start <prefix> --expert "SUBJECT"',
+            "`docs/<subject>-principles.md`",
+            "the end of `spec_files`",
+            "Read deny rule",
+        )
+
+    def test_the_user_guide_explains_it_in_plain_words(self):
+        self.assert_says(
+            "docs/user-guide.md", "\n## Ask an expert\n", "\n## ",
+            'wf-start coderay --expert "color contrast"',
+            "**Established practice:**", "**Judgment:**", "**Not verified:**",
+            "Nothing counts until you decide it.",
+            "Don't use the expert on a project where a private word in a web search is not acceptable.",
+        )
+
+    def test_the_manifests_name_it(self):
+        for name in ("plugin.json", "marketplace.json"):
+            with self.subTest(file=name):
+                self.assertIn("expert", (ROOT / ".claude-plugin" / name).read_text())
+
+
 class LinkTest(unittest.TestCase):
     def test_every_link_to_a_heading_has_that_heading(self):
         def anchors(path):

@@ -47,7 +47,7 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 
 Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
-`claude plugin details` should list four agents (advisor, builder, coordinator, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
+`claude plugin details` should list five agents (advisor, builder, coordinator, expert, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
 `wf-start` starts a project's coordinator. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
 
@@ -101,7 +101,7 @@ An `ask` rule wins over an `allow` rule for the same command. It matches the com
 
 ## Set up a project
 
-In the project's folder, run `wf-start --kit <kit>`, with a kit from step 1. It opens the coordinator in Rex and has it run its restart procedure. When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result.
+In the project's folder, run `wf-start --kit <kit>`, with a kit from step 1. It opens the coordinator in Rex and has it run its restart procedure. When the project isn't set up yet, the coordinator offers to do steps 3 to 5 below. Before it reads the repo, it asks whether any folder must stay closed to every session, and waits while you add the rules for it. Then it works out what it can, asks you for the rest, and shows you the result. At the end it asks whether there is a subject in the project that you do not know well, for [the expert](#optional-the-expert).
 
 Two things stay with you, because the coordinator leaves anything that names a private folder to you:
 
@@ -216,6 +216,23 @@ Set it up in the Claude desktop app, once per project, on the computer where the
 The task runs only while the app is open and the computer is awake. After a missed week, the app starts one catch-up run (code.claude.com/docs/en/desktop-scheduled-tasks.md).
 
 The app keeps its own copy of the prompt. When `templates/upkeep.md` changes, paste it in again. When you remove the project from pdlc, delete the task too.
+
+## Optional: the expert
+
+If a project is about something you do not know well, an expert can tell you what there is to decide, what people usually do, and how sure that is. It searches the web and gives its sources. It only advises.
+
+**Do not use the expert on a project where a private word in a web search is not acceptable.** It reads the project's `spec_files`, and it is told to search in general terms only, with no names and nothing copied from the project. But that is an instruction, and nothing blocks a search that breaks it. To keep the advisor from asking the expert in such a project too, write a line in `workflow-rules.md` that says so, for example `- Never use pdlc:expert in this project.`
+
+It needs a project that is set up. If the project has protected folders, check that their Read deny rule (step 4) is in the settings of the project's kit: the expert reads files without a shell, so the guard does not see it.
+
+1. In a terminal, run `wf-start <prefix> --expert "SUBJECT"`. It opens in Rex and lists the decisions the subject will bring up, with the usual practice for each. To ask one question instead, add `--prompt "QUESTION"`.
+2. Read the list, ask what you want, and tell the expert what you decide. It writes a draft, `expert-<subject>-principles.md`, in the state folder's `reports/`. Every entry is "Open" until you say what you decided. Only decided entries are rules for the build.
+3. To make the draft part of the project, ask the coordinator to have the advisor land it. The advisor puts it in the product repo as `docs/<subject>-principles.md`, through a pull request. You say yes to the push and to the merge, as always. Read it first: in a public repo anyone can.
+4. Once it is on `main`, the advisor adds the file to the end of `spec_files` in `workflow.toml`. From then on it uses the decided entries for task prompts and reviews.
+
+A project has one expert session. To start on another subject, name it there. The advisor can also ask the expert one question by itself, when a task depends on the subject and the file has no answer. It then tells you what it asked and what came back.
+
+Each run uses your Claude plan.
 
 ## Optional: the inbox
 
