@@ -914,7 +914,7 @@ class ExpertTest(unittest.TestCase):
             "- **Usual practice:**",
             "- **When it does not fit:**",
             "- **Label:** Established practice, Judgment or Not verified",
-            '- **Sources:** [<title>](<link>): "<short quote>"',
+            '- **Sources:** [<title>](<link>), for <the claim it supports>: "<short quote>"',
             "- **Checked:** <YYYY-MM-DD>",
             "- **Status:** Open",
             "- **Status:** Decided by <owner>, <YYYY-MM-DD>: <what the owner chose, if not the usual practice>",

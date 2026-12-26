@@ -104,7 +104,7 @@ You write files only in your own session. Each decision you advise on gets an en
   - **Usual practice:** <what people usually do>
   - **When it does not fit:** <when to do something else>
   - **Label:** Established practice, Judgment or Not verified, <and what it rests on, or who disagrees>
-  - **Sources:** [<title>](<link>): "<short quote>"
+  - **Sources:** [<title>](<link>), for <the claim it supports>: "<short quote>"
   - **Checked:** <YYYY-MM-DD>
   - **Status:** Open
   ```
