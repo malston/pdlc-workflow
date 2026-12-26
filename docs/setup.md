@@ -47,7 +47,7 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 
 Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
-`claude plugin details` should list three agents (builder, coordinator, advisor) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
+`claude plugin details` should list four agents (advisor, builder, coordinator, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
 `wf-start` starts a project's coordinator. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
 
@@ -123,7 +123,7 @@ Fill in the profile:
 1. Fill in every `<...>` placeholder in `workflow.toml`.
 2. Set the project's commands under `[commands]`. The agents run `test` and `lint` on every code task. Leave `""` for a command the project does not have.
 3. Point `spec_files` at files the product repo has, in priority order: the first one wins. The agents expect a spec, a task list with each task's acceptance criteria, and a plan. If security matters in this project, write down its principles. This step is the owner's, since only the owner can say which risks are acceptable. Copy `templates/security-principles.md` to `docs/security-principles.md` in the product repo (make `docs/` if it is not there) and fill it in. Copy each line under "What always needs the owner" into `workflow-rules.md` too, since every session sees that file. Then get the file onto `main` on GitHub, since builders start from there, and add it to the end of `spec_files`. Don't name it `SECURITY.md`: GitHub shows a file with that name as the repo's security policy. In a public repo anyone can read this file, so leave out anything you would not publish.
-4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters.
+4. Write the project's hard rules in `workflow-rules.md`, at most 9,000 characters. If they name a pane that must not be read, and you use [the inbox](#optional-the-inbox), put that pane's session label or folder on the `closed` list in `inbox.toml` too: the inbox does not load a project's rules.
 5. Give the project a `session_prefix` no other project uses, since its Rex session labels and builder worktree names are built from it. The project folder's name is a good choice.
 6. For each folder no session may open, uncomment the `[[protected]]` block in `workflow.toml` and fill it in, one block per folder. With no entries nothing is protected, and `wf-check` still passes ("no protected entries, so no canary calls").
 
@@ -216,6 +216,26 @@ Set it up in the Claude desktop app, once per project, on the computer where the
 The task runs only while the app is open and the computer is awake. After a missed week, the app starts one catch-up run (code.claude.com/docs/en/desktop-scheduled-tasks.md).
 
 The app keeps its own copy of the prompt. When `templates/upkeep.md` changes, paste it in again. When you remove the project from pdlc, delete the task too.
+
+## Optional: the inbox
+
+The inbox is one read-only session that lists what every project needs from you: sessions stopped at a prompt, questions from your coordinators, and issues that wait for you in a [beads](https://github.com/gastownhall/beads) task list. It needs the `beads` command on your PATH.
+
+1. Create `inbox.toml` in the folder that holds your registry, `~/.config/pdlc/` by default:
+
+   ```toml
+   kit = "<kit>"
+   tasks = "<folder of your beads task list>"
+   ```
+
+   Choose the kit with care: text from every project goes to the Claude account behind that kit, screens, handoffs and issue titles included. If one project's rules keep its data out of an account, use a kit on another one, or put that project's sessions on the `closed` list. `closed` covers screens only, not handoffs or issues. The same goes for `wf-start --inbox --kit <name>`, which overrides the file.
+
+2. It reads the screens of sessions in projects that pdlc is set up for, and no others. It needs the registry, `profiles.toml`, beside `inbox.toml`: if no project is set up yet, create that file and leave it empty. To let it read more, list folders: `open_screens = ["~/code/<folder>"]`.
+3. To keep a session closed to it, list its label or folder: `closed = ["<session label>", "~/<folder>"]`. Do this for every pane that a project's `workflow-rules.md` says must not be read, since the inbox does not load those rules.
+4. If a project has a `[[protected]]` entry with a `variable`, the inbox reads no screen at all until it can tell where that folder is. It says so, and names the variable. Putting that name under `may_compare` is your decision, one variable at a time. It lets the `wf-inbox` script, and no agent, look the folder up, only to stay out of it. Write the variable's name, never the folder itself. The variable must also be set in the shell the inbox starts in, and lead to a folder that exists.
+5. Run `wf-start --inbox`. The first time, Claude Code may ask whether you trust that folder. Then ask it anything in the [user guide](user-guide.md#see-what-every-project-needs).
+
+It covers only the computer it runs on, and that computer's copy of the task list. [Reference](reference.md#the-inbox) has the format of the file.
 
 ## Adding another project
 

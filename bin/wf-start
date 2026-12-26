@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wf-start: start a project's coordinator in Rex, with its first message.
+"""wf-start: start a project's coordinator, or the inbox, in Rex, with its first message.
 
 Use it from a terminal at the start of the day, or after the coordinator asks
 for a restart. It reads the kit, folder and session name from the project's
@@ -23,15 +23,17 @@ from dataclasses import dataclass  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+import pdlc_inbox  # noqa: E402
 import pdlc_profile  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
+INBOX_MESSAGE = "What needs me?"
 NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
 ROLE_LABEL = re.compile(r"-(coordinator|advisor)$|-build-task-")
 
-DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure."
+DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure. Or start the inbox."
 EPILOG = """\
 PROJECT is the project's session prefix, the name of its folder, or a path. With
 none, it is the project the current folder is in. A registered project's name
@@ -40,12 +42,17 @@ wins over a folder of that name here, so write ./NAME for the folder.
 To set up a new project, run `wf-start --kit <kit>` in its folder. The coordinator
 then offers to set it up. Without --kit, wf-start lists your kits.
 
+With --inbox and no PROJECT, wf-start opens the inbox instead: a read-only agent
+that lists what every project needs from you. Its settings are in inbox.toml,
+beside the registry.
+
 examples:
   wf-start coderay                 a new Rex session, and the app goes to it
   wf-start coderay --window        a new tab in this session
   wf-start coderay --split right   a pane beside this one
   wf-start coderay --here          this terminal, such as to start again after /exit
   cd ~/code/new-app && wf-start --kit work
+  wf-start --inbox                 what does every project need from me?
 
 If the coordinator's session is already open, wf-start goes to it and starts
 nothing. It finds that session by its name, so it does not see a coordinator
@@ -207,6 +214,14 @@ def find_project(wanted):
     return Project(folder, prefix, filled(workflow.get("kit")), source, labels)
 
 
+def find_inbox():
+    """The inbox, as a Project. It starts beside its settings, a folder where no project's rules load."""
+    settings = pdlc_inbox.load_settings()
+    source = pdlc_inbox.settings_path()
+    folder = real_folder(source.parent, f"cannot find the folder of {source}.")
+    return Project(folder, "inbox", settings.kit, source, ["inbox"])
+
+
 def list_kits():
     """The names of the kits claude-kit lists."""
     result = subprocess.run(["claude-kit", "kits"], capture_output=True, text=True)
@@ -249,6 +264,10 @@ def go_to(session, label):
 
 
 def start(args):
+    if args.inbox and args.project:
+        raise StartError(f"--inbox covers every project, so leave out {args.project}. Ask about it in the inbox.")
+    if args.prompt is None:
+        args.prompt = INBOX_MESSAGE if args.inbox else FIRST_MESSAGE
     if args.prompt.startswith("-"):
         raise StartError("--prompt cannot start with a dash, since Claude Code would read it as an option.")
     if not args.prompt.isprintable():
@@ -256,7 +275,7 @@ def start(args):
     for tool in ("rex", "claude-kit"):
         if not shutil.which(tool):
             raise StartError(f"cannot find {tool} on PATH. docs/setup.md says where to get it.")
-    project = find_project(args.project)
+    project = find_inbox() if args.inbox else find_project(args.project)
     kit = args.kit or project.kit
     if not kit:
         kits = ", ".join(list_kits()) or "none"
@@ -269,13 +288,14 @@ def start(args):
         raise StartError("--window, --split and --here work only inside Rex. Leave them out to open a new session.")
 
     label = project.labels[0]
-    command = ["claude-kit", kit, "--agent", "pdlc:coordinator", "--effort", "high", "-n", label]
+    agent = "pdlc:inbox" if args.inbox else "pdlc:coordinator"
+    command = ["claude-kit", kit, "--agent", agent, "--effort", "high", "-n", label]
     if args.prompt:
         command.append(args.prompt)
     typed = shlex.join(command)
     if not args.here and len(typed.encode()) > TYPED_LIMIT:
         raise StartError(f"--prompt is too long to type into a terminal: keep the whole command under {TYPED_LIMIT} bytes.")
-    again = ["wf-start", project.prefix if project.source else str(project.folder), "--here"]
+    again = ["wf-start", "--inbox" if args.inbox else project.prefix if project.source else str(project.folder), "--here"]
     if args.kit:
         again += ["--kit", args.kit]
     where = (
@@ -337,13 +357,17 @@ def main():
         prog="wf-start", description=DESCRIPTION, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("project", nargs="?", metavar="PROJECT", help="the project to start (default: the current folder's)")
+    parser.add_argument("--inbox", action="store_true", help="start the inbox, which covers every project, instead of a coordinator")
     place = parser.add_mutually_exclusive_group()
     place.add_argument("-w", "--window", "--tab", action="store_true", help="open it in a new tab of this Rex session (only inside Rex)")
     place.add_argument("-s", "--split", choices=("right", "left", "above", "below"), help="open it in a pane beside this one (only inside Rex)")
     place.add_argument("--here", action="store_true", help="run it in this terminal, and name this Rex session after it (another role's session keeps its name)")
     parser.add_argument("-k", "--kit", metavar="NAME", help="the claude-kit kit (default: the project's own)")
     parser.add_argument(
-        "-p", "--prompt", metavar="TEXT", default=FIRST_MESSAGE, help='the first message (default: "%(default)s"); "" for none'
+        "-p",
+        "--prompt",
+        metavar="TEXT",
+        help=f'the first message (default: "{FIRST_MESSAGE}", or "{INBOX_MESSAGE}" with --inbox); "" for none',
     )
     parser.add_argument("-n", "--dry-run", action="store_true", help="show what it would do, and do nothing")
     try:

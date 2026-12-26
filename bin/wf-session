@@ -14,6 +14,9 @@ wf-session: drive a Claude Code session running in a Rex session.
   wf-session tail LABEL [LINES]         print the last LINES non-blank lines (default 40)
   wf-session send LABEL TEXT            type TEXT into LABEL and press Enter
   wf-session busy LABEL                 exit 0 if LABEL is working, 1 if idle
+  wf-session state LABEL [LINES]        print busy, idle or prompt (one is open), then the
+                                        last LINES non-blank lines (default 40), both from
+                                        one reading of the screen
 
 Option, before the command:
   -b BLOCK, --block BLOCK   use this terminal block of the session, whatever runs in
@@ -30,7 +33,8 @@ so send types only a single command that starts it: claude or claude-kit with
 --agent, with or without a launcher such as mise exec -- before it. -b skips this
 check.
 
-LABEL is the Rex session label (rex session ls), for example advisor or build-task-3.
+LABEL is the Rex session label (rex session ls), for example advisor or build-task-3,
+or the session's ID.
 LINES and MAX_SECONDS are whole numbers. A session counts as working while its
 footer shows "esc to interrupt" or a running background shell or agent. wait
 needs two idle readings in a row, 5 seconds apart, so a pause between tool calls
@@ -54,11 +58,11 @@ session_id() {
   local id
   id=$(rex session ls --json | python3 -c '
 import json, sys
-label = sys.argv[1]
+wanted = sys.argv[1]
 try:
     data = json.load(sys.stdin)
     items = data if isinstance(data, list) else data.get("sessions", [])
-    match = next((s for s in items if s.get("label") == label), {})
+    match = next((s for key in ("session_id", "label") for s in items if s.get(key) == wanted), {})
 except (ValueError, AttributeError, TypeError):
     sys.exit("wf-session: cannot read the Rex session list from rex session ls --json (is Rex running?)")
 print(match.get("session_id") or "")
@@ -71,9 +75,11 @@ print(match.get("session_id") or "")
 # take the focused block, where a shell in another tab would run the text as a command.
 choose_block() {
   python3 -c '
-import json, shlex, subprocess, sys
+import json, os, shlex, subprocess, sys
 
-sid, label, command, text = sys.argv[1:]
+script, sid, label, command, text = sys.argv[1:]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(script)), "..", "lib"))
+import pdlc_rex
 SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login")
 
 def rex(*args):
@@ -83,8 +89,7 @@ def rex(*args):
 def terminal_blocks():
     try:
         blocks = rex("block", "ls", "-s", sid, "--json")["blocks"]
-        # Only terminal blocks can say what they run.
-        ids = [b["block_id"] for b in blocks if b["flavor"] == "com.superlogical.terminal.shell"]
+        ids = [b["block_id"] for b in blocks if b["flavor"] == pdlc_rex.TERMINAL]
         if all(isinstance(i, str) and i for i in ids):
             return ids
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
@@ -92,13 +97,12 @@ def terminal_blocks():
     sys.exit(f"wf-session: cannot read the blocks of {label} from rex block ls, so nothing was typed")
 
 def in_front(block):
-    """The program in front in a block, by the rule Rex names a process with."""
+    """The program in front in a block."""
     try:
-        front = rex("block", "call", "-s", sid, "-b", block, "process")["foreground"]
-        name = (front.get("script") or front.get("argv0") or front.get("name")).split("/")[-1]
+        name = pdlc_rex.program_in_front(rex("block", "call", "-s", sid, "-b", block, "process"))
         if name:
             return name
-    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
+    except (subprocess.CalledProcessError, ValueError):
         pass
     sys.exit(f"wf-session: Rex cannot say what {block} in {label} runs, so nothing was typed. Choose the block where Claude is running with -b BLOCK; rex block ls -s {label} lists them.")
 
@@ -141,7 +145,7 @@ if len(claudes) != 1:
     listed = "".join("\n  {}  {}".format(block, name.lstrip("-")) for block, name in programs.items())
     sys.exit(f"wf-session: {problem}, so nothing was typed and no screen was read. Choose one with -b BLOCK:{listed}")
 print(claudes[0])
-' "$sid" "$label" "$cmd" "${3:-}"
+' "${BASH_SOURCE[0]}" "$sid" "$label" "$cmd" "${3:-}"
 }
 
 block=()
@@ -160,7 +164,7 @@ case "$cmd" in
   -h|--help|help|"") usage; exit 0 ;;
   busy) (( $# == 2 )) || { usage; exit 1; } ;;
   send) (( $# == 3 )) && [[ -n "$3" ]] || { usage; exit 1; } ;;
-  tail|wait) (( $# == 2 || $# == 3 )) || { usage; exit 1; }; [[ -z "${3+x}" ]] || number "$3" ;;
+  tail|wait|state) (( $# == 2 || $# == 3 )) || { usage; exit 1; }; [[ -z "${3+x}" ]] || number "$3" ;;
   wait-for) (( $# == 3 || $# == 4 )) && [[ -n "$3" ]] || { usage; exit 1; }; [[ -z "${4+x}" ]] || number "$4" ;;
   *) echo "wf-session: unknown command $cmd" >&2; usage; exit 1 ;;
 esac
@@ -195,6 +199,11 @@ prompt_open() { show | tail -8 | quotes_a_prompt; }
 case "$cmd" in
   tail) read_screen; show | tail -n "${3:-40}" ;;
   busy) read_screen; busy ;;
+  state)
+    read_screen
+    if prompt_open; then echo prompt; elif busy; then echo busy; else echo idle; fi
+    show | tail -n "${3:-40}"
+    ;;
   send)
     if printf '%s\n' "$3" | quotes_a_prompt; then
       echo "wf-session: the text quotes words that mark an open prompt, such as \"esc to cancel\", so nothing was typed. Put the text in a file and send its path." >&2; exit 1

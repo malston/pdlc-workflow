@@ -6,6 +6,7 @@ each one runs, in the shapes Rex 1.0.1 prints. PATH is the fake's folder plus /u
 so on macOS the script runs under the system bash 3.2.
 """
 
+import ast
 import json
 import os
 import subprocess
@@ -812,6 +813,85 @@ class ShellInFrontTest(WfSessionTest):
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
         self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
+
+
+class StateTest(WfSessionTest):
+    """`state` is how wf-inbox reads a screen: one reading, for the state and the lines both."""
+
+    def state(self, *args):
+        self.log.unlink(missing_ok=True)
+        return self.run_session("state", *args)
+
+    def test_prints_the_state_then_the_last_lines_of_the_same_reading(self):
+        for name, screen, state in (("idle", IDLE, "idle"), ("busy", BUSY, "busy"), *((n, s, "prompt") for n, s in PROMPTS.items())):
+            with self.subTest(screen=name):
+                self.set_screens(screen)
+                result = self.state("build", "2")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                shown = [line for line in screen.splitlines() if line.strip()]
+                self.assertEqual(result.stdout.splitlines(), [state, *shown[-2:]])
+                self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S2", *ONLY]])
+
+    def test_an_open_prompt_counts_before_work_in_the_background(self):
+        self.set_screens(PROMPTS["merge"] + "  1 shell \u00b7 esc to interrupt\n")
+        self.assertEqual(self.state("build", "1").stdout.splitlines()[0], "prompt")
+
+    def test_prints_40_lines_unless_told_otherwise(self):
+        self.set_screens("".join(f"row {n}\n" for n in range(60)))
+        self.assertEqual(self.state("build").stdout.splitlines(), ["idle", *(f"row {n}" for n in range(20, 60))])
+
+    def test_a_blank_screen_is_idle_with_no_lines(self):
+        self.set_screens("  \n\n")
+        self.assertEqual(self.state("build").stdout, "idle\n")
+
+    def test_a_failed_capture_is_an_error_that_prints_no_state(self):
+        self.env["FAKE_REX_FAIL_AT"] = "1"
+        result = self.state("build")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("wf-session: rex capture failed for build", result.stderr)
+
+    def test_a_block_picked_by_hand_is_the_one_read(self):
+        self.set_blocks(block("zsh", ZSH, screen="$\n"), block("claude", CLAUDE, screen="claude screen\n"))
+        result = self.run_session("-b", "block:claude", "state", "build")
+        self.assertEqual(result.stdout, "idle\nclaude screen\n")
+        self.assertEqual(self.block_calls(), [])
+
+    def test_needs_a_label_and_a_whole_number(self):
+        for args in ((), ("",), ("build", "x"), ("build", "5", "x")):
+            with self.subTest(args=args):
+                self.assert_usage_error(self.state(*args))
+
+    def test_the_help_lists_it(self):
+        self.assertIn("wf-session state LABEL [LINES]", self.run_session("--help").stdout)
+
+
+class SessionIdTest(WfSessionTest):
+    def test_a_session_id_works_in_place_of_a_label(self):
+        # The only way to name a session with no label, or one of two with the same label.
+        self.sessions.write_text(json.dumps({"sessions": [{"label": "twin", "session_id": "S1"}, {"label": "twin", "session_id": "S2"}, {"session_id": "S3"}]}))
+        for wanted, found in (("twin", "S1"), ("S1", "S1"), ("S2", "S2"), ("S3", "S3")):
+            with self.subTest(wanted=wanted):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_session("tail", wanted).returncode, 0)
+                self.assertEqual(self.calls_except_ls(), [["capture", "-s", found, *ONLY]])
+
+    def test_an_id_wins_over_a_label_that_copies_it(self):
+        self.sessions.write_text(json.dumps({"sessions": [{"label": "S2", "session_id": "S1"}, {"label": "build", "session_id": "S2"}]}))
+        self.assertEqual(self.run_session("tail", "S2").returncode, 0)
+        self.assertEqual(self.calls_except_ls(), [["capture", "-s", "S2", *ONLY]])
+
+
+class SharedCodeTest(WfSessionTest):
+    def test_finds_the_plugins_lib_folder_through_a_link(self):
+        link = self.tmp / "wf-session"
+        link.symlink_to(WF_SESSION)
+        self.set_blocks(block("zsh", ZSH), block("claude", CLAUDE, screen="claude screen\n"))
+        result = subprocess.run([str(link), "tail", "build"], capture_output=True, text=True, env=self.env, cwd=self.tmp, timeout=60)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "claude screen\n", ""))
+
+    def test_the_shared_code_parses_on_an_old_python(self):
+        # wf-session runs it with whatever python3 is on PATH.
+        ast.parse((REPO / "lib" / "pdlc_rex.py").read_text(), feature_version=(3, 7))
 
 
 if __name__ == "__main__":

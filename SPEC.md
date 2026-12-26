@@ -14,18 +14,23 @@ Plugin name: `pdlc` (agents load as `pdlc:coordinator` and so on; rename before 
 agents/coordinator.md            drives the sessions through Rex; the only role that merges
 agents/advisor.md                writes task prompts and reviews PRs
 agents/builder.md                builds one task, test first
-bin/wf-start                     starts a project's coordinator in Rex, for the owner
-bin/wf-session                   Rex driver (wait, wait-for, tail, send, busy), each with -b BLOCK
+agents/inbox.md                  lists what every project needs from the owner; read-only
+bin/wf-start                     starts a project's coordinator, or the inbox, in Rex, for the owner
+bin/wf-session                   Rex driver (wait, wait-for, tail, send, busy, state), each with -b BLOCK
+bin/wf-inbox                     reports issues, sessions and handoffs that wait for the owner; read-only
 bin/wf-init                      sets up a project: profile, registry entry, memory files, excludes
 bin/wf-check                     runs a canary Bash call through the guard per protected entry; prints blocked or NOT BLOCKED
 bin/wf-stage                     builds a clean-room folder from a manifest
 bin/wf-names                     checks files for names that must not be published
-hooks/hooks.json                 PreToolUse Bash|Monitor -> protected_bash_guard.py; SessionStart -> print_rules.py
+hooks/hooks.json                 PreToolUse Bash|Monitor -> protected_bash_guard.py, inbox_guard.py; SessionStart -> print_rules.py
 hooks/protected_bash_guard.py    refuses commands that name a protected folder; entries read from registered profiles
+hooks/inbox_guard.py             lets the inbox agent run wf-inbox and nothing else
 hooks/print_rules.py             prints the session's workflow-rules.md, or nothing outside a profile
 hooks/clean_room_guard.py        limits a clean-room session to its folder; writable files from arguments
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
 lib/pdlc_settings.py             finds the settings files that need the guard entry and judges it (shared by wf-check and wf-init)
+lib/pdlc_inbox.py                reads inbox.toml (shared by wf-inbox and wf-start)
+lib/pdlc_rex.py                  names the program in front in a Rex block (shared by wf-session and wf-inbox)
 lib/pdlc_names.py                finds forbidden words by keyed hash (shared by wf-names and the tests)
 lib/forbidden-words.hmac         the keyed hashes of the forbidden words
 templates/                       workflow.toml, workflow-rules.md, handoff.md, decisions.md, carry-forward.md, rulings.md,
@@ -132,6 +137,49 @@ Not covered: a session with one terminal block and some other program in front, 
 
 **Waiting for a session.** `wf-session wait` judges only the screen, and a screen can mislead: a session showing a shell's detail reads as idle while it works, and a done line can be indented, bulleted or scrolled out of view. So whenever a session stops, done or needing an answer, it creates a done file, `<state_dir>/reports/<name>.done`, as its last step, and `wf-session wait-for LABEL FILE [MAX_SECONDS]` blocks until that file exists and the session is idle, by the same two idle readings in a row as `wait`, both taken once the file exists. It then prints the file and the session's last 40 lines. Exit codes match `wait`: 2 on a timeout (default 3600 s), saying whether the file or the two idle readings were missing, and 1 on a failed rex call.
 
+**Reading a state once.** `wf-session state LABEL [LINES]` prints `busy`, `idle` or `prompt`, then the last lines, all from one reading of the screen. An open prompt counts before work in the background. One reading can show a pause between two steps as idle. In every command, LABEL can also be a session ID, and an ID wins over a label that copies it.
+
+## The inbox
+
+The owner runs several projects at once, and a question or a permission prompt can sit unseen in a session. The inbox is one agent, `pdlc:inbox`, to ask "what needs me?". It covers every project in the owner's beads task list, with or without a profile. Approvals stay in each project's own session.
+
+**The parts.** `wf-inbox` does all the reading and prints one report. The agent runs it, ranks what it finds and answers. `wf-start --inbox` opens the agent in a Rex session labelled `inbox`, in the folder that holds `inbox.toml`, so no project's rules load. `inbox.toml` sits beside the registry and holds `kit`, `tasks`, `open_screens`, `closed` and `may_compare` (docs/reference.md has the format). An unknown key is an error, so a misspelled `closed` cannot pass unseen. So is an entry with spaces around it or a character that does not show, since it would match nothing. An error gives the number of the entry and not its text, which could be the path of a protected folder. Labels are compared as the report shows them. A `closed` folder that does not exist is not an error, since a folder can be gone for a while, but the report has a line with its number.
+
+**What it reports.** With no PROJECT: the open issues labelled `human`, `ready-for-human` or `needs-info`, with those that another issue blocks counted apart; the Rex sessions where Claude is running; and the "Waiting on the owner" section of each registered profile's handoff. With one: all of that project's issues that are not closed, its sessions and its handoff. Labels in the task list name the projects, and a label can differ from a session prefix. So an issue is matched to a session only when the label is one of the project's names, or the exact prefix of the session's label. When nothing matches, the report says "no open session", or "open sessions not known" when Rex did not list or describe them all, or `wf-inbox` cannot tell which folder or repo one is in. A report on one project names such sessions apart, since they may belong to it. A session in a protected folder is named there too, but does not turn "no open session" into "not known".
+
+**Read-only in fact.** The text it reads could hold instructions, and a key press at a prompt can approve a merge. So this does not rest on the agent's instructions:
+
+- The agent's only tool is Bash. In a live check (Claude Code 2.1.358, 2026-12-25), `tools: Bash` left no other tool, MCP tools included.
+- `hooks/inbox_guard.py`, a PreToolUse hook for Bash and Monitor, lets `pdlc:inbox` run exactly `wf-inbox`, `wf-inbox PROJECT` or `wf-inbox --help`, and refuses all else, a call with `run_in_background` or `dangerouslyDisableSandbox` set included. It skips Claude Code's permission prompt for those three. It goes by the input's `agent_type`, which holds `pdlc:inbox` in a session started with `--agent`, also by the plain name `inbox` (same live check), and in a subagent (hooks.md). For any other agent, or none, it allows the call and prints nothing. It is on wherever the plugin is, since a plugin's hook cannot be scoped to one agent, and it fails closed like the protected-folder guard.
+- `wf-inbox` runs only `rex session ls`, `rex block ls` and `rex block call ... process`, `beads list` and `beads blocked` with `--readonly --sandbox`, `git rev-parse`, and `wf-session state`. It starts no Rex server and writes no file.
+
+**Which screens it reads.** `wf-inbox` decides this for each session before any capture. It reads a screen only when Claude is the program in front in that block, when a registered profile or a folder under `open_screens` covers the folder Claude runs in, and when neither the session's label nor its folder is on the `closed` list. `closed` is for screens only, as the owner ruled: a closed project's handoff and issues still show in the report. A git worktree counts as part of its main checkout. When that cannot be told, because the session's folder is gone, `git` is not on PATH, or `git` fails inside a repo, the screen is not read, since the repo could be a closed or a protected one. `closed` wins over everything else, and there a difference in upper and lower case does not matter. For any other session it gives the label and folder, and says why the screen was not read. The text of a working session is left out. With no `inbox.toml`, or a broken one, the closed list is not known, so it reads no screen.
+
+**Protected folders.** This check comes before every other one on a session, and before any command runs on its folder. It covers every `[[protected]]` entry in every registered profile. A needle can be a name or a path: a `/` at its end is dropped, and one that starts with `~` or `/` is also compared as the full path it leads to. A session whose folder contains a needle, in any case, is not read, and neither is a handoff at such a path. Nor does beads run when the path of the task list holds one. When the registry is missing, or it or a profile is broken, `wf-inbox` cannot tell what is protected, so it reads no screen and no handoff. An empty registry file says that no project is registered.
+
+An entry can name its folder by a variable only, and the rule for every agent and script is that nothing gets at that value. `may_compare` is the one exception, ruled by the owner, for `wf-inbox` alone:
+
+- It reads the value of a variable only when a `[[protected]]` entry names it and the owner has put its name under `may_compare`. That is the owner's decision, one variable at a time. No default, example or message lists one.
+- It uses the value only to compare it with session folders, a worktree's main checkout included. The value is in no report, no error and no argument of a command. A session in that folder is reported by its label, without the folder.
+- When an entry's variable is not listed, not set or empty, or does not lead to an existing folder by a full path, `wf-inbox` does not know where the folder is. It then reads no screen, leaves out every session's folder, since any of them could be the protected one, and names the variable and its `workflow.toml`. For one that is not listed, it does not say whether it is set.
+
+**Copied text.** Every copied line starts with `  | `, control characters are removed, and names and labels stay on one line, so nothing copied can pass for the report's own words. Claude Code gives a session about 30,000 characters of a command's output and saves the rest to a file (tools-reference.md), which this agent cannot open. So the report stays under 28,000: it shortens screens and handoffs first, and says when it did.
+
+**What it cannot read is a line in the report**, never a silent gap: a missing or broken `inbox.toml`, beads or Rex missing, failing or not answering in time, a session or block Rex cannot describe, a missing or broken registry, a broken profile, and a handoff that is missing or lacks the section. The error text of Rex and beads is not repeated, since it could name a folder. An unexpected error prints its kind and place only.
+
+Not covered:
+
+- A pane that a project's rules close when nobody has put it on the `closed` list. The inbox never loads those rules.
+- A handoff or the task list inside a folder known only by a variable, since the value is compared with session folders only. And with a broken or missing registry the needles are not known, so beads then runs on the task list without that check.
+- A protected folder's path that copied text already spells out. The owner ruled that the report may show it when a screen, a handoff, an issue title, an issue label or a session label already has it, so copied text is not cleaned. What the script writes itself never holds the value.
+- A worktree of a bare repo or of one made with `git init --separate-git-dir`, and a repo or submodule inside another repo's worktree. The first has no main checkout, and for the others `git` does not name it. So only their own folders are compared with the `closed` list and the protected folders.
+- A folder inside a repo, when `closed` or a protected variable names it and the session runs in the copy of that folder in a worktree. Only the top of the main checkout is compared. The same goes for a needle written as a path, such as `~/code/acme/sealed`. A needle that is a plain folder name, such as `sealed`, does cover the copy.
+- What was on a screen before Claude started there, if it is still in the last 40 lines, and a program that quits between the check and the reading.
+- A session where Claude runs under another program that is in front, such as `ssh` or `tmux`: it is not listed.
+- A hook in the owner's settings that rewrites commands: the guard sees the command before the rewrite. A shell alias or function named `wf-inbox` runs in place of the script.
+- Which Claude account the kit uses. Text from every project goes to that one account, and nothing checks it against a project's rules.
+- Other Macs, and how long a session has waited: Rex does not say.
+
 ## Guards
 
 **Protected-folder Bash guard.** Refuses any Bash or Monitor command (both run a shell command) that contains a `needle` (any case) or expands, assigns or prints a `variable` (`$ACME_SEALED_DIR`, `ACME_SEALED_DIR=`, `printenv ACME_SEALED_DIR`, `env | grep ACME_SEALED_DIR`) from any `[[protected]]` entry, in every profile the registry lists. Naming a variable alone, as in `grep -rn ACME_SEALED_DIR src/`, is allowed. The guard misses other ways to get at the value, such as `env > <file>` or `python3 -c` with `os.environ`, even in a command that then opens the folder. The pdlc agents' own rules forbid them; other sessions have no such rule.
@@ -165,5 +213,6 @@ The `Read(...)` deny rule still goes in the user and kit settings by hand, becau
 
 - Each change is red first.
 - Covered: guard with no registry, a registry naming a missing profile, a malformed `workflow.toml`, two profiles with protected entries; profile lookup from a root, a subfolder, a worktree, and an unregistered folder; `print_rules.py` for each SessionStart trigger, outside a profile, and with a rules file over 9,000 characters; `wf-check` reporting NOT BLOCKED against a guard that allows; installed copy matches source; `wf-init` on a temp git repo; `wf-stage` building a staging folder from a fixture; `claude plugin validate .` passes.
+- `wf-inbox` is tested with a fake `rex` and `beads` that record their arguments, and the real `wf-session` and `git`. Its tests check which screens were captured, and that a protected folder's place is in no output and no argument. `inbox_guard.py` is run as a subprocess, as Claude Code does.
 - `wf-session` is tested with a fake `rex` on PATH that records its arguments and serves a set screen and set blocks, since the real one needs the Rex app.
 - Run with `python3 -m unittest discover tests`. No dependencies beyond the Python standard library (3.11+ for `tomllib`).
