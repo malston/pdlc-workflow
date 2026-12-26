@@ -851,6 +851,9 @@ class ExpertTest(unittest.TestCase):
             "A number is a suggestion until the owner agrees to it.",
         )
 
+    def test_the_list_has_an_end(self):
+        self.assert_says("Your two jobs", "Stop at the decisions that would change what gets built. Name the rest in one line, and do not research them.")
+
     def test_a_helper_makes_no_list_the_owner_did_not_ask_for(self):
         self.assert_says("Your two jobs", "As a helper, make the list only when the message says that the owner asked for it.")
 
