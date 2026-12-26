@@ -823,6 +823,17 @@ class ExpertTest(unittest.TestCase):
             "Several such facts together can hint at the project, so use only those the search needs.",
         )
 
+    def test_a_method_named_after_a_person_is_a_general_term(self):
+        # Without it, nothing about Cohen's kappa could be looked up.
+        may = "A method or a standard named after a person, such as Cohen's kappa, is a general term and may be in a search. The name of anyone connected with the project may not."
+        self.assert_says("What you may search for and open", may)
+        for name in ("SPEC.md", "docs/setup.md"):
+            with self.subTest(file=name):
+                self.assertIn(may, (ROOT / name).read_text())
+        guide = (ROOT / "docs" / "user-guide.md").read_text()
+        self.assertIn("A method named after a person, such as Cohen's kappa, may be in a search. The name of anyone connected with your project may not.", guide)
+        self.assertIn("A method or a standard named after a person, such as Cohen's kappa, may be in it. The name of anyone connected with the project may not.", read("advisor"))
+
     def test_it_opens_only_addresses_it_found_on_the_web(self):
         self.assert_says(
             "What you may search for and open",

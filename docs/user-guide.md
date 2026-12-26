@@ -94,7 +94,7 @@ Nothing counts until you decide it. The expert keeps a short list, where each it
 
 The advisor can ask the expert a question as well. It tells you when it did, and what came back.
 
-**Don't use the expert on a project where a private word in a web search is not acceptable.** It's told to leave out names and never to copy text from your project, but nothing stops a search that gets this wrong. Its searches may say in general words who your project is for, or how it's used. Several such facts together can hint at your project. If that's not OK, don't use it there. [Setup](setup.md#optional-the-expert) says how to keep the advisor from using it too.
+**Don't use the expert on a project where a private word in a web search is not acceptable.** It's told to leave out names and never to copy text from your project, but nothing stops a search that gets this wrong. A method named after a person, such as Cohen's kappa, may be in a search. The name of anyone connected with your project may not. Its searches may say in general words who your project is for, or how it's used. Several such facts together can hint at your project. If that's not OK, don't use it there. [Setup](setup.md#optional-the-expert) says how to keep the advisor from using it too.
 
 ## See what every project needs
 
