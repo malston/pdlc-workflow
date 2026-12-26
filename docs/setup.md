@@ -223,6 +223,8 @@ If a project is about something you do not know well, an expert can tell you wha
 
 **Do not use the expert on a project where a private word in a web search is not acceptable.** It reads the project's `spec_files`, and it is told to search in general terms only, with no names and nothing copied from the project. But that is an instruction, and nothing blocks a search that breaks it. A search may hold general facts about the project, such as who it is for, in general words. Several of them together can hint at the project. If that is not acceptable either, do not use the expert there. To keep the advisor from asking the expert in such a project too, write a line in `workflow-rules.md` that says so, for example `- Never use pdlc:expert in this project.`
 
+Before you open the expert on a sensitive project, check your personal and project CLAUDE.md files for names: Claude Code loads them into its session. They are left out when the advisor starts it.
+
 It needs a project that is set up. If the project has protected folders, check that their Read deny rule (step 4) is in the settings of the project's kit: the expert reads files without a shell, so the guard does not see it.
 
 1. In a terminal, run `wf-start <prefix> --expert "SUBJECT"`. It opens in Rex and lists the decisions the subject will bring up, with the usual practice for each. To ask one question instead, add `--prompt "QUESTION"`.

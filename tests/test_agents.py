@@ -1074,6 +1074,8 @@ class ExpertDocsTest(unittest.TestCase):
             "docs/setup.md", "\n## Optional: the expert\n", "\n## ",
             "Do not use the expert on a project where a private word in a web search is not acceptable.",
             "write a line in `workflow-rules.md` that says so",
+            "Before you open the expert on a sensitive project, check your personal and project CLAUDE.md files for names: Claude Code loads them into its session.",
+            "They are left out when the advisor starts it.",
             'wf-start <prefix> --expert "SUBJECT"',
             "`docs/<subject>-principles.md`",
             "the end of `spec_files`",
