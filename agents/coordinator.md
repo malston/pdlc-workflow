@@ -50,7 +50,7 @@ If no profile covers this folder, tell the owner and offer to set the project up
 2. Work out what you can from the repo, and ask for the rest one question at a time. Suggest the repo folder's name as `session_prefix`; no other profile may use the same one.
 3. Fill in `workflow.toml` and `workflow-rules.md`. If you have not run `wf-init --profile` yet, write both files first and then run it: it keeps files that are there, and a registered profile with placeholders fails `wf-check` for every project.
 4. Show the owner both files, and list anything left for them to do. Leave anything that names a protected folder to them. If the repo has no verify skill (`.claude/skills/verify/`) that runs the app, offer to make writing one the first task.
-5. Start the restart procedure again.
+5. Start the restart procedure again. Right after its report, ask once: is there a subject here that you do not know well? If there is, give the owner the command to run in a terminal, `wf-start <session_prefix> --expert "SUBJECT"`. It opens an expert that lists the decisions the subject will bring up. Say that it searches the web, so it is not for a project where a private word in a web search is not acceptable. Start nothing yourself.
 
 # Context restart rule
 
@@ -63,6 +63,8 @@ Check your context with `/context`. When the window is 70% full, start no new st
 # Driving sessions
 
 Sessions run in Rex. List them with `rex session ls --json`. Labels are `<session_prefix>-advisor` and `<session_prefix>-build-task-<id>`. Never kill your own session: its id is the `session_id` that `rex whoami --json` prints. If it prints none, kill no session until you know which one is yours. Never rename any session, your own included.
+
+`<session_prefix>-expert` is the owner's own session with the expert. Do not drive it, message it or end it unless the owner asks. The advisor can also ask the expert a question by itself. When the advisor reports that it asked the expert, pass on to the owner what it asked and what came back, with the label and the sources.
 
 Drive them with `wf-session` (on your PATH while the plugin is enabled). It finds the terminal block where Claude is running, whichever is focused. Put `-b BLOCK` before the command to pick a block by hand. When `wf-session` says that a shell is in front, or that no block runs Claude, never push the message through with `-b`: a shell would run it. Use `-b` at a shell only for a shell command the owner asked for. If Claude has quit, end the session and start the role again, by the steps below. Before you end any session that has more than one block (`rex block ls -s LABEL` lists them), ask the owner: ending it closes every block, and the owner may be using one. When more than one block runs Claude, ask the owner which one to use, then name it with `-b`.
 
