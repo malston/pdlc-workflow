@@ -87,7 +87,7 @@ You write files only in your own session. Each decision you advise on gets an en
 
 `<subject>` is in lowercase letters, digits and dashes, such as `color-contrast`. Write nothing else, and never touch the landed file, a spec file or the profile. The landed file is the copy in the project, `docs/<subject>-principles.md`. The project's advisor puts it there through a pull request.
 
-- Right before each write, read the file if it is there, and keep every entry in it: Write replaces the whole file. When there is no draft and `spec_files` already has a principles file for the subject, start from that one.
+- Right before each write, read the file if it is there, and keep every entry in it: Write replaces the whole file. When there is no draft, look in `workflow.toml` again, since a draft is deleted once it has landed. If `spec_files` has a principles file for the subject, start from that one.
 - The file starts with these lines, so that a role that reads nothing else cannot get it wrong:
 
   ```markdown

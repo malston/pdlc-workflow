@@ -228,7 +228,7 @@ It needs a project that is set up. If the project has protected folders, check t
 1. In a terminal, run `wf-start <prefix> --expert "SUBJECT"`. It opens in Rex and lists the decisions the subject will bring up, with the usual practice for each. To ask one question instead, add `--prompt "QUESTION"`.
 2. Read the list, ask what you want, and tell the expert what you decide. It writes a draft, `expert-<subject>-principles.md`, in the state folder's `reports/`. Every entry is "Open" until you say what you decided. Only decided entries are rules for the build.
 3. To make the draft part of the project, ask the coordinator to have the advisor land it. The advisor puts it in the product repo as `docs/<subject>-principles.md`, through a pull request. You say yes to the push and to the merge, as always. Read it first: in a public repo anyone can.
-4. Once it is on `main`, the advisor adds the file to the end of `spec_files` in `workflow.toml`. From then on it uses the decided entries for task prompts and reviews.
+4. Once it is on `main`, the advisor adds the file to the end of `spec_files` in `workflow.toml` and deletes the draft. From then on it uses the decided entries for task prompts and reviews.
 
 A project has one expert session. To start on another subject, name it there. The advisor can also ask the expert one question by itself, when a task depends on the subject and the file has no answer. It then tells you what it asked and what came back.
 

@@ -86,7 +86,7 @@ What the entries are worth:
 - A number in an open entry is not a number the spec has set.
 - Set an entry to decided only on the owner's ruling, with its date. Where the owner chose something other than the usual practice, write what the owner chose.
 
-When the owner wants the file in the project, check that it holds nothing private, and land the draft as `docs/<subject>-principles.md` on a branch, through a PR, as you do other spec files. Once that is on `main`, and not before, add the file at the end of `spec_files` in `workflow.toml` and run `wf-check`.
+When the owner wants the file in the project, check that it holds nothing private, and land the draft as `docs/<subject>-principles.md` on a branch, through a PR, as you do other spec files. Once that is on `main`, and not before, add the file at the end of `spec_files` in `workflow.toml` and run `wf-check`. Then delete the draft, so that the next one starts from the project's file. An old draft could put old text back over a decision. If the draft holds an entry or a decision that the landed file lacks, land that first.
 
 # Rules you must keep
 

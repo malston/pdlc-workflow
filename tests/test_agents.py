@@ -898,7 +898,7 @@ class ExpertTest(unittest.TestCase):
         self.assert_says(
             "The principles file",
             "Right before each write, read the file if it is there, and keep every entry in it: Write replaces the whole file.",
-            "When there is no draft and `spec_files` already has a principles file for the subject, start from that one.",
+            "When there is no draft, look in `workflow.toml` again, since a draft is deleted once it has landed. If `spec_files` has a principles file for the subject, start from that one.",
         )
 
     def test_the_top_of_the_file_says_what_counts(self):
@@ -1001,6 +1001,8 @@ class AskTheExpertTest(unittest.TestCase):
             "advisor", "Asking the expert",
             "land the draft as `docs/<subject>-principles.md` on a branch, through a PR, as you do other spec files",
             "Once that is on `main`, and not before, add the file at the end of `spec_files`",
+            "Then delete the draft, so that the next one starts from the project's file.",
+            "If the draft holds an entry or a decision that the landed file lacks, land that first.",
         )
 
     def test_both_name_the_same_files(self):
