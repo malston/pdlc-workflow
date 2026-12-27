@@ -283,6 +283,17 @@ class FailClosedTest(GuardTest):
             result, f"Restore {folder}, or run `wf-init --remove {folder}` from a plain terminal to unregister it."
         )
 
+    def test_a_needle_written_as_a_path_blocks_and_is_not_repeated(self):
+        folder = self.add_profile("one", "")
+        for needle in ("~/vexley/zorb", "/vexley/zorb", "zorb/", "vexley/zorb", "~zorb", " ~/vexley/zorb "):
+            (folder / "workflow.toml").write_text(f'[[protected]]\nneedle = "{needle}"\n')
+            for tool in ("Bash", "Monitor"):
+                with self.subTest(needle=needle, tool=tool):
+                    result = self.run_guard(json.dumps({"tool_name": tool, "tool_input": {"command": "git status"}}))
+                    self.assert_blocked(result, f"{folder / 'workflow.toml'}: protected entry 1", "the folder's name, not its path", "Every Bash call is blocked")
+                    self.assertNotIn("zorb", result.stderr)
+                    self.assertNotIn("vexley", result.stderr)
+
     def test_malformed_registry_blocks_naming_file_and_line(self):
         self.registry.write_text('[[profile]]\npath = "unclosed\n')
         result = self.run_guard(bash_call("git status"))

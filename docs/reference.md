@@ -49,6 +49,8 @@ variable = "<FOLDER_VARIABLE>"
 message = "What to do instead."
 ```
 
+An entry needs a `needle`, a `variable` or both. `needle` is the folder's name. A path, which is anything with a `/` in it or a `~` at the start, is an error: the guard sees only a command's text, and there a path can be written in many ways. The name matches anywhere in a command, so choose a distinctive one: `private` also blocks `ls /private/tmp/x`.
+
 ## The inbox
 
 The inbox reads its settings from `inbox.toml`, in the same folder as the registry:

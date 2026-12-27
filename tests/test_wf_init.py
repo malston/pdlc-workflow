@@ -298,6 +298,20 @@ class ProfileTest(WfInitTest):
         self.assert_fails(result, "needle must be", "not registered")
         self.assertFalse(self.registry.exists())
 
+    def test_a_needle_written_as_a_path_is_not_registered_or_repeated(self):
+        self.init_profile()
+        self.registry.unlink()
+        workflow = self.profile / "workflow.toml"
+        template = workflow.read_text()
+        for needle in ("~/vexley/zorb", "zorb/", "vexley/zorb", "~zorb", " ~/vexley/zorb "):
+            with self.subTest(needle=needle):
+                workflow.write_text(f'{template}\n[[protected]]\nneedle = "{needle}"\n')
+                result = self.run_init("--profile", str(self.profile), "--root", str(self.product))
+                self.assert_fails(result, f"{workflow}: protected entry 1", "the folder's name, not its path", "not registered")
+                self.assertFalse(self.registry.exists())
+                self.assertNotIn("zorb", result.stdout + result.stderr)
+                self.assertNotIn("vexley", result.stdout + result.stderr)
+
     def test_a_state_dir_outside_the_product_repo_is_not_registered(self):
         self.init_profile()
         self.registry.unlink()

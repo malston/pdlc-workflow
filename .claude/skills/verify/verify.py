@@ -303,6 +303,16 @@ def check_wf_check(box):
     write(empty, "")
     write(open_settings, json.dumps({"env": {"PDLC_REGISTRY": str(empty)}, "hooks": {"PreToolUse": [box.entry]}}))
     box.run("wf-check", "--settings", open_settings, code=1, lacks=["all checks passed"], has=["NOT BLOCKED  ls acme-sealed (exit 0)\n"])
+    box.run("wf-check", code=1, **path_needle(box))
+
+
+def path_needle(box):
+    """A registry with one profile whose needle is a path, and what every script must say, and not say, about it."""
+    folder = box.root / "path-needle"
+    write(folder / "profile/workflow.toml", '[[protected]]\nneedle = "~/code/acme-vault"\n')
+    write(folder / "profiles.toml", f'[[profile]]\npath = "{folder}/profile"\nroots = ["{folder}"]\n')
+    said = f"{folder}/profile/workflow.toml: protected entry 1: needle must be the folder's name, not its path"
+    return {"has": [said], "lacks": ["acme-vault", "all checks passed"], "PDLC_REGISTRY": str(folder / "profiles.toml")}
 
 
 # The hooks
@@ -363,6 +373,7 @@ def check_protected_guard(box):
     tool_call(box, guard, "Monitor", 'cat "$ACME_SEALED_DIR/a"', code=2, has=refused)
     tool_call(box, guard, "Bash", "git status", prints="")
     tool_call(box, guard, "Bash", "git status", code=2, has=["Every Bash call is blocked until this is fixed"], **broken_registry(box))
+    tool_call(box, guard, "Bash", "git status", code=2, **path_needle(box))
 
 
 def check_inbox_guard(box):

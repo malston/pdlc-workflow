@@ -1056,35 +1056,27 @@ class ProtectedTest(WfInboxTest):
                 self.assertNotIn("sealed", report.casefold())
                 self.assertEqual(self.captures(), [])
 
-    def test_a_needle_written_as_a_path_protects_the_folder(self):
-        folder = self.folder("sealed")
-        (self.tmp / "way").symlink_to(self.code)
-        for needle in ("sealed/", "code/sealed//", "~/code/sealed", "~/Code/Sealed/", str(folder), "~/way/sealed", f"{self.tmp}/way/sealed/"):
+    def test_with_a_needle_written_as_a_path_nothing_is_read_and_the_path_is_not_shown(self):
+        folder = self.folder("vexley/zorb")
+        for needle in ("~/code/vexley/zorb", str(folder), "zorb/", "vexley/zorb", "~zorb", " ~/code/vexley/zorb "):
             with self.subTest(needle=needle):
                 shutil.rmtree(self.config / "acme", ignore_errors=True)
                 self.registry.write_text("")
-                self.add_profile("acme", f"[[protected]]\nneedle = {json.dumps(needle)}\n", roots=[self.code])
-                (folder / "handoff.md").write_text("## Waiting on the owner\n- hidden question\n")
-                workflow = self.config / "acme" / "workflow.toml"
-                workflow.write_text(workflow.read_text().replace(str(self.code / "acme"), str(self.code)).replace(".state", "sealed"))
-                self.set_inbox(tasks=str(folder))
+                self.add_profile("acme", f"[[protected]]\nneedle = {json.dumps(needle)}\n", handoff="## Waiting on the owner\n\n- hidden question\n")
                 self.rex["sessions"] = []
-                self.add_session("open", self.code / "acme", "fine to read\n")
+                self.add_session("open", self.code / "acme", "hidden text\n")
                 self.add_session("shut", folder, "hidden text\n")
-                self.add_session("deep", self.folder("sealed/deep"), "hidden text\n")
                 report = self.report()
-                self.assertIn("  | fine to read", report)
-                for name in ("shut", "deep"):
-                    self.assert_not_read(report, name, "it is in a protected folder")
-                self.assertEqual(self.captures(), [("session:1", "block:1")])
-                self.assertIn("The handoff of acme is in a protected folder", self.notes(report))
-                self.assertIn("tasks in inbox.toml is in a protected folder", self.notes(report))
-                self.assertEqual(self.calls("beads"), [])
-                self.assertNotIn(str(folder), report)
-                self.assertNotIn("hidden", report)
+                workflow = self.config / "acme" / "workflow.toml"
+                self.assertIn(f"{workflow}: protected entry 1: needle must be the folder's name, not its path", self.notes(report))
+                for name in ("open", "shut"):
+                    self.assert_not_read(report, name, "cannot tell whether it is in a protected folder")
+                self.assertEqual(self.captures(), [])
+                for text in ("hidden", "vexley", "zorb"):
+                    self.assertNotIn(text, report)
 
-    def test_a_needle_that_is_no_path_is_compared_as_it_is(self):
-        self.add_profile("acme", '[[protected]]\nneedle = "~nobody-here/x"\n[[protected]]\nneedle = "~x"\n')
+    def test_a_needle_with_a_tilde_inside_is_compared_as_it_is(self):
+        self.add_profile("acme", '[[protected]]\nneedle = "a~x"\n')
         self.add_session("open", self.code / "acme", "fine to read\n")
         self.add_session("shut", self.folder("acme/a~x"))
         report = self.report()

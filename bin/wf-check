@@ -30,6 +30,7 @@ RULE_PLACEHOLDER = "- <rule>"
 HELP = f"""\
 Checks, each printed as ok, blocked, or FAIL / NOT BLOCKED / ERROR:
   - The registry exists and loads. With no registry, nothing is protected.
+  - Each [[protected]] entry is valid. A needle is a folder's name, not a path.
   - The installed guard copies under $PDLC_HOME/hooks/pdlc/ match the plugin.
   - Each registered profile's {pdlc_profile.RULES_FILE} is at most \
 {format(pdlc_profile.RULES_LIMIT, ",")}

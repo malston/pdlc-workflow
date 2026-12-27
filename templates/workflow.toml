@@ -26,6 +26,8 @@ task_tags = []
 # A folder no session may open. The Bash guard refuses any command that
 # names the needle, or expands, assigns or prints the variable, in every session on this
 # machine. Uncomment and fill in to use; an entry needs a needle or a variable.
+# The needle is the folder's name, not its path: no / in it and no ~ at the start.
+# It matches anywhere in a command, so a common name blocks other commands too.
 # [[protected]]
 # needle = "<folder-name>"
 # variable = "<FOLDER_VARIABLE>"

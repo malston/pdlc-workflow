@@ -56,10 +56,10 @@ Each part gets a good case, and a refusal or failure where it has one.
 | Part | What is checked |
 |---|---|
 | `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project |
-| `wf-check` | Fails on placeholders, on a missing guard entry and on a guard that lets a call through. Passes when all is filled in |
+| `wf-check` | Fails on placeholders, on a missing guard entry, on a guard that lets a call through and on a needle written as a path. Passes when all is filled in |
 | `hooks.json` | Runs the right hooks for each tool and each kind of session start, and blocks when a guard cannot start |
 | `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry |
-| `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry |
+| `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry and on a needle written as a path, without repeating the path |
 | `inbox_guard.py` | Holds the inbox agent to `wf-inbox`, and leaves other agents alone |
 | `wf-stage` | Builds a folder with exactly the files in the manifest, and refuses to do it twice |
 | `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |

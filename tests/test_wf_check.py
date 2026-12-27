@@ -659,6 +659,15 @@ class RegistryTest(WfCheckTest):
         self.workflow.write_text('[[protected]]\nneedle = ""\n')
         self.assert_fails(self.run_check(), "FAIL     ", str(self.workflow))
 
+    def test_a_needle_written_as_a_path_fails_and_is_not_repeated(self):
+        for needle in ("~/vexley/zorb", "zorb/", "vexley/zorb", "~zorb", " ~/vexley/zorb "):
+            with self.subTest(needle=needle):
+                self.workflow.write_text(f'kit = "testkit"\n\n[[protected]]\nneedle = "{needle}"\n')
+                result = self.run_check()
+                self.assert_fails(result, f"FAIL     {self.workflow}: protected entry 1", "the folder's name, not its path")
+                self.assertNotIn("zorb", result.stdout + result.stderr)
+                self.assertNotIn("vexley", result.stdout + result.stderr)
+
 
 class RulesTest(WfCheckTest):
     def test_rules_of_exactly_9000_characters_pass(self):

@@ -49,8 +49,8 @@ Modes (pick one):
       product_repo, and handoff.md, carry-forward.md and rulings.md go in its
       state_dir. Adds /<state_dir> to .git/info/exclude in each root that is a
       git repo (and in product_repo's repo), once. Checks that workflow.toml
-      loads, its [[protected]] entries are valid and state_dir is a plain folder
-      inside product_repo, then adds or updates FOLDER's registry entry with
+      loads, its [[protected]] entries are valid (a needle is a folder's name, not
+      a path) and state_dir is a plain folder inside product_repo, then adds or updates FOLDER's registry entry with
       these roots. Holds a lock beside the registry, so runs never overlap.
   --install-guard [--python PATH]
       Copies hooks/protected_bash_guard.py and lib/pdlc_profile.py to
