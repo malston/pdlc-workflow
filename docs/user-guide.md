@@ -9,9 +9,11 @@ pdlc must be installed first. That happens once per computer, and it takes some 
 | Who | Job |
 |---|---|
 | **You** | Decide what to build, answer questions, and say yes or no to each change |
-| **Coordinator** | Sets up the project, runs the work, starts the other two, and brings you the questions |
+| **Coordinator** | Sets up the project, runs the work, starts the advisor and the builder, and brings you the questions |
 | **Advisor** | Writes the instructions for each task, and reviews the result |
 | **Builder** | Does one task, tests it, and hands it over |
+| **Expert** (optional) | Tells you what people usually do in a subject you don't know well. See [Ask an expert](#ask-an-expert) |
+| **Inbox** (optional) | Shows what every project needs from you, in one list. See [See what every project needs](#see-what-every-project-needs) |
 
 ## Words you will see
 
@@ -58,7 +60,7 @@ Inside Rex, you can add one of these to open it somewhere else:
 
 **First time in this project?** Go to its folder and say which kit to use: `wf-start --kit addy`. A kit is a named set of Claude Code settings. Use one that pdlc is installed in; `claude-kit kits` lists yours. Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
-You don't start the other helpers. The coordinator starts the advisor and the builders when it needs them.
+You don't start the advisor or the builders. The coordinator does that when it needs them. The two optional helpers are yours to start: [the expert](#ask-an-expert) and [the inbox](#see-what-every-project-needs). The advisor can also ask the expert a question by itself, and tells you when it did.
 
 ## Get a task done
 
@@ -74,9 +76,41 @@ Before you say yes to a merge, you can ask the coordinator:
 - `What did the advisor find?`
 - `What could go wrong?`
 
+## Ask an expert
+
+Your project may be about something you don't know well. Then it's hard to answer the advisor's questions. An expert can help you first. It tells you what there is to decide, what people usually do, and how sure that is.
+
+Your project must be set up first. If it holds anything private, read the warning at the end of this part before you start. Then, in any terminal, run this with your own project's name and subject:
+
+```sh
+wf-start coderay --expert "color contrast"
+```
+
+It opens in Rex and searches the web for a few minutes. Then it lists the decisions the subject will bring up, with what people usually do for each. Claude Code may ask you before it opens a page, so look in now and then. If you have only one question, add `--prompt "How much contrast is enough?"`.
+
+You can ask it anything about the list, such as:
+
+- `Explain the second one in plain English.`
+- `What would you choose, and why?`
+- `Where did you read that?`
+
+To ask about another subject, type it in the same session. Running the command again only takes you back there, and doesn't send the new subject.
+
+Each thing it tells you has one of three labels:
+
+- **Established practice:** good sources agree, or one with real authority says so, such as an official standard. It shows you where.
+- **Judgment:** its own view, or good sources disagree.
+- **Not verified:** it couldn't check this. Be careful with it.
+
+Nothing counts until you decide it. The expert keeps a short list, where each item is "Open" until you say what you want. Tell it, for example, `I decided the first one: use the usual practice.` Numbers it gives are suggestions too.
+
+The advisor can ask the expert a question as well. It tells you when it did, and what came back.
+
+**Don't use the expert on a project where a private word in a web search is not acceptable.** It's told to leave out names and never to copy text from your project, but nothing stops a search that gets this wrong. A method named after a person, such as Cohen's kappa, may be in a search. The name of anyone connected with your project may not. Its searches may say in general words who your project is for, or how it's used. Several such facts together can hint at your project. If that's not OK, don't use it there. [Setup](setup.md#optional-the-expert) says how to keep the advisor from using it too.
+
 ## See what every project needs
 
-With several projects, it's easy to miss a question. The inbox checks them all for you. Someone has to [set it up](setup.md#optional-the-inbox) once. Then run:
+With several projects, it's easy to miss a question. The inbox checks them all for you. Someone has to [set it up](setup.md#optional-the-inbox) once. Then, in any terminal, run:
 
 ```sh
 wf-start --inbox

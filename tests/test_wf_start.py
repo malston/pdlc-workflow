@@ -677,7 +677,7 @@ class WfStartTest(WfStartBase):
     def test_help_names_every_option(self):
         result = self.start("--help")
         self.assert_ok(result)
-        for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run", "--inbox"):
+        for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run", "--inbox", "--expert"):
             self.assertIn(option, result.stdout)
 
 
@@ -751,6 +751,247 @@ class InboxTest(WfStartBase):
         self.assert_ok(result)
         self.assertEqual(result.stdout, f"Where:  a new Rex session, inbox\nFolder: {self.config}\nRuns:   {shlex.join(self.COMMAND)}\n")
         self.assertEqual(self.changes(), [])
+
+
+class ExpertTest(WfStartBase):
+    """wf-start --expert SUBJECT, which starts the expert on one subject for a project that is set up."""
+
+    SUBJECT = "grading essays"
+    LIST = "List the decisions this subject will bring up in this project, the ones that matter soonest first, with the usual practice for each."
+
+    def expert(self, subject=SUBJECT, question=None, name="coderay", kit="addy"):
+        """The command that wf-start types for the expert."""
+        message = f"Subject: {subject}. " + (f"Question: {question}" if question else self.LIST)
+        return ["claude-kit", kit, "--agent", "pdlc:expert", "--effort", "high", "-n", f"{name}-expert", message]
+
+    def set_workflow(self, text, project="coderay"):
+        (self.tmp / "profiles" / project / "workflow.toml").write_text(text)
+
+    def test_opens_a_session_in_the_product_repo_and_asks_for_the_list(self):
+        repo = str(self.tmp / "code" / "coderay")
+        result = self.start("coderay", "--expert", self.SUBJECT)
+        self.assert_ok(result)
+        self.assertEqual(self.calls("rex", "new"), [["rex", "new", "coderay-expert", "-c", repo, "--json"]])
+        self.assert_typed("session:new", "block:new", self.expert())
+        self.assertEqual(self.calls("rex", "-C")[0][-1], "session_id=session:new")
+        self.assertEqual(
+            result.stdout, "Started coderay-expert in a new Rex session, coderay-expert. Project: coderay. Subject: grading essays.\n"
+        )
+
+    def test_prompt_asks_that_question_and_keeps_the_subject(self):
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--prompt", "How many graders?"))
+        self.assert_typed("session:new", "block:new", self.expert(question="How many graders?"))
+
+    def test_an_empty_prompt_still_sends_the_subject_and_asks_for_the_list(self):
+        for prompt in ("", "  "):
+            with self.subTest(prompt=prompt):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--prompt", prompt))
+                self.assert_typed("session:new", "block:new", self.expert())
+
+    def test_the_shell_gets_any_subject_as_text(self):
+        for subject in ("it's hard", 'the "gold" set', "cost in $HOME", "a `date` b", "one; two", "this & that", "$(touch x) | y > z", "r\u00e9sum\u00e9s \u65e5\u672c", "what? *", "wow! !!"):
+            with self.subTest(subject=subject):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start("coderay", "--expert", subject))
+                self.assert_typed("session:new", "block:new", self.expert(subject))
+                # What a real shell makes of the typed line, not only shlex.
+                typed = self.calls("rex", "send")[0][7][:-1]
+                run = subprocess.run(["/bin/sh", "-c", typed], capture_output=True, text=True, env=self.env, cwd=self.tmp)
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+                self.assertEqual(self.calls("claude-kit")[0][2:], self.expert(subject)[1:])
+
+    def test_spaces_around_the_subject_are_dropped(self):
+        self.assert_ok(self.start("coderay", "--expert", "  grading essays "))
+        self.assert_typed("session:new", "block:new", self.expert())
+
+    def test_a_subject_that_says_nothing_or_cannot_be_typed_is_refused(self):
+        for subject, why in (
+            ("", "needs a subject"), ("   ", "needs a subject"), ("-x", "dash"), (" --prompt", "dash"),
+            ("one\ntwo", "one line"), ("tab\there", "one line"), ("back\rhere", "one line"), ("\x1b[A", "one line"), ("a\x7f", "one line"), ("end\n", "one line"),
+        ):
+            with self.subTest(subject=subject):
+                self.assert_refused(self.start("coderay", f"--expert={subject}"), "--expert", why)
+
+    def test_a_missing_subject_names_the_option(self):
+        for args in (["--expert"], ["--expert", "-x"]):
+            with self.subTest(args=args):
+                result = self.start("coderay", *args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--expert", result.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_a_command_too_long_to_type_names_the_option_to_shorten(self):
+        long = "\u65e5" * 300  # 900 bytes, though only 300 characters
+        result = self.start("coderay", "--expert", long)
+        self.assert_refused(result, "--expert is too long")
+        self.assertNotIn("--prompt", result.stderr)
+        self.assert_refused(self.start("coderay", "--expert", "x" * 400, "--prompt", "y" * 600), "--expert and --prompt together are too long")
+        self.assert_refused(self.start("coderay", "--prompt", "x" * 950), "wf-start: --prompt is too long")
+        self.assert_ok(self.start("coderay", "--expert", long, "--here", in_rex=True))
+
+    def test_window_split_and_kit_work_as_for_a_coordinator(self):
+        repo = str(self.tmp / "code" / "coderay")
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--window", "--kit", "main", in_rex=True))
+        self.assertEqual(self.calls("rex", "window"), [["rex", "window", "new", "coderay-expert", "-s", "session:me", "-c", repo, "--json"]])
+        self.assert_typed("session:me", "block:window", self.expert(kit="main"))
+        self.log.unlink()
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--split", "right", in_rex=True))
+        self.assert_typed("session:me", "block:split", self.expert())
+
+    def test_here_names_this_session_after_the_expert(self):
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
+        repo = str(self.tmp / "code" / "coderay")
+        self.assertEqual(
+            self.changes(),
+            [["rex", "session", "rename", "session:me", "coderay-expert"], ["claude-kit", repo, *self.expert()[1:]]],
+        )
+
+    def test_here_never_renames_a_roles_session(self):
+        for label, args in (
+            ("coderay-expert", ["--expert", self.SUBJECT]),
+            ("coderay-coordinator", ["--expert", self.SUBJECT]),
+            ("alpha-build-task-7", ["--expert", self.SUBJECT]),
+            ("coderay-expert", []),  # a coordinator started where the expert was
+        ):
+            with self.subTest(label=label, args=args):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((label, "session:me"))
+                self.assert_ok(self.start("coderay", *args, "--here", in_rex=True))
+                self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
+    def test_an_open_expert_is_shown_and_told_nothing(self):
+        self.set_sessions(("coderay-coordinator", "session:c"), ("coderay-expert", "session:open"))
+        for flags in ([], ["--window"], ["--split", "right"]):
+            with self.subTest(flags=flags):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", "--expert", self.SUBJECT, *flags, in_rex=True)
+                self.assert_ok(result)
+                self.assertEqual(self.changes(), [["rex", "-C", "client:app", "do", "session.select", "session_id=session:open"]])
+                self.assertEqual(
+                    result.stdout,
+                    "coderay-expert is already open, so your subject was not sent: grading essays. Name it in that session. "
+                    "If Claude has quit there, run `wf-start coderay --expert 'grading essays' --here` in it.\n",
+                )
+
+    def test_the_way_to_start_again_works_when_pasted(self):
+        subject, question = "it's $HOME; `x`", "what's \"enough\"?"
+        for extra in ([], ["--kit", "main"], ["--prompt", question], ["--kit", "main", "--prompt", question]):
+            with self.subTest(extra=extra):
+                self.set_sessions(("coderay-expert", "session:me"))
+                result = self.start("coderay", "--expert", subject, *extra)
+                self.assert_ok(result)
+                pasted = result.stdout[result.stdout.index("run `") + 5 : result.stdout.rindex("` in it.")]
+                self.log.unlink()
+                words = shlex.split(pasted)
+                self.assertEqual(words[0], "wf-start")
+                self.assert_ok(self.start(*words[1:], in_rex=True))
+                expected = self.expert(subject, question if question in extra else None, kit="main" if "main" in extra else "addy")
+                self.assertEqual(self.calls("claude-kit"), [["claude-kit", str(self.tmp / "code" / "coderay"), *expected[1:]]])
+
+    def test_here_refuses_when_another_session_is_the_expert(self):
+        self.set_sessions(("coderay-expert", "session:open"))
+        self.assert_refused(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True), "`rex kill coderay-expert`")
+
+    def test_the_expert_and_the_coordinator_are_not_taken_for_each_other(self):
+        self.add_project("homelab", prefix="holocron")
+        for open_now, args, opened in (
+            ("holocron-coordinator", ["holocron", "--expert", self.SUBJECT], "holocron-expert"),
+            ("homelab-coordinator", ["holocron", "--expert", self.SUBJECT], "holocron-expert"),
+            ("holocron-expert", ["holocron"], "holocron-coordinator"),
+            ("homelab-expert", ["holocron"], "holocron-coordinator"),
+        ):
+            with self.subTest(open=open_now, args=args):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((open_now, "session:open"))
+                self.assert_ok(self.start(*args))
+                self.assertEqual(self.calls("rex", "new")[0][2], opened)
+
+    def test_a_prefix_that_ends_in_expert(self):
+        # The session coderay-expert is coderay's expert, not a role of the project coderay-expert.
+        self.add_project("coderay-expert")
+        self.set_sessions(("coderay-expert", "session:open"))
+        for args, opened in ((["--expert", self.SUBJECT], "coderay-expert-expert"), ([], "coderay-expert-coordinator")):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                self.assert_ok(self.start("coderay-expert", *args))
+                self.assertEqual(self.calls("rex", "new")[0][2], opened)
+
+    def test_here_still_names_a_session_called_after_its_own_project(self):
+        self.add_project("wine-expert")
+        self.set_sessions(("wine-expert", "session:me"))
+        self.assert_ok(self.start("wine-expert", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "wine-expert-coordinator"]])
+
+    def test_here_leaves_the_other_roles_names_alone_even_when_a_project_has_one(self):
+        # wine-advisor can be the advisor of a project called wine.
+        for name in ("wine-advisor", "wine-coordinator", "wine-build-task-7", "wine-expert-advisor"):
+            with self.subTest(name=name):
+                self.log.unlink(missing_ok=True)
+                self.add_project(name)
+                self.set_sessions((name, "session:me"))
+                self.assert_ok(self.start(name, "--here", in_rex=True))
+                self.assertEqual([c[0] for c in self.changes()], ["claude-kit"])
+
+    def test_here_names_a_session_that_only_holds_the_word(self):
+        for label in ("team-expert-notes", "teamexpert", "expert"):
+            with self.subTest(label=label):
+                self.log.unlink(missing_ok=True)
+                self.set_sessions((label, "session:me"))
+                self.assert_ok(self.start("coderay", "--expert", self.SUBJECT, "--here", in_rex=True))
+                self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "coderay-expert"]])
+
+    def test_here_goes_by_the_prefix_and_not_by_the_folders_name(self):
+        # The folder's name is no reason: wine-expert is the expert of the project wine.
+        self.add_project("wine-expert", prefix="wine")
+        self.add_project("cellar", prefix="beer-expert")
+        self.set_sessions(("wine-expert", "session:me"))
+        self.assert_ok(self.start("wine", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [])
+        self.set_sessions(("beer-expert", "session:me"))
+        self.assert_ok(self.start("cellar", "--here", in_rex=True))
+        self.assertEqual(self.calls("rex", "session", "rename"), [["rex", "session", "rename", "session:me", "beer-expert-coordinator"]])
+
+    def test_a_filled_in_value_may_hold_a_bracket(self):
+        repo = str(self.tmp / "code" / "coderay")
+        self.set_workflow(f'owner = "Robin <robin@example.com>"\nproduct_repo = {json.dumps(repo)}\nkit = "addy"\nsession_prefix = "coderay"\n')
+        self.assert_ok(self.start("coderay", "--expert", self.SUBJECT))
+        self.assertEqual(self.calls("rex", "new")[0][2], "coderay-expert")
+
+    def test_a_project_that_is_not_set_up_is_refused_even_with_a_kit(self):
+        new = self.tmp / "code" / "recipes"
+        new.mkdir()
+        half = self.add_project("half", prefix="<prefix>", kit="<kit>")
+        owner = self.add_project("ownerless")
+        self.set_workflow(f'owner = "<owner>"\nproduct_repo = {json.dumps(str(owner))}\nkit = "addy"\nsession_prefix = "ownerless"\n', "ownerless")
+        for repo in (new, half, owner):
+            for kit in ([], ["--kit", "addy"]):
+                with self.subTest(repo=repo.name, kit=kit):
+                    self.assert_refused(
+                        self.start("--expert", self.SUBJECT, *kit, cwd=repo),
+                        f"{repo.name} is not set up yet", "run `wf-start --kit <kit>` in its folder", self.SUBJECT,
+                    )
+
+    def test_inbox_beside_it_is_refused(self):
+        self.assert_refused(self.start("--inbox", "--expert", self.SUBJECT), "--inbox", "--expert")
+
+    def test_a_project_given_as_the_subject_shows(self):
+        # The current folder's project is started, on the subject "coderay".
+        repo = self.add_project("beta")
+        result = self.start("--expert", "coderay", "--dry-run", cwd=repo)
+        self.assert_ok(result)
+        self.assertEqual(
+            result.stdout,
+            f"Project: beta\nSubject: coderay\nWhere:  a new Rex session, beta-expert\nFolder: {repo}\nRuns:   {shlex.join(self.expert('coderay', name='beta'))}\n",
+        )
+        self.assertEqual(self.changes(), [])
+        result = self.start("--expert", "coderay", cwd=repo)
+        self.assert_ok(result)
+        self.assertIn("Project: beta. Subject: coderay.", result.stdout)
+        plain = self.tmp / "code" / "plain"
+        plain.mkdir()
+        self.log.unlink()
+        self.assert_refused(self.start("--expert", "coderay", "--dry-run", cwd=plain), "plain is not set up yet", "the subject coderay")
 
 
 if __name__ == "__main__":

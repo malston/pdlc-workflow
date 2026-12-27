@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wf-start: start a project's coordinator, or the inbox, in Rex, with its first message.
+"""wf-start: start a project's coordinator, its expert, or the inbox, in Rex, with its first message.
 
 Use it from a terminal at the start of the day, or after the coordinator asks
 for a restart. It reads the kit, folder and session name from the project's
@@ -28,12 +28,16 @@ import pdlc_profile  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
 INBOX_MESSAGE = "What needs me?"
+LIST_REQUEST = (
+    "List the decisions this subject will bring up in this project, "
+    "the ones that matter soonest first, with the usual practice for each."
+)
 NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
-ROLE_LABEL = re.compile(r"-(coordinator|advisor)$|-build-task-")
+ROLE_LABEL = re.compile(r"-(coordinator|advisor|expert)$|-build-task-")
 
-DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure. Or start the inbox."
+DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure. Or start its expert, or the inbox."
 EPILOG = """\
 PROJECT is the project's session prefix, the name of its folder, or a path. With
 none, it is the project the current folder is in. A registered project's name
@@ -46,6 +50,12 @@ With --inbox and no PROJECT, wf-start opens the inbox instead: a read-only agent
 that lists what every project needs from you. Its settings are in inbox.toml,
 beside the registry.
 
+With --expert SUBJECT, wf-start opens an expert on that subject for the project,
+which must be set up. It lists the decisions the subject will bring up, or
+answers the question in --prompt. It searches the web: docs/setup.md says when
+not to use it. A project has one expert session. If it is open, wf-start goes to
+it and sends nothing, so name the next subject there.
+
 examples:
   wf-start coderay                 a new Rex session, and the app goes to it
   wf-start coderay --window        a new tab in this session
@@ -53,6 +63,8 @@ examples:
   wf-start coderay --here          this terminal, such as to start again after /exit
   cd ~/code/new-app && wf-start --kit work
   wf-start --inbox                 what does every project need from me?
+  wf-start coderay --expert "color contrast"
+                                   what will I have to decide about that?
 
 If the coordinator's session is already open, wf-start goes to it and starts
 nothing. It finds that session by its name, so it does not see a coordinator
@@ -167,6 +179,7 @@ class Project:
     kit: str | None
     source: Path | None  # its workflow.toml, or None before setup
     labels: list[str]  # what its coordinator's session may be called, the usual name first
+    ready: bool = True  # whether it is set up: it has a profile, with no <placeholder> left in it
 
 
 def find_project(wanted):
@@ -192,7 +205,7 @@ def find_project(wanted):
                 f"{folder} is not set up, and a project called {folder.name} already is, at {taken.roots[0]}. If you "
                 'moved it, see "Removing or moving a project" in docs/setup.md. If not, rename this folder first.'
             )
-        return Project(folder, folder.name, None, None, [f"{folder.name}-coordinator"])
+        return Project(folder, folder.name, None, None, [f"{folder.name}-coordinator"], ready=False)
     source = profile.workflow_file
     workflow = pdlc_profile.load_workflow(profile)
     repo = filled(workflow.get("product_repo")) or str(profile.roots[0])
@@ -211,7 +224,8 @@ def find_project(wanted):
     # project has that folder name too, the session could be either one's.
     if folder.name != prefix and not any(folder.name in (prefix_of(p), p.roots[0].name) for p in others):
         labels.append(f"{folder.name}-coordinator")
-    return Project(folder, prefix, filled(workflow.get("kit")), source, labels)
+    ready = not any(isinstance(value, str) and value.startswith("<") for value in workflow.values())
+    return Project(folder, prefix, filled(workflow.get("kit")), source, labels, ready)
 
 
 def find_inbox():
@@ -263,19 +277,43 @@ def go_to(session, label):
     print(f"Go to {label} in Rex.")
 
 
+def check_typed(option, text):
+    """Refuse text that a terminal or Claude Code would not take as one plain line."""
+    if text.startswith("-"):
+        raise StartError(f"{option} cannot start with a dash, since Claude Code would read it as an option.")
+    if not text.isprintable():
+        raise StartError(f"{option} must be one line, with no tabs or control characters, since it is typed into a terminal.")
+
+
+def check_expert(args):
+    """Refuse a subject that cannot be sent, and drop the spaces around one that can."""
+    if args.inbox:
+        raise StartError("--inbox and --expert start two different agents. Leave one out.")
+    args.expert = args.expert.strip(" ")
+    if not args.expert:
+        raise StartError('--expert needs a subject, such as --expert "color contrast".')
+    check_typed("--expert", args.expert)
+
+
 def start(args):
+    if args.expert is not None:
+        check_expert(args)
     if args.inbox and args.project:
         raise StartError(f"--inbox covers every project, so leave out {args.project}. Ask about it in the inbox.")
     if args.prompt is None:
-        args.prompt = INBOX_MESSAGE if args.inbox else FIRST_MESSAGE
-    if args.prompt.startswith("-"):
-        raise StartError("--prompt cannot start with a dash, since Claude Code would read it as an option.")
-    if not args.prompt.isprintable():
-        raise StartError("--prompt must be one line, with no tabs or control characters, since it is typed into a terminal.")
+        args.prompt = INBOX_MESSAGE if args.inbox else "" if args.expert else FIRST_MESSAGE
+    check_typed("--prompt", args.prompt)
     for tool in ("rex", "claude-kit"):
         if not shutil.which(tool):
             raise StartError(f"cannot find {tool} on PATH. docs/setup.md says where to get it.")
     project = find_inbox() if args.inbox else find_project(args.project)
+    if args.expert:
+        if not project.ready:
+            raise StartError(
+                f"{project.prefix} is not set up yet, and an expert needs a project that is, to know what it may not open. "
+                f"So nothing was started on the subject {args.expert}. To set {project.prefix} up, {NEW_PROJECT}."
+            )
+        project.labels = [f"{project.prefix}-expert"]
     kit = args.kit or project.kit
     if not kit:
         kits = ", ".join(list_kits()) or "none"
@@ -288,16 +326,25 @@ def start(args):
         raise StartError("--window, --split and --here work only inside Rex. Leave them out to open a new session.")
 
     label = project.labels[0]
-    agent = "pdlc:inbox" if args.inbox else "pdlc:coordinator"
+    agent = "pdlc:inbox" if args.inbox else "pdlc:expert" if args.expert else "pdlc:coordinator"
+    question = args.prompt.strip()
+    # The subject goes in the message whatever --prompt holds, an empty one included.
+    message = f"Subject: {args.expert}. {f'Question: {question}' if question else LIST_REQUEST}" if args.expert else args.prompt
     command = ["claude-kit", kit, "--agent", agent, "--effort", "high", "-n", label]
-    if args.prompt:
-        command.append(args.prompt)
+    if message:
+        command.append(message)
     typed = shlex.join(command)
     if not args.here and len(typed.encode()) > TYPED_LIMIT:
-        raise StartError(f"--prompt is too long to type into a terminal: keep the whole command under {TYPED_LIMIT} bytes.")
-    again = ["wf-start", "--inbox" if args.inbox else project.prefix if project.source else str(project.folder), "--here"]
+        long = "--prompt is" if not args.expert else "--expert and --prompt together are" if question else "--expert is"
+        raise StartError(f"{long} too long to type into a terminal: keep the whole command under {TYPED_LIMIT} bytes.")
+    again = ["wf-start", "--inbox" if args.inbox else project.prefix if project.source else str(project.folder)]
+    if args.expert:
+        again += ["--expert", args.expert]
+    again.append("--here")
     if args.kit:
         again += ["--kit", args.kit]
+    if args.expert and question:
+        again += ["--prompt", question]
     where = (
         "a new tab in this session" if args.window
         else f"a pane, {args.split} of this one" if args.split in ("left", "right")
@@ -312,11 +359,14 @@ def start(args):
         name = sessions[already]
         raise StartError(f"{name} is already open in another Rex session. Go there, or end it first with `rex kill {name}`.")
     if already and not args.here:
-        print(f"{sessions[already]} is already open. If Claude has quit there, run `{shlex.join(again)}` in it.")
+        unsent = f", so your subject was not sent: {args.expert}. Name it in that session" if args.expert else ""
+        print(f"{sessions[already]} is already open{unsent}. If Claude has quit there, run `{shlex.join(again)}` in it.")
         if not args.dry_run:
             go_to(already, sessions[already])
         return
     if args.dry_run:
+        if args.expert:
+            print(f"Project: {project.prefix}\nSubject: {args.expert}")
         print(f"Where:  {where}\nFolder: {project.folder}\nRuns:   {typed}")
         return
 
@@ -327,7 +377,10 @@ def start(args):
         except OSError as exc:
             raise StartError(f"cannot enter {folder}: {exc.strerror}") from exc
         # Another role's session keeps its name: the agents find each other by it.
-        if not ROLE_LABEL.search(sessions.get(own, "")):
+        # One called just what the project is, such as wine-expert, is no role's.
+        named = sessions.get(own, "")
+        own_name = named == project.prefix and named.endswith("-expert")
+        if own_name or not ROLE_LABEL.search(named):
             rex("session", "rename", own, label)
         os.execvp(command[0], command)
     # The command is typed into a shell, not passed to rex. A shell Rex opens
@@ -347,7 +400,7 @@ def start(args):
         if session == own:
             raise
         raise StartError(f"{exc}. The session is empty: end it with `{shlex.join(['rex', 'kill', label])}`, then try again.") from exc
-    print(f"Started {label} in {where}.")
+    print(f"Started {label} in {where}." + (f" Project: {project.prefix}. Subject: {args.expert}." if args.expert else ""))
     if session != own:
         go_to(session, label)
 
@@ -358,6 +411,7 @@ def main():
     )
     parser.add_argument("project", nargs="?", metavar="PROJECT", help="the project to start (default: the current folder's)")
     parser.add_argument("--inbox", action="store_true", help="start the inbox, which covers every project, instead of a coordinator")
+    parser.add_argument("--expert", metavar="SUBJECT", help="start the project's expert on this subject, instead of a coordinator")
     place = parser.add_mutually_exclusive_group()
     place.add_argument("-w", "--window", "--tab", action="store_true", help="open it in a new tab of this Rex session (only inside Rex)")
     place.add_argument("-s", "--split", choices=("right", "left", "above", "below"), help="open it in a pane beside this one (only inside Rex)")
@@ -367,7 +421,7 @@ def main():
         "-p",
         "--prompt",
         metavar="TEXT",
-        help=f'the first message (default: "{FIRST_MESSAGE}", or "{INBOX_MESSAGE}" with --inbox); "" for none',
+        help=f'the first message (default: "{FIRST_MESSAGE}", or "{INBOX_MESSAGE}" with --inbox); "" for none. With --expert, the question to ask it',
     )
     parser.add_argument("-n", "--dry-run", action="store_true", help="show what it would do, and do nothing")
     try:

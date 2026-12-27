@@ -8,6 +8,8 @@ pdlc is an add-on for [Claude Code](https://code.claude.com/docs/en/overview), A
 - **The builder** writes the code, one task at a time.
 - **The advisor** writes the instructions for each task, and reviews the builder's work.
 
+Two more are there if you want them: an expert and an inbox. See [Two optional helpers](#two-optional-helpers).
+
 You decide what gets built. Nothing is added to your project until you say yes.
 
 ## Why use it?
@@ -44,6 +46,30 @@ You mostly answer questions. A typical task goes like this:
 > **Coordinator:** The advisor found one problem, and the builder fixed it. It's ready now, and all checks pass. Should I add it to the project?
 >
 > **You:** Yes.
+
+## Two optional helpers
+
+You start these yourself, in a terminal, when you want them.
+
+**The expert** helps with a subject you don't know well. It searches the web and tells you what there is to decide, what people usually do, and how sure that is. You still decide.
+
+**Don't use it on a project where a private word in a web search is not acceptable.** The advisor can ask the expert a question too, so [see how to turn that off](docs/setup.md#optional-the-expert) for such a project.
+
+If that's fine for your project, run this with your own project's name and subject:
+
+```sh
+wf-start coderay --expert "color contrast"
+```
+
+See [how to use it](docs/user-guide.md#ask-an-expert).
+
+**The inbox** helps when you have several projects. It shows what each one needs from you, in one list, most urgent first. [Set it up](docs/setup.md#optional-the-inbox) once. After that, run:
+
+```sh
+wf-start --inbox
+```
+
+See [how to use it](docs/user-guide.md#see-what-every-project-needs).
 
 ## Where to go next
 
