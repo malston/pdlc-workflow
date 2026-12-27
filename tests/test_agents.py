@@ -1148,9 +1148,14 @@ class OptionalHelpersTest(unittest.TestCase):
         self.assert_holds(
             self.part("README.md", "\n## Two optional helpers\n"),
             'wf-start coderay --expert "color contrast"', "(docs/user-guide.md#ask-an-expert)", "(docs/setup.md#optional-the-expert)",
-            "don't use it on a project where a private word in a web search is not acceptable",
+            "The advisor can ask the expert a question too, so [see how to turn that off](docs/setup.md#optional-the-expert) for such a project.",
             "wf-start --inbox", "(docs/user-guide.md#see-what-every-project-needs)", "[Set it up](docs/setup.md#optional-the-inbox) once",
         )
+
+    def test_the_readme_warns_before_it_gives_the_command(self):
+        # A reader may copy the first command they see.
+        before = self.part("README.md", "\n## Two optional helpers\n").split("wf-start coderay --expert")[0]
+        self.assertIn("**Don't use it on a project where a private word in a web search is not acceptable.**", before)
 
     def test_the_user_guide_lists_both_in_who_does_what(self):
         self.assert_holds(
@@ -1162,15 +1167,17 @@ class OptionalHelpersTest(unittest.TestCase):
         self.assert_holds(
             self.part("docs/user-guide.md", "\n## Start the day\n"),
             "You don't start the advisor or the builders.", "The two optional helpers are yours to start",
+            "The advisor can also ask the expert a question by itself, and tells you when it did.",
         )
 
     def test_the_user_guide_says_how_to_start_the_expert_and_what_to_ask(self):
         self.assert_holds(
             self.part("docs/user-guide.md", "\n## Ask an expert\n"),
-            "Your project must be set up first. In any terminal, run this with your own project's name and subject:",
+            "Your project must be set up first. If it holds anything private, read the warning at the end of this part before you start. Then, in any terminal, run this with your own project's name and subject:",
             "It opens in Rex and searches the web for a few minutes. Then it lists the decisions",
             "`Explain the second one in plain English.`",
-            "To ask about another subject, type it in the same session.",
+            "Claude Code may ask you before it opens a page, so look in now and then.",
+            "To ask about another subject, type it in the same session. Running the command again only takes you back there, and doesn't send the new subject.",
         )
 
     def test_the_setup_guide_and_the_reference_point_to_both(self):

@@ -60,7 +60,7 @@ Inside Rex, you can add one of these to open it somewhere else:
 
 **First time in this project?** Go to its folder and say which kit to use: `wf-start --kit addy`. A kit is a named set of Claude Code settings. Use one that pdlc is installed in; `claude-kit kits` lists yours. Claude Code may ask whether you trust the folder. Answer that first. Then the coordinator offers to set the project up. It asks first whether any folder should stay closed to the helpers. If so, it tells you what to add, and waits until you've done it. Then it reads your project, writes the settings, and asks you about anything it can't work out.
 
-You don't start the advisor or the builders. The coordinator does that when it needs them. The two optional helpers are yours to start: [the expert](#ask-an-expert) and [the inbox](#see-what-every-project-needs).
+You don't start the advisor or the builders. The coordinator does that when it needs them. The two optional helpers are yours to start: [the expert](#ask-an-expert) and [the inbox](#see-what-every-project-needs). The advisor can also ask the expert a question by itself, and tells you when it did.
 
 ## Get a task done
 
@@ -80,13 +80,13 @@ Before you say yes to a merge, you can ask the coordinator:
 
 Your project may be about something you don't know well. Then it's hard to answer the advisor's questions. An expert can help you first. It tells you what there is to decide, what people usually do, and how sure that is.
 
-Your project must be set up first. In any terminal, run this with your own project's name and subject:
+Your project must be set up first. If it holds anything private, read the warning at the end of this part before you start. Then, in any terminal, run this with your own project's name and subject:
 
 ```sh
 wf-start coderay --expert "color contrast"
 ```
 
-It opens in Rex and searches the web for a few minutes. Then it lists the decisions the subject will bring up, with what people usually do for each. If you have only one question, add `--prompt "How much contrast is enough?"`.
+It opens in Rex and searches the web for a few minutes. Then it lists the decisions the subject will bring up, with what people usually do for each. Claude Code may ask you before it opens a page, so look in now and then. If you have only one question, add `--prompt "How much contrast is enough?"`.
 
 You can ask it anything about the list, such as:
 

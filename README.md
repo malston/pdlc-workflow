@@ -51,13 +51,17 @@ You mostly answer questions. A typical task goes like this:
 
 You start these yourself, in a terminal, when you want them.
 
-**The expert** helps with a subject you don't know well. It searches the web and tells you what there is to decide, what people usually do, and how sure that is. You still decide. Run this with your own project's name and subject:
+**The expert** helps with a subject you don't know well. It searches the web and tells you what there is to decide, what people usually do, and how sure that is. You still decide.
+
+**Don't use it on a project where a private word in a web search is not acceptable.** The advisor can ask the expert a question too, so [see how to turn that off](docs/setup.md#optional-the-expert) for such a project.
+
+If that's fine for your project, run this with your own project's name and subject:
 
 ```sh
 wf-start coderay --expert "color contrast"
 ```
 
-See [how to use it](docs/user-guide.md#ask-an-expert). Check [when not to](docs/setup.md#optional-the-expert) first: don't use it on a project where a private word in a web search is not acceptable.
+See [how to use it](docs/user-guide.md#ask-an-expert).
 
 **The inbox** helps when you have several projects. It shows what each one needs from you, in one list, most urgent first. [Set it up](docs/setup.md#optional-the-inbox) once. After that, run:
 
