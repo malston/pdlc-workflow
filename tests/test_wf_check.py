@@ -278,6 +278,90 @@ class NotBlockedTest(WfCheckTest):
         self.assertEqual(result.stdout.count(f"{self.kit_settings}: "), 2)
 
 
+class NothingProtectedTest(WfCheckTest):
+    """With no canary calls to try, each guard entry must let one harmless call through."""
+
+    def setUp(self):
+        super().setUp()
+        self.workflow.write_text('kit = "testkit"\n')
+        self.guard = shlex.split(self.guard_command)[1]
+
+    def harmless_fail(self, path, command, why):
+        return f"FAIL     {path}: {command}: does not let a harmless call through ({why}"
+
+    def recorder(self):
+        """A command that runs the guard and keeps each call it gets, and the file it keeps them in."""
+        log = self.tmp / "calls.log"
+        python = self.write_script("recorder", f'#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(sys.executable)} "$@"\n')
+        return shlex.join([str(python), self.guard]), log
+
+    def recorded(self, log):
+        calls = log.read_text().replace("}}{", "}}\n{").splitlines()
+        return [json.loads(call)["tool_input"]["command"] for call in calls]
+
+    def test_a_dead_entry_beside_a_good_one_fails(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        self.write_settings(self.kit_settings, [self.guard_group(dead)])
+        result = self.run_check()
+        self.assert_fails(result, self.harmless_fail(self.kit_settings, dead, "exit 127: "), "wf-check: 1 problem\n")
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_every_guard_entry_in_a_file_is_tried(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        self.write_settings(self.kit_settings, [self.guard_group(), self.guard_group(dead)])
+        self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, dead, "exit 127: "))
+
+    def test_an_entry_that_refuses_or_is_too_slow_fails(self):
+        refuses = self.write_script("refuses", "#!/bin/sh\necho too old >&2\nexit 2\n")
+        slow = self.write_script("slow", "#!/bin/sh\nexec sleep 5\n")
+        for python, why, extra in ((refuses, "exit 2: too old)", {}), (slow, "timed out after 1s)", {"timeout": 1})):
+            with self.subTest(why=why):
+                command = shlex.join([str(python), self.guard])
+                self.write_settings(self.kit_settings, [self.guard_group(command, **extra)])
+                self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, command, why))
+
+    def test_a_dead_command_in_the_plugins_hooks_json_fails(self):
+        plugin = self.tmp / "plugin"
+        for folder in ("bin", "hooks", "lib"):
+            shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        hooks_json = plugin / "hooks" / "hooks.json"
+        hooks_json.write_text(hooks_json.read_text().replace("python3 ", "no-such-python "))
+        result = subprocess.run(
+            [sys.executable, str(plugin / "bin" / "wf-check")], capture_output=True, text=True, env=self.env(), cwd=self.tmp, timeout=120
+        )
+        command = f'no-such-python "{plugin}/hooks/protected_bash_guard.py"'
+        self.assert_fails(result, self.harmless_fail(hooks_json, command, "exit 127: "))
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_the_call_runs_with_the_env_of_the_file(self):
+        command = f'"$GUARD_PYTHON" {shlex.quote(self.guard)}'
+        group = self.guard_group(command)
+        for python, passes in ((sys.executable, True), (str(self.tmp / "gone"), False)):
+            with self.subTest(passes=passes):
+                self.kit_settings.write_text(json.dumps({"env": {"GUARD_PYTHON": python}, "hooks": {"PreToolUse": [group]}}))
+                result = self.run_check()
+                if passes:
+                    self.assert_passes(result)
+                else:
+                    self.assert_fails(result, self.harmless_fail(self.kit_settings, command, "exit 127: "))
+
+    def test_the_plugin_hook_runs_with_the_env_of_each_file(self):
+        self.kit_settings.write_text(json.dumps({"env": {"PATH": "/nowhere"}, "hooks": {"PreToolUse": [self.guard_group()]}}))
+        result = self.run_check()
+        self.assert_fails(result, self.harmless_fail(HOOKS_JSON, f'python3 "{REPO}/hooks/protected_bash_guard.py"', "exit 127: "))
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_one_harmless_call_and_only_when_nothing_is_protected(self):
+        command, log = self.recorder()
+        self.write_settings(self.kit_settings, [self.guard_group(command)])
+        self.assert_passes(self.run_check())
+        self.assertEqual(self.recorded(log), ["true"])
+        log.unlink()
+        self.workflow.write_text(WORKFLOW)
+        self.assert_passes(self.run_check())
+        self.assertEqual(self.recorded(log), [LS_CALL, ECHO_CALL])
+
+
 class SettingsEntryTest(WfCheckTest):
     def test_a_settings_file_with_no_guard_entry_fails(self):
         self.write_settings(self.kit_settings, [{"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}])

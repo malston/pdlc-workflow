@@ -304,6 +304,14 @@ def check_wf_check(box):
     write(open_settings, json.dumps({"env": {"PDLC_REGISTRY": str(empty)}, "hooks": {"PreToolUse": [box.entry]}}))
     box.run("wf-check", "--settings", open_settings, code=1, lacks=["all checks passed"], has=["NOT BLOCKED  ls acme-sealed (exit 0)\n"])
     box.run("wf-check", code=1, **path_needle(box))
+    # With nothing protected there is no canary, so a harmless call must show that an entry is dead.
+    plain, dead_settings = nothing_protected(box), box.root / "dead.json"
+    gone = shlex.join([str(box.root / "gone/python3"), shlex.split(box.entry["hooks"][0]["command"])[1]])
+    write(dead_settings, json.dumps({"hooks": {"PreToolUse": [{**box.entry, "hooks": [{**box.entry["hooks"][0], "command": gone}]}]}}))
+    box.run("wf-check", "--settings", dead_settings, code=1, lacks=["all checks passed"], **plain, has=[
+        f"FAIL     {dead_settings}: {gone}: does not let a harmless call through (exit 127: ", "wf-check: 1 problem\n",
+    ])
+    box.run("wf-check", "--settings", box.settings, lacks=["FAIL"], has=["no protected entries, ", "wf-check: all checks passed\n"], **plain)
 
 
 def path_needle(box):
@@ -313,6 +321,15 @@ def path_needle(box):
     write(folder / "profiles.toml", f'[[profile]]\npath = "{folder}/profile"\nroots = ["{folder}"]\n')
     said = f"{folder}/profile/workflow.toml: protected entry 1: needle must be the folder's name, not its path"
     return {"has": [said], "lacks": ["acme-vault", "all checks passed"], "PDLC_REGISTRY": str(folder / "profiles.toml")}
+
+
+def nothing_protected(box):
+    """The environment for a registry with one profile, filled in, that protects no folder."""
+    folder = box.root / "nothing-protected"
+    write(folder / "profile/workflow.toml", 'owner = "Sam"\nkit = "main"\n')
+    write(folder / "profile/workflow-rules.md", f"- {RULE}\n")
+    write(folder / "profiles.toml", f'[[profile]]\npath = "{folder}/profile"\nroots = ["{folder}"]\n')
+    return {"PDLC_REGISTRY": str(folder / "profiles.toml")}
 
 
 # The hooks

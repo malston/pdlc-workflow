@@ -367,16 +367,6 @@ def settings_to_check():
     return pdlc_settings.distinct(files), calls, unchecked, kits if unfound else None
 
 
-def harmless_call_problem(hook, env):
-    """Why this guard entry would stop a call that names no protected folder, or None."""
-    limit = pdlc_settings.time_limit(hook)
-    result = pdlc_settings.run_hook(hook["command"], "true", limit, env)
-    if result is not None and result.returncode == 0:
-        return None
-    why = f"timed out after {limit}s" if result is None else f"exit {result.returncode}: {pdlc_settings.first_line(result.stderr)}"
-    return f"{hook['command']}: does not let a harmless call through ({why})"
-
-
 def judge(path, calls, python):
     """("good", "add", "missing", "fix" or "untested", what to say about it) for the settings file at path.
 
@@ -389,7 +379,10 @@ def judge(path, calls, python):
         settings = pdlc_settings.load_settings(path)
         pdlc_settings.check_guards(problems, settings, calls or [])
         if calls == [] and not problems:
-            problems.extend(filter(None, (harmless_call_problem(hook, settings.env) for hook in settings.guards)))
+            for hook in settings.guards:
+                problem = pdlc_settings.harmless_call_problem(hook["command"], pdlc_settings.time_limit(hook), settings.env)
+                if problem is not None:
+                    problems.fail(problem)
     except OSError as exc:
         if isinstance(exc, FileNotFoundError):  # from os.getcwd
             return "untested", "the folder you are in no longer exists, so its guard entry could not be run"

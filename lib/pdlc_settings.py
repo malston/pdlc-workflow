@@ -276,6 +276,15 @@ def run_call(report, command, call, limit, env):
         report.call("NOT BLOCKED", call, f" (exit {result.returncode})")
 
 
+def harmless_call_problem(command, limit, env):
+    """Why this guard command would stop a call that names no protected folder, or None."""
+    result = run_hook(command, "true", limit, env)
+    if result is not None and result.returncode == 0:
+        return None
+    why = f"timed out after {limit}s" if result is None else f"exit {result.returncode}: {first_line(result.stderr)}"
+    return f"{command}: does not let a harmless call through ({why})"
+
+
 def entry_problem(hook):
     """Why wf-check cannot run this guard entry the way Claude Code would, or None."""
     extra = sorted(set(hook) - HANDLER_KEYS)
@@ -301,8 +310,10 @@ def load_settings(path):
     return SettingsFile(path, guards, problems, other_matchers, env, bool(settings.get("disableAllHooks")))
 
 
-def check_guards(report, settings, calls, plugin_root=None, env=None, env_source=None):
+def check_guards(report, settings, calls, harmless=False, plugin_root=None, env=None, env_source=None):
     """Check a SettingsFile's guard entries, run with env (default: the file's own env block).
+
+    Each canary in calls must be refused. With harmless, each entry must also let a harmless call through.
 
     report gets fail(text) for each problem, entry(text) for each entry it runs,
     and call(word, call, detail) for each canary, where word is "blocked" if it was.
@@ -341,3 +352,6 @@ def check_guards(report, settings, calls, plugin_root=None, env=None, env_source
             report.fail(f"{path}: {mismatch}; point the entry at {installed} (`wf-init --install-guard`)")
         for call in calls:
             run_call(report, command, call, time_limit(hook), env)
+        problem = harmless_call_problem(command, time_limit(hook), env) if harmless else None
+        if problem is not None:
+            report.fail(f"{path}: {problem}")
