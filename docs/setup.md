@@ -65,7 +65,7 @@ Plugin hooks run only where the plugin is enabled, so the protected-folder guard
 <pdlc>/bin/wf-init --install-guard
 ```
 
-It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`). Then it checks `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names for a PreToolUse entry that runs the guard. If one lacks it, or it could not check them all, it prints the entry and says where to add it: the `"PreToolUse"` list under `"hooks"`. If an entry is there but does not work, it says what to fix. If every file has a working entry, it says nothing needs adding.
+It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`). Then it checks `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names for a PreToolUse entry that runs the guard. If one lacks it, or it could not check them all, it prints the entry and says where to add it: the `"PreToolUse"` list under `"hooks"`. If an entry is there but does not work, or covers only one of the Bash and Monitor tools, it says what to fix. If every file has a working entry, it says nothing needs adding.
 
 A kit that no profile names yet is not checked, and that includes the kit for your first project. Its `settings.json` needs the entry too. If the entry was not printed, copy it from a file that has it.
 

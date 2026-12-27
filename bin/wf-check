@@ -47,7 +47,9 @@ Checks, each printed as ok, blocked, or FAIL / NOT BLOCKED / ERROR:
     entry whose Python is gone, fails.
 
 A guard entry is a PreToolUse command hook that names {GUARD_NAME},
-under a matcher of *, "", none, or exact names that include Bash. It fails
+under a matcher of *, "", none, or exact names that include Bash or Monitor.
+Both tools run shell commands, so in each file each must reach a guard entry:
+one for both, as with Bash|Monitor, or one for each. An entry fails
 when its matcher is a regular expression, when it has a key other than
 {", ".join(sorted(HANDLER_KEYS))}, when it lacks
 onFailure "block" (without it, a guard that cannot start lets the call run),

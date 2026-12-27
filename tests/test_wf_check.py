@@ -104,9 +104,18 @@ class WfCheckTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"hooks": {"PreToolUse": groups}}, indent=2))
 
-    def run_check(self, *args, env=None):
+    def copy_plugin(self, old, new):
+        """A copy of the plugin's scripts, with old replaced by new in its hooks.json."""
+        plugin = self.tmp / "plugin"
+        for folder in ("bin", "hooks", "lib"):
+            shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        hooks_json = plugin / "hooks" / "hooks.json"
+        hooks_json.write_text(hooks_json.read_text().replace(old, new))
+        return plugin
+
+    def run_check(self, *args, env=None, script=WF_CHECK):
         return subprocess.run(
-            [sys.executable, str(WF_CHECK), *args],
+            [sys.executable, str(script), *args],
             capture_output=True,
             text=True,
             env=env or self.env(),
@@ -321,14 +330,9 @@ class NothingProtectedTest(WfCheckTest):
                 self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, command, why))
 
     def test_a_dead_command_in_the_plugins_hooks_json_fails(self):
-        plugin = self.tmp / "plugin"
-        for folder in ("bin", "hooks", "lib"):
-            shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        plugin = self.copy_plugin("python3 ", "no-such-python ")
         hooks_json = plugin / "hooks" / "hooks.json"
-        hooks_json.write_text(hooks_json.read_text().replace("python3 ", "no-such-python "))
-        result = subprocess.run(
-            [sys.executable, str(plugin / "bin" / "wf-check")], capture_output=True, text=True, env=self.env(), cwd=self.tmp, timeout=120
-        )
+        result = self.run_check(script=plugin / "bin" / "wf-check")
         command = f'no-such-python "{plugin}/hooks/protected_bash_guard.py"'
         self.assert_fails(result, self.harmless_fail(hooks_json, command, "exit 127: "))
         self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
@@ -379,29 +383,57 @@ class SettingsEntryTest(WfCheckTest):
         self.assertFalse(marker.exists())
 
     def test_matchers(self):
+        # Each with the tools it leaves out.
         cases = {
-            "Bash|Monitor": True,
-            "Bash": True,
-            "Monitor,Bash": True,
-            "*": True,
-            "": True,
-            None: True,
-            "Bash |Monitor": True,
-            "Monitor, Bash": True,
-            " Bash ": True,
-            "Bas": False,
-            "bash": False,
-            "Monitor": False,
-            "Edit|Write": False,
+            "Bash|Monitor": "",
+            "Bash": "Monitor",
+            "Monitor,Bash": "",
+            "*": "",
+            "": "",
+            None: "",
+            "Bash |Monitor": "",
+            "Monitor, Bash": "",
+            " Bash ": "Monitor",
+            "Bash|Edit": "Monitor",
+            "Bas": "Bash or Monitor",
+            "bash": "Bash or Monitor",
+            "Monitor": "Bash",
+            "Edit|Write": "Bash or Monitor",
         }
-        for matcher, applies in cases.items():
+        for matcher, left_out in cases.items():
             with self.subTest(matcher=matcher):
                 self.write_settings(self.kit_settings, [self.guard_group(matcher=matcher)])
                 result = self.run_check()
-                if applies:
-                    self.assert_passes(result)
+                if left_out:
+                    self.assert_fails(result, f"FAIL     {self.kit_settings}: no PreToolUse guard entry for {left_out} (")
+                    self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
                 else:
-                    self.assert_fails(result, f"{self.kit_settings}: no PreToolUse guard entry for Bash")
+                    self.assert_passes(result)
+
+    def test_a_matcher_without_monitor_says_what_to_use(self):
+        self.write_settings(self.kit_settings, [self.guard_group(matcher="Bash")])
+        self.assert_fails(self.run_check(), "Claude Code before 2.1.314 does not run a Bash matcher for Monitor commands; use the matcher Bash|Monitor")
+
+    def test_an_entry_for_each_tool_passes_and_both_are_tried(self):
+        self.write_settings(self.kit_settings, [self.guard_group(matcher="Bash"), self.guard_group(matcher="Monitor")])
+        result = self.run_check()
+        self.assert_passes(result)
+        self.assertEqual(result.stdout.count(f"{self.kit_settings}: "), 2)
+        self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 4)
+
+    def test_a_dead_entry_for_either_tool_fails_beside_a_good_one_for_the_other(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), shlex.split(self.guard_command)[1]])
+        for workflow, said in ((WORKFLOW, outcome("NOT BLOCKED", LS_CALL) + " (exit 127)"), ('kit = "testkit"\n', "does not let a harmless call through (exit 127")):
+            self.workflow.write_text(workflow)
+            for tool, other in (("Bash", "Monitor"), ("Monitor", "Bash")):
+                with self.subTest(dead=tool, said=said):
+                    self.write_settings(self.kit_settings, [self.guard_group(dead, matcher=tool), self.guard_group(matcher=other)])
+                    self.assert_fails(self.run_check(), f"{self.kit_settings}: {dead}", said)
+
+    def test_the_plugins_hooks_json_must_cover_both_tools(self):
+        plugin = self.copy_plugin("Bash|Monitor", "Bash")
+        result = self.run_check(script=plugin / "bin" / "wf-check")
+        self.assert_fails(result, f"FAIL     {plugin / 'hooks' / 'hooks.json'}: no PreToolUse guard entry for Monitor (")
 
     def test_a_regular_expression_matcher_on_a_guard_fails(self):
         # Claude Code reads it as JavaScript, which Python's re does not always agree with.

@@ -311,6 +311,10 @@ def check_wf_check(box):
     box.run("wf-check", "--settings", dead_settings, code=1, lacks=["all checks passed"], **plain, has=[
         f"FAIL     {dead_settings}: {gone}: does not let a harmless call through (exit 127: ", "wf-check: 1 problem\n",
     ])
+    bash_only = box.root / "bash-only.json"
+    write(bash_only, json.dumps({"hooks": {"PreToolUse": [{**box.entry, "matcher": "Bash"}]}}))
+    left_out = f"{bash_only}: no PreToolUse guard entry for Monitor ("
+    box.run("wf-check", "--settings", bash_only, code=1, lacks=["all checks passed"], has=[f"FAIL     {left_out}", "wf-check: 1 problem\n"])
     box.run("wf-check", "--settings", box.settings, lacks=["FAIL"], has=["no protected entries, ", "wf-check: all checks passed\n"], **plain)
 
 

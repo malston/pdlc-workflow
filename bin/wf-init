@@ -57,8 +57,8 @@ Modes (pick one):
       $PDLC_HOME/hooks/pdlc/. Then checks $PDLC_HOME/settings.json and the
       settings.json of each kit a registered profile names, as wf-check does. With
       nothing protected it also runs one harmless call through each entry, which
-      must get through. If each file has a PreToolUse entry that works, it says
-      nothing needs adding. If not, it prints the entry and names the files to add it to, and the files
+      must get through. If each file has a PreToolUse entry that works, for Bash
+      and for Monitor, it says nothing needs adding. If not, it prints the entry and names the files to add it to, and the files
       with an entry to fix. It also prints the entry when it cannot check a file,
       such as with no registry or no claude-kit, and says why.
       The entry calls an absolute path to a Python 3.11+ interpreter: PATH if
@@ -394,7 +394,7 @@ def judge(path, calls, python):
         return "add", f"{reason}. Fix that first, and add the entry only if it is not there."
     if settings.other_matchers and not settings.guards and not settings.problems:
         matchers = ", ".join(map(repr, settings.other_matchers))
-        problems.append(f"its guard entry's matcher {matchers} does not cover Bash")
+        problems.append(f"its guard entry's matcher {matchers} does not cover Bash or Monitor")
     elif not problems and python and not all(calls_python(hook["command"], settings.env, python) for hook in settings.guards):
         problems.append(f"its guard entry does not call {python}")
     if not problems:
