@@ -1132,6 +1132,57 @@ class ExpertDocsTest(unittest.TestCase):
                 self.assertIn("expert", (ROOT / ".claude-plugin" / name).read_text())
 
 
+class OptionalHelpersTest(unittest.TestCase):
+    """A reader finds the expert and the inbox without knowing that they exist."""
+
+    def part(self, name, start, end="\n## "):
+        return " ".join((ROOT / name).read_text().split(start)[1].split(end)[0].split())
+
+    def assert_holds(self, text, *parts):
+        for words in parts:
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+
+    def test_the_readme_shows_both(self):
+        self.assert_holds(self.part("README.md", "# pdlc\n"), "you get three", "(#two-optional-helpers)")
+        self.assert_holds(
+            self.part("README.md", "\n## Two optional helpers\n"),
+            'wf-start coderay --expert "color contrast"', "(docs/user-guide.md#ask-an-expert)", "(docs/setup.md#optional-the-expert)",
+            "don't use it on a project where a private word in a web search is not acceptable",
+            "wf-start --inbox", "(docs/user-guide.md#see-what-every-project-needs)", "[Set it up](docs/setup.md#optional-the-inbox) once",
+        )
+
+    def test_the_user_guide_lists_both_in_who_does_what(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Who does what\n"),
+            "| **Expert** (optional) |", "(#ask-an-expert)", "| **Inbox** (optional) |", "(#see-what-every-project-needs)",
+        )
+
+    def test_the_user_guide_says_which_helpers_the_owner_starts(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Start the day\n"),
+            "You don't start the advisor or the builders.", "The two optional helpers are yours to start",
+        )
+
+    def test_the_user_guide_says_how_to_start_the_expert_and_what_to_ask(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Ask an expert\n"),
+            "Your project must be set up first. In any terminal, run this with your own project's name and subject:",
+            "It opens in Rex and searches the web for a few minutes. Then it lists the decisions",
+            "`Explain the second one in plain English.`",
+            "To ask about another subject, type it in the same session.",
+        )
+
+    def test_the_setup_guide_and_the_reference_point_to_both(self):
+        self.assert_holds(
+            self.part("docs/setup.md", "\n## Who does what\n"), "(#optional-the-expert)", "(#optional-the-inbox)"
+        )
+        rows = [line for line in (ROOT / "docs" / "reference.md").read_text().splitlines() if line.startswith("| `agents/")]
+        for agent in ("expert", "inbox"):
+            with self.subTest(agent=agent):
+                self.assertIn(f"(setup.md#optional-the-{agent})", next(row for row in rows if f"`agents/{agent}.md`" in row))
+
+
 class LinkTest(unittest.TestCase):
     def test_every_link_to_a_heading_has_that_heading(self):
         def anchors(path):

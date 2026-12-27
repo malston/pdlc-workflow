@@ -21,6 +21,8 @@ Most of this page is done for you:
 | Once per computer, plus once for each new kit | You | Steps 1 and 2: install the plugin and the guard, and have Claude Code ask you before a merge |
 | Once per project | You | [Start the coordinator](#set-up-a-project) and answer its questions. If the project has private folders, add the rules that block them |
 | Once per project | The coordinator | The rest: it writes the settings, registers the project, and runs the check |
+| Optional, once per computer | You | [Set up the inbox](#optional-the-inbox), which shows what every project needs from you |
+| Optional, when you want it | You | [Start an expert](#optional-the-expert) on a subject you do not know well. It needs no setup beyond the project's own |
 
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
@@ -49,7 +51,7 @@ Do this for each kit the coordinator, the advisor or a builder starts under. For
 
 `claude plugin details` should list five agents (advisor, builder, coordinator, expert, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
-`wf-start` starts a project's coordinator. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
+`wf-start` starts a project's coordinator, its expert, or the inbox. You run it from a terminal, so link it into a folder on your PATH, such as `~/bin`:
 
 ```sh
 ln -s <pdlc>/bin/wf-start ~/bin/wf-start
