@@ -299,9 +299,12 @@ class NothingProtectedTest(WfCheckTest):
         return f"FAIL     {path}: {command}: does not let a harmless call through ({why}"
 
     def recorder(self):
-        """A command that runs the guard and keeps each call it gets, and the file it keeps them in."""
+        """A command that runs the guard and keeps each call it gets, and the file it keeps them in.
+
+        The plugin's hook runs the same python3, so its calls are kept too.
+        """
         log = self.tmp / "calls.log"
-        python = self.write_script("recorder", f'#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(sys.executable)} "$@"\n')
+        python = self.write_script("python3", f'#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(sys.executable)} "$@"\n')
         return shlex.join([str(python), self.guard]), log
 
     def recorded(self, log):
@@ -359,11 +362,11 @@ class NothingProtectedTest(WfCheckTest):
         command, log = self.recorder()
         self.write_settings(self.kit_settings, [self.guard_group(command)])
         self.assert_passes(self.run_check())
-        self.assertEqual(self.recorded(log), ["true"])
+        self.assertEqual(self.recorded(log), ["true"] * 2)
         log.unlink()
         self.workflow.write_text(WORKFLOW)
         self.assert_passes(self.run_check())
-        self.assertEqual(self.recorded(log), [LS_CALL, ECHO_CALL])
+        self.assertEqual(self.recorded(log), [LS_CALL, ECHO_CALL] * 2)
 
 
 class SettingsEntryTest(WfCheckTest):
