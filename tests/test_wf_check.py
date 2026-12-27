@@ -407,6 +407,7 @@ class SettingsEntryTest(WfCheckTest):
                 if left_out:
                     self.assert_fails(result, f"FAIL     {self.kit_settings}: no PreToolUse guard entry for {left_out} (")
                     self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+                    self.assertEqual("before 2.1.314" in result.stdout, left_out == "Monitor", result.stdout)
                 else:
                     self.assert_passes(result)
 
