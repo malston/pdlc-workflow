@@ -409,16 +409,22 @@ to = "count.txt"
     ])
     same("the section", (box.stage / "spec-section.md").read_text(encoding="utf-8"), "## The report\n\nOne page.\n")
     same("what the script printed", (box.stage / "count.txt").read_text(encoding="utf-8"), "1\n")
+    guard = staged_guard(box)
+    same("a guard for every tool, that blocks when it cannot start", (guard["matcher"], guard["hooks"][0]["onFailure"]), ("*", "block"))
     box.run(*command, code=1, has=[f"wf-stage: {box.stage} already exists"])
 
 
+def staged_guard(box):
+    """The guard entry that wf-stage wrote into the staged folder's settings."""
+    return json.loads((box.stage / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]
+
+
 def check_clean_room_guard(box):
-    group = json.loads((box.stage / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]
-    same("a guard for every tool, that blocks when it cannot start", (group["matcher"], group["hooks"][0]["onFailure"]), ("*", "block"))
+    command = staged_guard(box)["hooks"][0]["command"]
 
     def call(tool, tool_input, **expected):
         sent = {"hook_event_name": "PreToolUse", "cwd": str(box.stage), "tool_name": tool, "tool_input": tool_input}
-        box.run("sh", "-c", group["hooks"][0]["command"], stdin=json.dumps(sent), cwd=box.stage, **expected)
+        box.run("sh", "-c", command, stdin=json.dumps(sent), cwd=box.stage, **expected)
 
     call("Read", {"file_path": str(box.stage / "spec-section.md")}, prints="")
     call("Read", {"file_path": str(box.home / "code/acme-report/records/r-1/answer.md")}, code=2, has=["outside the staging folder is not allowed"])
