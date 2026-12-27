@@ -1,0 +1,76 @@
+---
+name: verify
+description: Runs every script in bin/ and every hook in hooks/ of this checkout for real, with the real Rex, beads and claude-kit, in a temp folder, and checks what they print. Use it before a commit that changes bin/, hooks/, lib/ or templates/, when you review such a change, and to try a changed script or hook by hand and look at its real output.
+---
+
+# Verify pdlc
+
+The test suite uses a fake `rex`, `beads` and `claude-kit`. This runs the scripts and hooks with the real ones. It costs nothing, starts no Claude and takes about 15 seconds.
+
+## 1. Run it
+
+From the top of the checkout that holds the change, a worktree included:
+
+```sh
+python3 .claude/skills/verify/verify.py
+```
+
+It sets up, runs and cleans up. It runs the scripts of the checkout it sits in, not the `wf-` commands on your PATH, which are the installed plugin's. Check that its first two lines name your checkout and commit.
+
+| Last line | Exit code | What to do |
+|---|---|---|
+| `PASSED` | 0 | Go on to step 2 |
+| `FAILED` | 1 | A result was wrong. It shows the command, what was expected and what came. Find the cause. Change a check in `verify.py` only when the new result is what the task asks for |
+| `INCOMPLETE` | 2 | A part could not run, such as with no Rex. It says which and why. This is no pass: report what did not run |
+| `INTERRUPTED` | 130 | Run it again |
+
+`--verbose` shows every command and its full output.
+
+It needs Python 3.11 or later as `python3`, and `git`, `rex`, `beads` and `claude-kit` on PATH. A new worktree needs nothing else.
+
+## 2. Try your own change
+
+A pass shows that what worked before still works. It does not show that a new behavior works. So keep the folder and run what you changed there:
+
+```sh
+python3 .claude/skills/verify/verify.py --keep
+```
+
+At the end it prints a folder with two commands, `run` and `clean`:
+
+- `<folder>/run wf-inbox acme` runs this checkout's `wf-inbox` in the made-up project `acme`, with the temp home folder and the private Rex server. Anything you run without `<folder>/run` in front uses your real files and the real Rex.
+- `<folder>/run rex session ls` lists the open sessions. Open another one with its own program: `<folder>/run rex new LABEL --shell=none -- /bin/cat`.
+- For a hook, give it its input: `echo '{"tool_name": "Bash", "tool_input": {"command": "ls acme-sealed"}}' | <folder>/run python3 "$PWD/hooks/protected_bash_guard.py"`.
+- `<folder>/clean` stops the private Rex server and removes the folder. Always run it when you are done.
+
+Never run `wf-start` there without `--dry-run`, and never open a Rex session there without `--shell=none`. On macOS a shell that Rex starts goes through `login`, which brings the real home folder and PATH back, so `wf-start` would start the real Claude.
+
+Look at the real output, and put in your report which commands you ran and what you saw. If the change adds a behavior, add a check for it to `verify.py` too.
+
+## What it runs
+
+Each part gets a good case, and a refusal or failure where it has one.
+
+| Part | What is checked |
+|---|---|
+| `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project |
+| `wf-check` | Fails on placeholders, on a missing guard entry and on a guard that lets a call through. Passes when all is filled in |
+| `hooks.json` | Runs the right hooks for each tool and each kind of session start, and blocks when a guard cannot start |
+| `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry |
+| `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry |
+| `inbox_guard.py` | Holds the inbox agent to `wf-inbox`, and leaves other agents alone |
+| `wf-stage` | Builds a folder with exactly the files in the manifest, and refuses to do it twice |
+| `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |
+| `wf-names` | A clean file, a file with a name, no key, and the wrong key. The first two use a copy with a made-up list |
+| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open |
+| `wf-session` | Sends a message, reads the screen, waits for a done file, refuses to type a message into a shell |
+| `wf-inbox` | Reports an issue from a real task list and a waiting item from a handoff, and says what it could not read |
+
+## Not covered
+
+Nothing here plays Claude, Rex, beads or `claude-kit`, so these have not been run. Say so in your report when your change touches one:
+
+- A session with Claude in front: a busy screen, an open prompt, `wf-session` choosing among several tabs, and `wf-inbox` listing a session and reading its screen.
+- A real start by `wf-start`, with `--window`, `--split` and `--here` too, and the switch to the session in the Rex app.
+- Whether Claude Code itself runs the hooks and loads the agents. The hooks run here by the commands in `hooks.json`, but Claude Code does not start them.
+- The agent files in `agents/`, and `wf-names` with the real list of names.
