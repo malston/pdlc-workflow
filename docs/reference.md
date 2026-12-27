@@ -26,6 +26,7 @@ What each part of the plugin does, and how a project's settings are stored. [`SP
 | `agents/inbox.md` | The inbox, started with `wf-start --inbox`. Runs `wf-inbox` and answers "what needs me?" with one short list, most urgent first. It cannot send, answer or approve anything. [Set it up](setup.md#optional-the-inbox) once. |
 | `agents/expert.md` | The expert on a subject the owner does not know well. The owner starts it with `wf-start PROJECT --expert "SUBJECT"`, and the advisor can start it with one question. Researches on the web, and gives the usual practice with its sources and one of three labels: established practice, judgment or not verified. Writes a draft of a principles file, where nothing counts until the owner decides it. Has no shell. See [when not to use it](setup.md#optional-the-expert). |
 | `templates/` | The starting `workflow.toml`, `workflow-rules.md`, `decisions.md`, `handoff.md`, `carry-forward.md` and `rulings.md`. Also `security-principles.md`, which you copy into a product repo by hand if security matters there ([setup](setup.md#3-set-up-each-project)), and `upkeep.md`, the prompt for an optional weekly report ([setup](setup.md#optional-a-weekly-upkeep-report)). |
+| `.claude/skills/verify/` | For work on this repo only, and not part of what the plugin gives a project. A skill that runs every script in `bin/` and every hook in `hooks/` of its checkout with the real Rex, beads and `claude-kit`, in a temp folder, and checks what they print. [Development](development.md#run-the-scripts-for-real) says how to run it. |
 
 ## Profiles
 
