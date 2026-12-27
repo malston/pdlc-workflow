@@ -1239,6 +1239,12 @@ class ProtectedTest(WfInboxTest):
                 self.assert_no_screen(result, "VAULT_ONE", str(self.config / "acme" / "workflow.toml"), reason)
                 self.assert_nowhere(result, "vault-place")
 
+    def test_an_entry_without_a_needle_adds_no_name_to_look_for(self):
+        self.add_profile("acme", VAULT)
+        self.set_inbox(may_compare=["VAULT_ONE"])
+        self.add_session("open", self.folder("acme/nonesuch"), "fine to read\n")
+        self.assertIn("  | fine to read", self.inbox_ok(VAULT_ONE=str(self.vault)).stdout)
+
     def test_two_variables_need_two_entries(self):
         self.add_profile("acme", VAULT + '[[protected]]\nvariable = "VAULT_TWO"\n')
         other = self.folder("acme/second-place")
