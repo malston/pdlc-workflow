@@ -1076,7 +1076,7 @@ class ProtectedTest(WfInboxTest):
                     self.assertNotIn(text, report)
 
     def test_a_needle_with_a_tilde_inside_is_compared_as_it_is(self):
-        self.add_profile("acme", '[[protected]]\nneedle = "a~x"\n')
+        self.add_profile("acme", '[[protected]]\nneedle = "zorb"\n[[protected]]\nneedle = "a~x"\n')
         self.add_session("open", self.code / "acme", "fine to read\n")
         self.add_session("shut", self.folder("acme/a~x"))
         report = self.report()
