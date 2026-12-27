@@ -1,9 +1,10 @@
 """The verify skill's runner, run as a subprocess the way an agent runs it.
 
 A full pass needs the real rex, beads and claude-kit, which CI has not got. So
-these tests give the runner a PATH that holds git and nothing else, and check
+most tests give the runner a PATH that holds git and nothing else, and check
 what it does then: which parts still run, what it says about the others, and
-what it leaves behind.
+what it leaves behind. RexTest adds a small fake rex and claude-kit, to check
+what the runner asks of Rex and that nothing gets past its private server.
 """
 
 import json
@@ -22,13 +23,55 @@ REPO = Path(__file__).resolve().parent.parent
 SKILL = Path(".claude/skills/verify")
 RUNNER = SKILL / "verify.py"
 NEEDS_REX = ("wf-start", "wf-session", "wf-inbox")
-# Runs the parts that need git at most, so that a pass can be seen without the other programs.
-SOME_PARTS = """
+
+
+def only(*parts):
+    """Code that runs the runner with these parts alone, so that a pass can be seen without the other programs."""
+    return f"""
 import runpy, sys
 verify = runpy.run_path(sys.argv.pop(1))
-verify["STEPS"][:] = [step for step in verify["STEPS"] if step.part in ("wf-init", "print_rules.py")]
+verify["STEPS"][:] = [step for step in verify["STEPS"] if step.part in {parts!r}]
 sys.exit(verify["main"]())
 """
+
+
+SOME_PARTS = only("wf-init", "print_rules.py")
+REX_PARTS = only("wf-init", "Rex server", "wf-start")
+# Logs each call with the Rex variables it got, and keeps the sessions in a file beside it. Its server
+# holds the socket and the limit it was given. A file called other-pid makes another server answer.
+FAKE_REX = f"""#!{sys.executable}
+import json, os, socket, sys
+from pathlib import Path
+here, args = Path(__file__).resolve().parent, sys.argv[1:]
+state = here / "rex.json"
+with open(here / "rex.log", "a") as log:
+    log.write(json.dumps([args, {{k: v for k, v in os.environ.items() if k.startswith("REX_")}}]) + "\\n")
+if args[:2] == ["server", "run"]:
+    given = dict(zip(args, args[1:]))
+    state.write_text(json.dumps({{"pid": os.getpid(), "limit": int(given.get("--max-sessions", 64)), "labels": []}}))
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(given["--listen"].removeprefix("unix://"))
+    server.listen()
+    while True:
+        server.accept()[0].close()
+now = json.loads(state.read_text())
+if args[0] == "whoami":
+    other = here / "other-pid"
+    print(json.dumps({{"pid": int(other.read_text()) if other.exists() else now["pid"]}}))
+elif args[0] == "new":
+    if len(now["labels"]) >= now["limit"]:
+        sys.exit(f"Error: server already has its maximum of {{now['limit']}} sessions")
+    now["labels"].append(args[1])
+    print(json.dumps({{"session_id": args[1], "initial_windows": [{{"block_ids": ["block:new"]}}]}}))
+elif args[:2] == ["session", "rename"]:
+    now["labels"][now["labels"].index(args[2])] = args[3]
+elif args[:2] == ["session", "ls"]:
+    print(json.dumps({{"sessions": [{{"session_id": label, "label": label}} for label in now["labels"]]}}))
+elif args[:2] == ["client", "ls"]:
+    print(json.dumps({{"clients": []}}))
+state.write_text(json.dumps(now))
+"""
+FAKE_KIT = "#!/bin/sh\n[ \"$*\" = kits ] && printf 'main\\t~/.claude\\n'\n"
 # Interrupts the runner at the moment it starts its first program, before it can note which one it is.
 INTERRUPT_A_START = """
 import os, runpy, signal, subprocess, sys
@@ -73,6 +116,46 @@ class VerifyTest(unittest.TestCase):
 
     def assert_nothing_left(self):
         self.assertEqual(list(self.temp.iterdir()), [])
+
+    def make_it_hang(self, repo, name, start):
+        """Have a script hang where this line starts a function, with a child of its own, and say where."""
+        self.break_part(repo, name, start, f"{start}"
+                        "    import subprocess\n"
+                        f"    open({str(self.tmp / 'pids')!r}, 'w').write(f'{{os.getpid()}} {{subprocess.Popen([\"sleep\", \"60\"]).pid}} ')\n"
+                        "    subprocess.run(['sleep', '60'])\n")
+
+    def interrupt(self, repo, number, code=None):
+        """Send the runner a signal while a script hangs, and check that nothing is left."""
+        pids = self.tmp / "pids"
+        command = [sys.executable, *(["-c", code] if code else []), str(repo / RUNNER)]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env, cwd=self.tmp)
+        try:
+            self.wait_until(lambda: pids.exists() and pids.read_text().endswith(" "))
+            self.assertEqual(len(list(self.temp.iterdir())), 1)
+            process.send_signal(number)
+            out, err = process.communicate(timeout=30)
+        finally:
+            process.kill()
+        self.assertEqual((process.returncode, err), (130, ""), out)
+        self.assertIn("INTERRUPTED", out)
+        self.assertNotIn("PASSED", out)
+        self.assert_nothing_left()
+        for pid in pids.read_text().split():
+            self.wait_until(lambda: self.is_gone(int(pid)))
+        pids.unlink()
+
+    def wait_until(self, condition):
+        end = time.monotonic() + 30
+        while not condition():
+            self.assertLess(time.monotonic(), end, "waited too long")
+            time.sleep(0.05)
+
+    def is_gone(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
 
 
 class SkillFileTest(unittest.TestCase):
@@ -133,6 +216,27 @@ class ResultTest(VerifyTest):
         result = self.verify(repo=repo)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertRegex(result.stdout, r"(?m)^FAILED   print_rules.py\n(?s:.*?)expected: exit 0\n(?s:.*?)got: +exit 3\n")
+
+    def assert_only_this_fails(self, repo, part, expected):
+        result = self.verify(repo=repo)
+        self.assertEqual((result.returncode, result.stderr), (1, ""), result.stdout)
+        self.assertRegex(result.stdout, rf"(?m)^FAILED: {re.escape(part)}$")
+        self.assertIn(f"expected: {expected}", result.stdout)
+
+    def test_a_text_that_must_not_be_there_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "hooks/print_rules.py", "output = failure(str(error))", 'output = failure(str(error) + " Traceback")')
+        self.assert_only_this_fails(repo, "print_rules.py", 'no text "Traceback"\n')
+
+    def test_output_that_is_not_exactly_right_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "bin/wf-names", '{files}, no names found")', '{files}, no names found, none")')
+        self.assert_only_this_fails(repo, "wf-names", "exactly this output:\n    wf-names: 1 file checked, no names found\n")
+
+    def test_a_wrong_setting_in_a_file_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "hooks/hooks.json", '"onFailure": "block"', '"onFailure": "allow"')
+        self.assert_only_this_fails(repo, "hooks.json", "the hooks for PreToolUse Bash, with their onFailure:\n")
 
     def test_a_script_that_is_gone_fails(self):
         repo = self.copy_repo()
@@ -241,30 +345,10 @@ class CleanupTest(VerifyTest):
 
     def test_nothing_is_left_after_an_interrupt(self):
         repo = self.copy_repo()
-        # Hangs in the middle, with a child of its own, and says where.
-        self.break_part(repo, "bin/wf-names", "def run():\n", "def run():\n"
-                        "    import subprocess\n"
-                        f"    open({str(self.tmp / 'pids')!r}, 'w').write(f'{{os.getpid()}} {{subprocess.Popen([\"sleep\", \"60\"]).pid}} ')\n"
-                        "    subprocess.run(['sleep', '60'])\n")
+        self.make_it_hang(repo, "bin/wf-names", "def run():\n")
         for number, name in ((signal.SIGINT, "Ctrl-C"), (signal.SIGTERM, "a kill")):
             with self.subTest(name=name):
-                pids = self.tmp / "pids"
-                process = subprocess.Popen([sys.executable, str(repo / RUNNER)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                           text=True, env=self.env, cwd=self.tmp)
-                try:
-                    self.wait_until(lambda: pids.exists() and pids.read_text().endswith(" "))
-                    self.assertEqual(len(list(self.temp.iterdir())), 1)
-                    process.send_signal(number)
-                    out, err = process.communicate(timeout=30)
-                finally:
-                    process.kill()
-                self.assertEqual((process.returncode, err), (130, ""), out)
-                self.assertIn("INTERRUPTED", out)
-                self.assertNotIn("PASSED", out)
-                self.assert_nothing_left()
-                for pid in pids.read_text().split():
-                    self.wait_until(lambda: self.is_gone(int(pid)))
-                pids.unlink()
+                self.interrupt(repo, number)
 
     def test_an_interrupt_while_a_program_starts_still_stops_it(self):
         result = self.verify(code=INTERRUPT_A_START)
@@ -294,18 +378,110 @@ class CleanupTest(VerifyTest):
         subprocess.run([folder / "clean"], check=True, env={"PATH": "/usr/bin:/bin"}, timeout=60)
         self.assert_nothing_left()
 
-    def wait_until(self, condition):
-        end = time.monotonic() + 30
-        while not condition():
-            self.assertLess(time.monotonic(), end, "waited too long")
-            time.sleep(0.05)
 
-    def is_gone(self, pid):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        return False
+class RexTest(VerifyTest):
+    """With the fake rex and claude-kit on PATH."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in (("rex", FAKE_REX), ("claude-kit", FAKE_KIT)):
+            (self.path / name).write_text(text)
+            (self.path / name).chmod(0o755)
+        self.addCleanup(self.stop_server)
+
+    def server(self):
+        """The process id of the fake server that the runner started."""
+        return json.loads((self.path / "rex.json").read_text())["pid"]
+
+    def stop_server(self):
+        if (self.path / "rex.json").exists() and not self.is_gone(self.server()):
+            os.kill(self.server(), signal.SIGKILL)
+
+    def calls(self, *start):
+        """The arguments of the logged calls that begin with these words."""
+        lines = map(json.loads, (self.path / "rex.log").read_text().splitlines())
+        return [args for args, _ in lines if args[: len(start)] == list(start)]
+
+    def assert_no_shell_of_the_users(self):
+        """No session with Rex's default shell, which has the real home folder, and nothing typed into any."""
+        for args in self.calls("new"):
+            self.assertIn("--shell=none", args[: args.index("--")] if "--" in args else args)
+        for typing in ("send", "send-key", "run", "split", "window"):
+            self.assertEqual(self.calls(typing), [])
+
+    def ignore_dry_run(self, repo):
+        self.break_part(repo, "bin/wf-start", "    if args.dry_run:\n", "    if False:\n")
+
+    def test_a_pass_opens_every_session_without_a_shell_of_the_users(self):
+        result = self.verify(code=REX_PARTS)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        self.assertTrue(self.calls("new"))
+        self.assert_no_shell_of_the_users()
+
+    def test_every_wf_start_is_a_dry_run(self):
+        started = re.findall(r"(?m)^\$ (wf-start .*)$", self.verify("--verbose", code=REX_PARTS).stdout)
+        self.assertGreater(len(started), 1)
+        for command in started:
+            self.assertIn(" --dry-run", command)
+
+    def test_a_wf_start_that_ignores_dry_run_gets_no_session(self):
+        repo = self.copy_repo()
+        self.ignore_dry_run(repo)
+        result = self.verify(repo=repo, code=REX_PARTS)
+        self.assertEqual((result.returncode, result.stderr), (1, ""), result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^FAILED: wf-start$")
+        self.assertIn("server already has its maximum of 3 sessions", result.stdout)
+        self.assertEqual(self.calls("new")[-1][1], "acme-coordinator")  # it did ask for one
+        self.assertNotIn("acme-coordinator", json.loads((self.path / "rex.json").read_text())["labels"])
+        self.assertEqual(self.calls("send"), [])
+
+    def test_wf_start_does_not_run_when_the_server_takes_more_sessions(self):
+        (self.path / "rex").write_text(FAKE_REX.replace('int(given.get("--max-sessions", 64))', "64"))
+        result = self.verify(code=REX_PARTS)
+        self.assertEqual((result.returncode, result.stderr), (1, ""), result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^NOT RUN +wf-start: Rex server did not pass")
+        self.assert_no_shell_of_the_users()
+
+    def test_the_server_is_told_to_take_no_more_than_the_sessions_of_the_checks(self):
+        self.verify(code=REX_PARTS)
+        (server,) = self.calls("server", "run")
+        given = dict(zip(server, server[1:]))
+        self.assertEqual((given["--max-sessions"], given["--max-blocks"]), ("3", "3"))
+
+    def test_it_stops_when_another_server_answers(self):
+        (self.path / "other-pid").write_text("1")
+        result = self.verify(code=REX_PARTS)
+        self.assertEqual((result.returncode, result.stderr), (1, ""), result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^FAILED: Rex server$")
+        self.assertRegex(result.stdout, r"(?m)^NOT RUN +wf-start: Rex server did not pass")
+        self.assertEqual({args[0] for args in self.calls()}, {"server", "whoami"})
+        self.assertTrue(self.is_gone(self.server()))
+
+    def test_the_callers_rex_variables_reach_no_call(self):
+        self.env |= {"REX_SERVER": "unix:///callers.sock", "REX_AUTOSTART": "true", "REX_BLOCK": "block:callers"}
+        self.assertEqual(self.verify(code=REX_PARTS).returncode, 0)
+        (server,) = self.calls("server", "run")
+        listens = server[server.index("--listen") + 1]
+        self.assertNotIn("callers", listens)
+        for line in (self.path / "rex.log").read_text().splitlines():
+            args, variables = json.loads(line)
+            self.assertEqual(variables, {"REX_SERVER": listens, "REX_AUTOSTART": "false"}, args)
+
+    def test_the_server_is_gone_after_a_pass_and_a_failure(self):
+        repo = self.copy_repo()
+        for code in (0, 1):
+            with self.subTest(exit_code=code):
+                self.assertEqual(self.verify(repo=repo, code=REX_PARTS).returncode, code)
+                self.assertTrue(self.is_gone(self.server()), "the server still runs")
+                self.assert_nothing_left()
+            if code == 0:
+                self.ignore_dry_run(repo)
+
+    def test_the_server_is_gone_after_an_interrupt(self):
+        repo = self.copy_repo()
+        self.make_it_hang(repo, "bin/wf-start", "def main():\n")
+        self.interrupt(repo, signal.SIGINT, code=REX_PARTS)
+        self.assertTrue(self.is_gone(self.server()), "the server still runs")
 
 
 if __name__ == "__main__":

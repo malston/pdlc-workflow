@@ -41,6 +41,8 @@ RULE = "Ask Sam before you change the ACME logo."
 WAITING = "Sam: pick the launch date"
 NAME = "zorblax"  # stands in for a name that must not be published
 NAMES_KEY = bytes(range(32)).hex()  # a throwaway key, never the real one
+# Every Rex session the checks use, and what runs in it. The private server takes no more than these.
+SESSIONS = {"acme-build-task-1": "/bin/cat", "acme-spare": "/bin/cat", "acme-shell": "/bin/sh"}
 
 Result = namedtuple("Result", "shown code out err")
 Step = namedtuple("Step", "part programs after check")
@@ -470,7 +472,8 @@ def start_rex(box):
     log = box.root / "rex.log"
     write(box.root / "init.lua", "")
     command = ["rex", "server", "run", "--listen", box.env["REX_SERVER"], "--state-dir", str(box.root / "rex-state"),
-               "--config", str(box.root / "init.lua"), "--restore=false"]
+               "--config", str(box.root / "init.lua"), "--restore=false",
+               "--max-sessions", str(len(SESSIONS)), "--max-blocks", str(len(SESSIONS))]
     with open(log, "w") as output, uninterrupted():
         # In a session of its own, so Ctrl-C leaves it to close().
         box.server = subprocess.Popen(command, cwd=box.home, env=box.env, stdin=subprocess.DEVNULL, stdout=output,
@@ -482,6 +485,11 @@ def start_rex(box):
         time.sleep(0.02)
     # Before anything else talks to Rex: this must be the server started above.
     same("the private server's process id", json.loads(box.run("rex", "whoami", "--json").out)["pid"], box.server.pid)
+    # The server is full before wf-start runs. So one that ignores --dry-run gets no session, and
+    # has no shell to type the command into that starts the real Claude.
+    for label, program in SESSIONS.items():
+        box.run(*new_session(box, label, program))
+    box.run(*new_session(box, "acme-too-many", "/bin/cat"), code=1, has=[f"maximum of {len(SESSIONS)} sessions"])
 
 
 def answers(path):
@@ -493,9 +501,9 @@ def answers(path):
     return True
 
 
-def open_session(box, label, program):
+def new_session(box, label, program):
     # --shell=none: a shell that Rex starts goes through login, which brings the real home folder back.
-    box.run("rex", "new", label, "-c", box.project, "--shell=none", "--", program)
+    return ("rex", "new", label, "-c", box.project, "--shell=none", "--", program)
 
 
 def check_wf_start(box):
@@ -513,15 +521,13 @@ def check_wf_start(box):
     box.run("wf-start", "nosuch", "--dry-run", code=1,
             has=["wf-start: no project or folder called nosuch. Projects that are set up: acme, acme-app. To set up a new one, "])
     box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main."])
-    same("no session opened by a dry run", json.loads(box.run("rex", "session", "ls", "--json").out)["sessions"] or [], [])
-    open_session(box, "acme-coordinator", "/bin/cat")
+    box.run("rex", "session", "rename", "acme-spare", "acme-coordinator")
     box.run("wf-start", "acme", "--dry-run",
             prints="acme-coordinator is already open. If Claude has quit there, run `wf-start acme --here` in it.\n")
 
 
 def check_wf_session(box):
     label, text, done = "acme-build-task-1", "Hello from the verify skill", box.root / "task.done"
-    open_session(box, label, "/bin/cat")
     box.run("wf-session", "send", label, text, prints="")
     # Twice: as it was typed, and by cat once Enter was pressed.
     box.run("wf-session", "state", label, prints=f"idle\n{text}\n{text}\n", within=WAIT_LIMIT)
@@ -531,7 +537,6 @@ def check_wf_session(box):
     write(done, "done\n")
     box.run("wf-session", "wait-for", label, done, "30", prints=f"done\n{text}\n{text}\n")
     box.run("wf-session", "state", "nosuch", code=1, has=["wf-session: no Rex session labelled nosuch"])
-    open_session(box, "acme-shell", "/bin/sh")
     box.run("wf-session", "send", "acme-shell", text, code=1, has=["a shell is in front in acme-shell", "nothing was typed"])
     box.run("wf-session", "tail", "acme-shell", lacks=[text])
 

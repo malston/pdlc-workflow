@@ -17,6 +17,8 @@ python3 .claude/skills/verify/verify.py
 
 It sets up, runs and cleans up. It runs the scripts of the checkout it sits in, not the `wf-` commands on your PATH, which are the installed plugin's. Check that its first two lines name your checkout and commit.
 
+It runs that checkout's code with your own rights, so never run it on a pull request from a fork.
+
 | Last line | Exit code | What to do |
 |---|---|---|
 | `PASSED` | 0 | Go on to step 2 |
@@ -39,11 +41,11 @@ python3 .claude/skills/verify/verify.py --keep
 At the end it prints a folder with two commands, `run` and `clean`:
 
 - `<folder>/run wf-inbox acme` runs this checkout's `wf-inbox` in the made-up project `acme`, with the temp home folder and the private Rex server. Anything you run without `<folder>/run` in front uses your real files and the real Rex.
-- `<folder>/run rex session ls` lists the open sessions. Open another one with its own program: `<folder>/run rex new LABEL --shell=none -- /bin/cat`.
+- `<folder>/run rex session ls` lists the open sessions. The private server takes no more than the three that are open. To open another, first end one with `<folder>/run rex kill LABEL`, then give the new one its own program: `<folder>/run rex new LABEL --shell=none -- /bin/cat`.
 - For a hook, give it its input: `echo '{"tool_name": "Bash", "tool_input": {"command": "ls acme-sealed"}}' | <folder>/run python3 "$PWD/hooks/protected_bash_guard.py"`.
 - `<folder>/clean` stops the private Rex server and removes the folder. Always run it when you are done.
 
-Never run `wf-start` there without `--dry-run`, and never open a Rex session there without `--shell=none`. On macOS a shell that Rex starts goes through `login`, which brings the real home folder and PATH back, so `wf-start` would start the real Claude.
+Never run `wf-start` there without `--dry-run`, and never open a Rex session there without `--shell=none`. On macOS a shell that Rex starts goes through `login`, which brings the real home folder and PATH back, so `wf-start` would start the real Claude. The full server refuses such a session, but not once you have ended one.
 
 Look at the real output, and put in your report which commands you ran and what you saw. If the change adds a behavior, add a check for it to `verify.py` too.
 
