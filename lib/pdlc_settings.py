@@ -21,6 +21,8 @@ GUARD_NAME = "protected_bash_guard.py"
 # The start of the guard's refusal. Exit 2 without it is a guard that blocks
 # for some other reason, such as a script python3 cannot open.
 REFUSAL = "Refused: this command names a protected folder"
+# The tools that run a shell command, which the guard checks. A guard entry must reach each.
+GUARDED_TOOLS = ("Bash", "Monitor")
 # Claude Code reads a matcher made only of these as exact tool names split on
 # | or , (with optional whitespace); any other matcher is a JavaScript regular
 # expression, which wf-check does not try to judge.
@@ -45,9 +47,10 @@ class Unfound:
 @dataclass(frozen=True)
 class SettingsFile:
     path: Path
-    guards: list[dict]  # the guard hooks Claude Code runs for Bash
+    guards: list[dict]  # the guard hooks Claude Code runs for any of GUARDED_TOOLS
+    left_out: list[str]  # the GUARDED_TOOLS that none of them covers
     problems: list[str]  # guard entries with a matcher that cannot be judged
-    other_matchers: list[str]  # the matchers of guard entries that leave Bash out
+    other_matchers: list[str]  # the matchers of guard entries that cover none of GUARDED_TOOLS
     env: dict[str, str]
     hooks_disabled: bool
 
@@ -136,14 +139,14 @@ def distinct(files):
     return list(seen.values())
 
 
-def covers_bash(matcher):
-    """Whether Claude Code runs a group with this matcher for Bash. ValueError when wf-check cannot tell."""
+def covered_tools(matcher):
+    """The GUARDED_TOOLS that this matcher names or takes in. ValueError when wf-check cannot tell."""
     if matcher is None or matcher in ("", "*"):
-        return True
+        return set(GUARDED_TOOLS)
     if not isinstance(matcher, str):
         raise ValueError(f"matcher {matcher!r} is not a string")
     if EXACT_MATCHER.fullmatch(matcher):
-        return "Bash" in (name.strip() for name in re.split(r"[|,]", matcher))
+        return {name.strip() for name in re.split(r"[|,]", matcher)} & set(GUARDED_TOOLS)
     raise ValueError(
         f"matcher {matcher!r} is a regular expression, which Claude Code reads as JavaScript; "
         "use an exact matcher such as Bash|Monitor"
@@ -160,7 +163,7 @@ def is_guard(hook):
 
 
 def guard_hooks(settings):
-    """(guard hooks, matcher problems, matchers that leave Bash out) in a settings dict. ValueError on the wrong shape."""
+    """The guards, left_out, problems and other_matchers of a SettingsFile, from a settings dict. ValueError on the wrong shape."""
     if not isinstance(settings, dict):
         raise ValueError("not a JSON object")
     hooks = settings.get("hooks", {})
@@ -169,7 +172,7 @@ def guard_hooks(settings):
     groups = hooks.get("PreToolUse", [])
     if not isinstance(groups, list):
         raise ValueError('"hooks.PreToolUse" is not a list')
-    found, problems, other_matchers = [], [], []
+    found, covered, problems, other_matchers = [], set(), [], []
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks", []), list):
             raise ValueError('a "hooks.PreToolUse" entry is not an object with a "hooks" list')
@@ -177,13 +180,16 @@ def guard_hooks(settings):
         if not guards:
             continue
         try:
-            if covers_bash(group.get("matcher")):
-                found.extend(guards)
-            else:
-                other_matchers.append(group["matcher"])
+            tools = covered_tools(group.get("matcher"))
         except ValueError as exc:
             problems.append(str(exc))
-    return found, problems, other_matchers
+            continue
+        if tools:
+            found.extend(guards)
+            covered |= tools
+        else:
+            other_matchers.append(group["matcher"])
+    return found, [tool for tool in GUARDED_TOOLS if tool not in covered], problems, other_matchers
 
 
 def reject_constant(name):
@@ -276,6 +282,15 @@ def run_call(report, command, call, limit, env):
         report.call("NOT BLOCKED", call, f" (exit {result.returncode})")
 
 
+def harmless_call_problem(command, limit, env):
+    """Why this guard command would stop a call that names no protected folder, or None."""
+    result = run_hook(command, "true", limit, env)
+    if result is not None and result.returncode == 0:
+        return None
+    why = f"timed out after {limit}s" if result is None else f"exit {result.returncode}: {first_line(result.stderr)}"
+    return f"{command}: does not let a harmless call through ({why})"
+
+
 def entry_problem(hook):
     """Why wf-check cannot run this guard entry the way Claude Code would, or None."""
     extra = sorted(set(hook) - HANDLER_KEYS)
@@ -294,15 +309,17 @@ def load_settings(path):
     """The SettingsFile at path. ValueError, saying why, if it cannot be read."""
     try:
         settings = json.loads(read_regular(path).decode("utf-8"), parse_constant=reject_constant)
-        guards, problems, other_matchers = guard_hooks(settings)
+        guards, left_out, problems, other_matchers = guard_hooks(settings)
         env = settings_env(settings)
     except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"cannot read {path}: {exc}") from exc
-    return SettingsFile(path, guards, problems, other_matchers, env, bool(settings.get("disableAllHooks")))
+    return SettingsFile(path, guards, left_out, problems, other_matchers, env, bool(settings.get("disableAllHooks")))
 
 
-def check_guards(report, settings, calls, plugin_root=None, env=None, env_source=None):
+def check_guards(report, settings, calls, harmless=False, plugin_root=None, env=None, env_source=None):
     """Check a SettingsFile's guard entries, run with env (default: the file's own env block).
+
+    Each canary in calls must be refused. With harmless, each entry must also let a harmless call through.
 
     report gets fail(text) for each problem, entry(text) for each entry it runs,
     and call(word, call, detail) for each canary, where word is "blocked" if it was.
@@ -315,8 +332,11 @@ def check_guards(report, settings, calls, plugin_root=None, env=None, env_source
         env = settings.env
     for problem in settings.problems:
         report.fail(f"{path}: {problem}")
-    if not settings.guards and not settings.problems:
-        report.fail(f"{path}: no PreToolUse guard entry for Bash (a command hook that names {GUARD_NAME})")
+    if settings.left_out and not settings.problems:
+        why = f"no PreToolUse guard entry for {' or '.join(settings.left_out)} (a command hook that names {GUARD_NAME})"
+        if settings.left_out == ["Monitor"]:
+            why += ". Claude Code before 2.1.314 does not run a Bash matcher for Monitor commands; use the matcher Bash|Monitor"
+        report.fail(f"{path}: {why}")
     for hook in settings.guards:
         command = hook["command"]
         if plugin_root is not None:
@@ -341,3 +361,6 @@ def check_guards(report, settings, calls, plugin_root=None, env=None, env_source
             report.fail(f"{path}: {mismatch}; point the entry at {installed} (`wf-init --install-guard`)")
         for call in calls:
             run_call(report, command, call, time_limit(hook), env)
+        problem = harmless_call_problem(command, time_limit(hook), env) if harmless else None
+        if problem is not None:
+            report.fail(f"{path}: {problem}")

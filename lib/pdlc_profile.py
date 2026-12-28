@@ -348,6 +348,10 @@ def _protected(entry, source: Path, number: int) -> Protected:
     message = entry.get("message", "")
     if needle is None and variable is None:
         raise ProfileError(f"{where} needs a needle or a variable")
+    # The guard looks for the needle in a command's text, and a path is written in
+    # many ways there. The message must not show where the folder is.
+    if isinstance(needle, str) and ("/" in needle or needle.strip().startswith("~")):
+        raise ProfileError(f"{where}: needle must be the folder's name, not its path: no / in it and no ~ at the start")
     if needle is not None and (
         not isinstance(needle, str) or not needle or needle != needle.strip() or not needle.isprintable()
     ):

@@ -620,6 +620,31 @@ class ProtectedEntriesTest(TempTest):
                 self.assertIn(str(folder / "workflow.toml"), str(caught.exception))
 
 
+    def test_refuses_a_path_as_a_needle_and_does_not_repeat_it(self):
+        paths = ["zorb/", "/zorb", "vexley/zorb", "~/vexley/zorb", "~zorb", "~", "/", " ~/vexley/zorb ", " ~zorb", "\tzorb/\n", "vexley/zo\u200brb"]
+        for number, path in enumerate(paths):
+            with self.subTest(path=ascii(path)):
+                folder = self.make_profile(
+                    f"p{number}",
+                    f'[[protected]]\nneedle = "plain"\n[[protected]]\nneedle = {pdlc_profile.toml_string(path)}\nvariable = "A_DIR"\n',
+                )
+                profiles = self.write_registry([(folder, [self.tmp / "r"])])
+                with self.assertRaises(ProfileError) as caught:
+                    protected_entries(profiles)
+                self.assertEqual(
+                    str(caught.exception),
+                    f"{folder / 'workflow.toml'}: protected entry 2: needle must be the folder's name, not its path: "
+                    "no / in it and no ~ at the start",
+                )
+
+    def test_a_folder_name_with_odd_characters_is_a_needle(self):
+        for name in ("a~x", "zorb~", ".zorb", "a b", "<folder-name>", "a\\b"):
+            with self.subTest(name=name):
+                shutil.rmtree(self.tmp / "p", ignore_errors=True)
+                folder = self.make_profile("p", f"[[protected]]\nneedle = {pdlc_profile.toml_string(name)}\n")
+                self.assertEqual(protected_entries(self.write_registry([(folder, [self.tmp / "r"])]))[0].needle, name)
+
+
 class ImportRuleTest(unittest.TestCase):
     """Every caller adds <its own folder>/../lib to sys.path, nothing more."""
 

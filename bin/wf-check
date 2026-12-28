@@ -30,6 +30,7 @@ RULE_PLACEHOLDER = "- <rule>"
 HELP = f"""\
 Checks, each printed as ok, blocked, or FAIL / NOT BLOCKED / ERROR:
   - The registry exists and loads. With no registry, nothing is protected.
+  - Each [[protected]] entry is valid. A needle is a folder's name, not a path.
   - The installed guard copies under $PDLC_HOME/hooks/pdlc/ match the plugin.
   - Each registered profile's {pdlc_profile.RULES_FILE} is at most \
 {format(pdlc_profile.RULES_LIMIT, ",")}
@@ -41,9 +42,14 @@ Checks, each printed as ok, blocked, or FAIL / NOT BLOCKED / ERROR:
     `echo $<variable>` go through every guard entry in each settings file,
     run with sh -c and the file's env block, as Claude Code runs them. Each
     call must be refused.
+  - With no [[protected]] entry, one harmless call goes through every guard
+    entry the same way, and must get through. One that does not, such as an
+    entry whose Python is gone, fails.
 
 A guard entry is a PreToolUse command hook that names {GUARD_NAME},
-under a matcher of *, "", none, or exact names that include Bash. It fails
+under a matcher of *, "", none, or exact names that include Bash or Monitor.
+Both tools run shell commands, so in each file each must reach a guard entry:
+one for both, as with Bash|Monitor, or one for each. An entry fails
 when its matcher is a regular expression, when it has a key other than
 {", ".join(sorted(HANDLER_KEYS))}, when it lacks
 onFailure "block" (without it, a guard that cannot start lets the call run),
@@ -186,15 +192,15 @@ def check(args, report):
     check_placeholders(report, profiles)
     files = settings_files(args, profiles)
     if not calls:
-        report.ok("no protected entries, so no canary calls")
+        report.ok("no protected entries, so each guard entry gets one harmless call, which it must let through")
     envs = {}  # each distinct env block, with the first file that sets it
     for path in pdlc_settings.distinct(files):
-        env = check_settings(report, path, calls)
+        env = check_settings(report, path, calls, harmless=not calls)
         if env is not None:
             envs.setdefault(tuple(sorted(env.items())), (path, env))
     # The plugin hook runs inside each config, so with each one's env.
     for source, env in envs.values() or [(None, {})]:
-        check_settings(report, HOOKS_JSON, calls, plugin_root=PLUGIN, env=env, env_source=source if env else None)
+        check_settings(report, HOOKS_JSON, calls, harmless=not calls, plugin_root=PLUGIN, env=env, env_source=source if env else None)
 
 
 def parse_args(argv):

@@ -104,9 +104,18 @@ class WfCheckTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"hooks": {"PreToolUse": groups}}, indent=2))
 
-    def run_check(self, *args, env=None):
+    def copy_plugin(self, old, new):
+        """A copy of the plugin's scripts, with old replaced by new in its hooks.json."""
+        plugin = self.tmp / "plugin"
+        for folder in ("bin", "hooks", "lib"):
+            shutil.copytree(REPO / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        hooks_json = plugin / "hooks" / "hooks.json"
+        hooks_json.write_text(hooks_json.read_text().replace(old, new))
+        return plugin
+
+    def run_check(self, *args, env=None, script=WF_CHECK):
         return subprocess.run(
-            [sys.executable, str(WF_CHECK), *args],
+            [sys.executable, str(script), *args],
             capture_output=True,
             text=True,
             env=env or self.env(),
@@ -278,6 +287,88 @@ class NotBlockedTest(WfCheckTest):
         self.assertEqual(result.stdout.count(f"{self.kit_settings}: "), 2)
 
 
+class NothingProtectedTest(WfCheckTest):
+    """With no canary calls to try, each guard entry must let one harmless call through."""
+
+    def setUp(self):
+        super().setUp()
+        self.workflow.write_text('kit = "testkit"\n')
+        self.guard = shlex.split(self.guard_command)[1]
+
+    def harmless_fail(self, path, command, why):
+        return f"FAIL     {path}: {command}: does not let a harmless call through ({why}"
+
+    def recorder(self):
+        """A command that runs the guard and keeps each call it gets, and the file it keeps them in.
+
+        The plugin's hook runs the same python3, so its calls are kept too.
+        """
+        log = self.tmp / "calls.log"
+        python = self.write_script("python3", f'#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(sys.executable)} "$@"\n')
+        return shlex.join([str(python), self.guard]), log
+
+    def recorded(self, log):
+        calls = log.read_text().replace("}}{", "}}\n{").splitlines()
+        return [json.loads(call)["tool_input"]["command"] for call in calls]
+
+    def test_a_dead_entry_beside_a_good_one_fails(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        self.write_settings(self.kit_settings, [self.guard_group(dead)])
+        result = self.run_check()
+        self.assert_fails(result, self.harmless_fail(self.kit_settings, dead, "exit 127: "), "wf-check: 1 problem\n")
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_every_guard_entry_in_a_file_is_tried(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        self.write_settings(self.kit_settings, [self.guard_group(), self.guard_group(dead)])
+        self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, dead, "exit 127: "))
+
+    def test_an_entry_that_refuses_or_is_too_slow_fails(self):
+        refuses = self.write_script("refuses", "#!/bin/sh\necho too old >&2\nexit 2\n")
+        slow = self.write_script("slow", "#!/bin/sh\nexec sleep 5\n")
+        for python, why, extra in ((refuses, "exit 2: too old)", {}), (slow, "timed out after 1s)", {"timeout": 1})):
+            with self.subTest(why=why):
+                command = shlex.join([str(python), self.guard])
+                self.write_settings(self.kit_settings, [self.guard_group(command, **extra)])
+                self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, command, why))
+
+    def test_a_dead_command_in_the_plugins_hooks_json_fails(self):
+        plugin = self.copy_plugin("python3 ", "no-such-python ")
+        hooks_json = plugin / "hooks" / "hooks.json"
+        result = self.run_check(script=plugin / "bin" / "wf-check")
+        command = f'no-such-python "{plugin}/hooks/protected_bash_guard.py"'
+        self.assert_fails(result, self.harmless_fail(hooks_json, command, "exit 127: "))
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_the_call_runs_with_the_env_of_the_file(self):
+        command = f'"$GUARD_PYTHON" {shlex.quote(self.guard)}'
+        group = self.guard_group(command)
+        for python, passes in ((sys.executable, True), (str(self.tmp / "gone"), False)):
+            with self.subTest(passes=passes):
+                self.kit_settings.write_text(json.dumps({"env": {"GUARD_PYTHON": python}, "hooks": {"PreToolUse": [group]}}))
+                result = self.run_check()
+                if passes:
+                    self.assert_passes(result)
+                else:
+                    self.assert_fails(result, self.harmless_fail(self.kit_settings, command, "exit 127: "))
+
+    def test_the_plugin_hook_runs_with_the_env_of_each_file(self):
+        self.kit_settings.write_text(json.dumps({"env": {"PATH": "/nowhere"}, "hooks": {"PreToolUse": [self.guard_group()]}}))
+        result = self.run_check()
+        self.assert_fails(result, self.harmless_fail(HOOKS_JSON, f'python3 "{REPO}/hooks/protected_bash_guard.py"', "exit 127: "))
+        self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+
+    def test_one_harmless_call_and_only_when_nothing_is_protected(self):
+        command, log = self.recorder()
+        self.write_settings(self.kit_settings, [self.guard_group(command)])
+        self.assert_passes(self.run_check())
+        self.assertEqual(self.recorded(log), ["true"] * 2)
+        log.unlink()
+        self.workflow.write_text(WORKFLOW)
+        self.assert_passes(self.run_check())
+        self.assertEqual(self.recorded(log), [LS_CALL, ECHO_CALL] * 2)
+
+
 class SettingsEntryTest(WfCheckTest):
     def test_a_settings_file_with_no_guard_entry_fails(self):
         self.write_settings(self.kit_settings, [{"matcher": "Bash", "hooks": [{"type": "command", "command": "true"}]}])
@@ -295,29 +386,58 @@ class SettingsEntryTest(WfCheckTest):
         self.assertFalse(marker.exists())
 
     def test_matchers(self):
+        # Each with the tools it leaves out.
         cases = {
-            "Bash|Monitor": True,
-            "Bash": True,
-            "Monitor,Bash": True,
-            "*": True,
-            "": True,
-            None: True,
-            "Bash |Monitor": True,
-            "Monitor, Bash": True,
-            " Bash ": True,
-            "Bas": False,
-            "bash": False,
-            "Monitor": False,
-            "Edit|Write": False,
+            "Bash|Monitor": "",
+            "Bash": "Monitor",
+            "Monitor,Bash": "",
+            "*": "",
+            "": "",
+            None: "",
+            "Bash |Monitor": "",
+            "Monitor, Bash": "",
+            " Bash ": "Monitor",
+            "Bash|Edit": "Monitor",
+            "Bas": "Bash or Monitor",
+            "bash": "Bash or Monitor",
+            "Monitor": "Bash",
+            "Edit|Write": "Bash or Monitor",
         }
-        for matcher, applies in cases.items():
+        for matcher, left_out in cases.items():
             with self.subTest(matcher=matcher):
                 self.write_settings(self.kit_settings, [self.guard_group(matcher=matcher)])
                 result = self.run_check()
-                if applies:
-                    self.assert_passes(result)
+                if left_out:
+                    self.assert_fails(result, f"FAIL     {self.kit_settings}: no PreToolUse guard entry for {left_out} (")
+                    self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
+                    self.assertEqual("before 2.1.314" in result.stdout, left_out == "Monitor", result.stdout)
                 else:
-                    self.assert_fails(result, f"{self.kit_settings}: no PreToolUse guard entry for Bash")
+                    self.assert_passes(result)
+
+    def test_a_matcher_without_monitor_says_what_to_use(self):
+        self.write_settings(self.kit_settings, [self.guard_group(matcher="Bash")])
+        self.assert_fails(self.run_check(), "Claude Code before 2.1.314 does not run a Bash matcher for Monitor commands; use the matcher Bash|Monitor")
+
+    def test_an_entry_for_each_tool_passes_and_both_are_tried(self):
+        self.write_settings(self.kit_settings, [self.guard_group(matcher="Bash"), self.guard_group(matcher="Monitor")])
+        result = self.run_check()
+        self.assert_passes(result)
+        self.assertEqual(result.stdout.count(f"{self.kit_settings}: "), 2)
+        self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 4)
+
+    def test_a_dead_entry_for_either_tool_fails_beside_a_good_one_for_the_other(self):
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), shlex.split(self.guard_command)[1]])
+        for workflow, said in ((WORKFLOW, outcome("NOT BLOCKED", LS_CALL) + " (exit 127)"), ('kit = "testkit"\n', "does not let a harmless call through (exit 127")):
+            self.workflow.write_text(workflow)
+            for tool, other in (("Bash", "Monitor"), ("Monitor", "Bash")):
+                with self.subTest(dead=tool, said=said):
+                    self.write_settings(self.kit_settings, [self.guard_group(dead, matcher=tool), self.guard_group(matcher=other)])
+                    self.assert_fails(self.run_check(), f"{self.kit_settings}: {dead}", said)
+
+    def test_the_plugins_hooks_json_must_cover_both_tools(self):
+        plugin = self.copy_plugin("Bash|Monitor", "Bash")
+        result = self.run_check(script=plugin / "bin" / "wf-check")
+        self.assert_fails(result, f"FAIL     {plugin / 'hooks' / 'hooks.json'}: no PreToolUse guard entry for Monitor (")
 
     def test_a_regular_expression_matcher_on_a_guard_fails(self):
         # Claude Code reads it as JavaScript, which Python's re does not always agree with.
@@ -658,6 +778,15 @@ class RegistryTest(WfCheckTest):
     def test_a_broken_workflow_fails(self):
         self.workflow.write_text('[[protected]]\nneedle = ""\n')
         self.assert_fails(self.run_check(), "FAIL     ", str(self.workflow))
+
+    def test_a_needle_written_as_a_path_fails_and_is_not_repeated(self):
+        for needle in ("~/vexley/zorb", "zorb/", "vexley/zorb", "~zorb", " ~/vexley/zorb "):
+            with self.subTest(needle=needle):
+                self.workflow.write_text(f'kit = "testkit"\n\n[[protected]]\nneedle = "{needle}"\n')
+                result = self.run_check()
+                self.assert_fails(result, f"FAIL     {self.workflow}: protected entry 1", "the folder's name, not its path")
+                self.assertNotIn("zorb", result.stdout + result.stderr)
+                self.assertNotIn("vexley", result.stdout + result.stderr)
 
 
 class RulesTest(WfCheckTest):

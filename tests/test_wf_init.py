@@ -298,6 +298,20 @@ class ProfileTest(WfInitTest):
         self.assert_fails(result, "needle must be", "not registered")
         self.assertFalse(self.registry.exists())
 
+    def test_a_needle_written_as_a_path_is_not_registered_or_repeated(self):
+        self.init_profile()
+        self.registry.unlink()
+        workflow = self.profile / "workflow.toml"
+        template = workflow.read_text()
+        for needle in ("~/vexley/zorb", "zorb/", "vexley/zorb", "~zorb", " ~/vexley/zorb "):
+            with self.subTest(needle=needle):
+                workflow.write_text(f'{template}\n[[protected]]\nneedle = "{needle}"\n')
+                result = self.run_init("--profile", str(self.profile), "--root", str(self.product))
+                self.assert_fails(result, f"{workflow}: protected entry 1", "the folder's name, not its path", "not registered")
+                self.assertFalse(self.registry.exists())
+                self.assertNotIn("zorb", result.stdout + result.stderr)
+                self.assertNotIn("vexley", result.stdout + result.stderr)
+
     def test_a_state_dir_outside_the_product_repo_is_not_registered(self):
         self.init_profile()
         self.registry.unlink()
@@ -801,6 +815,8 @@ class SettingsLookupTest(WfInitTest):
         cases = {
             "onFailure is missing": [self.group(onFailure=None)],
             "matcher 'Edit' does not cover Bash": [self.group(matcher="Edit")],
+            "no PreToolUse guard entry for Monitor (": [self.group(matcher="Bash")],
+            "no PreToolUse guard entry for Bash (": [self.group(matcher="Monitor")],
             "matcher 'B.*' is a regular expression": [self.group(matcher="B.*")],
             "has 'async'": [self.group(**{"async": True})],
             f"{copy} differs from": [self.group(guard=copy)],
@@ -836,6 +852,19 @@ class SettingsLookupTest(WfInitTest):
     def test_a_second_entry_for_another_tool_does_no_harm(self):
         self.write_settings(self.kit_settings, self.group(matcher="Edit"), self.group())
         self.assert_nothing_to_add(self.install())
+
+    def test_an_entry_for_each_tool_will_do_unless_one_is_dead(self):
+        gone = self.tmp / "gone"
+        for workflow in (self.workflow.read_text(), 'kit = "testkit"\n'):
+            self.workflow.write_text(workflow)
+            self.write_settings(self.kit_settings, self.group(matcher="Bash"), self.group(matcher="Monitor"))
+            self.assert_nothing_to_add(self.install())
+            for tool, other in (("Bash", "Monitor"), ("Monitor", "Bash")):
+                with self.subTest(dead=tool, workflow=workflow):
+                    self.write_settings(self.kit_settings, self.group(matcher=tool, python=gone), self.group(matcher=other))
+                    result = self.install()
+                    self.assert_entry(result, fix=["kit"])
+                    self.assertIn("(exit 127", self.kit_line(result))
 
     def test_an_entry_whose_env_hides_the_registry_does_not_count(self):
         self.write_settings(self.kit_settings, self.group(), env={"PDLC_REGISTRY": str(self.tmp / "none.toml")})
