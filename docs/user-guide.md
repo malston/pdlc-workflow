@@ -15,6 +15,8 @@ pdlc must be installed first. That happens once per computer, and it takes some 
 | **Expert** (optional) | Tells you what people usually do in a subject you don't know well. See [Ask an expert](#ask-an-expert) |
 | **Inbox** (optional) | Shows what every project needs from you, in one list. See [See what every project needs](#see-what-every-project-needs) |
 
+**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project. Go to the advisor directly when you only want something explained, such as why it recommends an answer. If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.
+
 ## Words you will see
 
 - **Session:** a chat window with one helper. They run side by side in an app called Rex.
@@ -103,6 +105,8 @@ Each thing it tells you has one of three labels:
 - **Not verified:** it couldn't check this. Be careful with it.
 
 Nothing counts until you decide it. The expert keeps a short list, where each item is "Open" until you say what you want. Tell it, for example, `I decided the first one: use the usual practice.` Numbers it gives are suggestions too.
+
+To add the list to your project, ask the coordinator. If something you decided changes a task, tell the coordinator that too.
 
 The advisor can ask the expert a question as well. It tells you when it did, and what came back.
 

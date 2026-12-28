@@ -1248,6 +1248,20 @@ class OptionalHelpersTest(unittest.TestCase):
             "To ask about another subject, type it in the same session. Running the command again only takes you back there, and doesn't send the new subject.",
         )
 
+    def test_the_user_guide_says_who_to_talk_to(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Who does what\n"),
+            "**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project.",
+            "Go to the advisor directly when you only want something explained, such as why it recommends an answer.",
+            "If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.",
+        )
+
+    def test_the_user_guide_says_how_the_experts_list_gets_into_the_project(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Ask an expert\n"),
+            "To add the list to your project, ask the coordinator. If something you decided changes a task, tell the coordinator that too.",
+        )
+
     def test_the_setup_guide_and_the_reference_point_to_both(self):
         self.assert_holds(
             self.part("docs/setup.md", "\n## Who does what\n"), "(#optional-the-expert)", "(#optional-the-inbox)"
