@@ -680,6 +680,34 @@ class WfStartTest(WfStartBase):
         for option in ("--window", "--split", "--here", "--kit", "--prompt", "--dry-run", "--inbox", "--expert"):
             self.assertIn(option, result.stdout)
 
+    def help_text(self):
+        """What --help prints, on one line, since it wraps to the width of the terminal."""
+        result = self.start("--help")
+        self.assert_ok(result)
+        return " ".join(result.stdout.split())
+
+    def test_help_says_that_the_expert_and_the_inbox_start_alone(self):
+        text = self.help_text()
+        for words in (
+            "--inbox start only the inbox, which covers every project; an open coordinator stays open",
+            "--expert SUBJECT start only the project's expert, on this subject; an open coordinator stays open",
+            "With --inbox and no PROJECT, wf-start opens only the inbox:",
+            "With --expert SUBJECT, wf-start opens only an expert on that subject for the project,",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+
+    def test_help_says_that_an_open_coordinator_keeps_its_job(self):
+        text = self.help_text()
+        self.assertIn(
+            "The inbox and the expert do not replace a coordinator. One that is open stays open and keeps its job, "
+            "wherever they open: in a session of their own, or with --window, --split or --here.",
+            text,
+        )
+        for words in ("instead of a coordinator", "opens the inbox instead"):
+            with self.subTest(words=words):
+                self.assertNotIn(words, text)
+
 
 class InboxTest(WfStartBase):
     """wf-start --inbox, which starts the inbox agent the way it starts a coordinator."""

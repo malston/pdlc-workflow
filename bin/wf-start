@@ -46,15 +46,19 @@ wins over a folder of that name here, so write ./NAME for the folder.
 To set up a new project, run `wf-start --kit <kit>` in its folder. The coordinator
 then offers to set it up. Without --kit, wf-start lists your kits.
 
-With --inbox and no PROJECT, wf-start opens the inbox instead: a read-only agent
+With --inbox and no PROJECT, wf-start opens only the inbox: a read-only agent
 that lists what every project needs from you. Its settings are in inbox.toml,
 beside the registry.
 
-With --expert SUBJECT, wf-start opens an expert on that subject for the project,
-which must be set up. It lists the decisions the subject will bring up, or
-answers the question in --prompt. It searches the web: docs/setup.md says when
+With --expert SUBJECT, wf-start opens only an expert on that subject for the
+project, which must be set up. It lists the decisions the subject will bring up,
+or answers the question in --prompt. It searches the web: docs/setup.md says when
 not to use it. A project has one expert session. If it is open, wf-start goes to
 it and sends nothing, so name the next subject there.
+
+The inbox and the expert do not replace a coordinator. One that is open stays
+open and keeps its job, wherever they open: in a session of their own, or with
+--window, --split or --here.
 
 examples:
   wf-start coderay                 a new Rex session, and the app goes to it
@@ -410,8 +414,8 @@ def main():
         prog="wf-start", description=DESCRIPTION, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("project", nargs="?", metavar="PROJECT", help="the project to start (default: the current folder's)")
-    parser.add_argument("--inbox", action="store_true", help="start the inbox, which covers every project, instead of a coordinator")
-    parser.add_argument("--expert", metavar="SUBJECT", help="start the project's expert on this subject, instead of a coordinator")
+    parser.add_argument("--inbox", action="store_true", help="start only the inbox, which covers every project; an open coordinator stays open")
+    parser.add_argument("--expert", metavar="SUBJECT", help="start only the project's expert, on this subject; an open coordinator stays open")
     place = parser.add_mutually_exclusive_group()
     place.add_argument("-w", "--window", "--tab", action="store_true", help="open it in a new tab of this Rex session (only inside Rex)")
     place.add_argument("-s", "--split", choices=("right", "left", "above", "below"), help="open it in a pane beside this one (only inside Rex)")

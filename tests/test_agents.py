@@ -1262,6 +1262,18 @@ class OptionalHelpersTest(unittest.TestCase):
             "To add the list to your project, ask the coordinator. If something you decided changes a task, tell the coordinator that too.",
         )
 
+    def test_the_reference_says_that_neither_replaces_the_coordinator(self):
+        row = next(line for line in (ROOT / "docs" / "reference.md").read_text().splitlines() if line.startswith("| `bin/wf-start` |"))
+        self.assert_holds(
+            row,
+            "`wf-start --inbox` starts only the inbox,",
+            "`wf-start PROJECT --expert \"SUBJECT\"` starts only the project's expert on that subject,",
+            "With either one, a coordinator that is open stays open and keeps its job.",
+        )
+        for words in ("the inbox instead", "on that subject instead"):
+            with self.subTest(words=words):
+                self.assertNotIn(words, row)
+
     def test_the_setup_guide_and_the_reference_point_to_both(self):
         self.assert_holds(
             self.part("docs/setup.md", "\n## Who does what\n"), "(#optional-the-expert)", "(#optional-the-inbox)"
