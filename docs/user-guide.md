@@ -15,7 +15,7 @@ pdlc must be installed first. That happens once per computer, and it takes some 
 | **Expert** (optional) | Tells you what people usually do in a subject you don't know well. See [Ask an expert](#ask-an-expert) |
 | **Inbox** (optional) | Shows what every project needs from you, in one list. See [See what every project needs](#see-what-every-project-needs) |
 
-**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project. Go to the advisor directly when you only want something explained, such as why it recommends an answer. If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.
+**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project. Go to the advisor directly when you only want something explained, such as why it recommends an answer. Its session in Rex is named after your project, such as `coderay-advisor`. If it isn't open, ask the coordinator. If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.
 
 ## Words you will see
 

@@ -974,6 +974,7 @@ class ExpertTest(unittest.TestCase):
         # A helper passes on whatever this file says to tell the owner, unless its own bullet says otherwise.
         helper = self.bullet("As a helper,**")
         self.assertIn("Leave out what the first bullet says about the coordinator: you answer the advisor.", helper)
+        self.assertEqual(helper.count("coordinator"), 1)
         self.assert_says("The principles file", "As a helper, return your answer in the form of an entry, with the status Open, and your recommendation after it.")
         written = next(line for line in self.body.split("\n") if line.startswith("When you have written a file, "))
         rest = self.body
@@ -1252,7 +1253,8 @@ class OptionalHelpersTest(unittest.TestCase):
         self.assert_holds(
             self.part("docs/user-guide.md", "\n## Who does what\n"),
             "**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project.",
-            "Go to the advisor directly when you only want something explained, such as why it recommends an answer.",
+            "Go to the advisor directly when you only want something explained, such as why it recommends an answer. "
+            "Its session in Rex is named after your project, such as `coderay-advisor`. If it isn't open, ask the coordinator.",
             "If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.",
         )
 
