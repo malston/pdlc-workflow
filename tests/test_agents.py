@@ -946,6 +946,42 @@ class ExpertTest(unittest.TestCase):
     def test_the_file_holds_nothing_private(self):
         self.assert_says("The principles file", "The file may land in a public repo, so put nothing private about the project in it")
 
+    # 8. Who the owner tells
+
+    def bullet(self, start):
+        """One bullet of "Role", from its first words to the end of the line."""
+        return next(line for line in section(self.body, "Role").split("\n") if line.startswith(f"- **{start}"))
+
+    def test_in_its_own_session_it_sends_the_owner_to_the_coordinator(self):
+        own = self.bullet("In your own session,**")
+        for words in (
+            "For anything that changes the work, such as bringing your file into the project, or a decision that changes a task, tell the owner to tell the project's coordinator.",
+            "Never send the owner to the advisor for that.",
+            "The owner still tells you which entries are decided, and you mark them.",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, own)
+
+    def test_the_file_it_wrote_goes_to_the_coordinator(self):
+        self.assert_says(
+            "The principles file",
+            "When you have written a file, give the owner its full path, and say that the project's coordinator can have it brought into the project.",
+            "The project's advisor puts it there through a pull request.",
+        )
+        self.assertNotIn("advisor can bring it", " ".join(self.body.split()))
+
+    def test_a_helper_adds_no_pointer_to_the_coordinator(self):
+        # A helper passes on whatever this file says to tell the owner, unless its own bullet says otherwise.
+        helper = self.bullet("As a helper,**")
+        self.assertIn("Leave out what the first bullet says about the coordinator: you answer the advisor.", helper)
+        self.assertEqual(helper.count("coordinator"), 1)
+        self.assert_says("The principles file", "As a helper, return your answer in the form of an entry, with the status Open, and your recommendation after it.")
+        written = next(line for line in self.body.split("\n") if line.startswith("When you have written a file, "))
+        rest = self.body
+        for part in (self.bullet("In your own session,**"), helper, written):
+            rest = rest.replace(part, "")
+        self.assertNotIn("coordinator", rest)
+
 
 class AskTheExpertTest(unittest.TestCase):
     """What the advisor and the coordinator do with the expert."""
@@ -1039,6 +1075,31 @@ class AskTheExpertTest(unittest.TestCase):
             "When the advisor reports that it asked the expert, pass on to the owner what it asked and what came back, with the label and the sources.",
         )
 
+    def test_the_coordinator_has_the_advisor_land_the_draft(self):
+        self.assert_says("coordinator", "Driving sessions", "To bring the expert's draft into the project, ask the advisor to land it.")
+
+    def test_the_coordinator_passes_on_what_the_owner_agreed_elsewhere(self):
+        self.assert_says(
+            "coordinator", "Driving sessions",
+            "When the owner tells you what they agreed with the expert or the advisor directly, pass it on to the session whose work it changes: the advisor, a running builder, or both.",
+        )
+
+    def test_the_advisor_does_not_leave_the_coordinator_out(self):
+        self.assert_says(
+            "advisor", "Role",
+            "When the owner talks to you directly, answer as usual.",
+            "If you agree something that changes the work, such as a task, a prompt or a spec file, say that the coordinator does not know yet, and give the owner a short message to pass on to it.",
+            "You can tell a message from the coordinator apart: it ends by asking for a done file.",
+        )
+
+    def test_the_spec_says_how_an_agreement_reaches_the_coordinator(self):
+        spec = " ".join((ROOT / "SPEC.md").read_text().split("\nThe generic agents keep everything ")[1].split("\n\n")[0].split())
+        self.assertIn(
+            "What the owner agrees with the advisor or the expert directly reaches the coordinator through the owner: the advisor gives the owner a message for it, "
+            "and the coordinator passes it on to the session whose work it changes, and has the advisor land the expert's draft.",
+            spec,
+        )
+
     def test_the_coordinator_gives_a_command_that_wf_start_has(self):
         self.assertIn('"--expert", metavar="SUBJECT"', (ROOT / "bin" / "wf-start").read_text())
 
@@ -1075,6 +1136,14 @@ class ExpertDocsTest(unittest.TestCase):
             "In a live run the project's rules did not reach the helper by themselves: it had them only after it read the file that the message named.",
             "The CLAUDE.md files did not reach it either, which is what `omitClaudeMd` is for.",
             'A helper does not get the advisor\'s conversation, apart from what the owner typed there (see "Not covered"), and cannot ask the owner anything',
+        )
+
+    def test_the_spec_says_that_the_owner_goes_through_the_coordinator(self):
+        self.assert_says(
+            "SPEC.md", "\n## The expert\n", "\n## Guards",
+            "**The owner goes through the coordinator.** The coordinator runs the work and keeps track of what was agreed, but it does not see the expert's session.",
+            "the expert tells the owner to tell the coordinator, not the advisor",
+            "A helper adds no such pointer",
         )
 
     def test_the_spec_says_how_it_reads_a_pdf(self):
@@ -1179,6 +1248,33 @@ class OptionalHelpersTest(unittest.TestCase):
             "Claude Code may ask you before it opens a page, so look in now and then.",
             "To ask about another subject, type it in the same session. Running the command again only takes you back there, and doesn't send the new subject.",
         )
+
+    def test_the_user_guide_says_who_to_talk_to(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Who does what\n"),
+            "**Tell the coordinator about anything that changes the work:** a task, the order, a decision on a task, or a file for the project.",
+            "Go to the advisor directly when you only want something explained, such as why it recommends an answer. "
+            "Its session in Rex is named after your project, such as `coderay-advisor`. If it isn't open, ask the coordinator.",
+            "If you do agree something with the advisor or the expert that changes the work, tell the coordinator. It doesn't know otherwise.",
+        )
+
+    def test_the_user_guide_says_how_the_experts_list_gets_into_the_project(self):
+        self.assert_holds(
+            self.part("docs/user-guide.md", "\n## Ask an expert\n"),
+            "To add the list to your project, ask the coordinator. If something you decided changes a task, tell the coordinator that too.",
+        )
+
+    def test_the_reference_says_that_neither_replaces_the_coordinator(self):
+        row = next(line for line in (ROOT / "docs" / "reference.md").read_text().splitlines() if line.startswith("| `bin/wf-start` |"))
+        self.assert_holds(
+            row,
+            "`wf-start --inbox` starts only the inbox,",
+            "`wf-start PROJECT --expert \"SUBJECT\"` starts only the project's expert on that subject,",
+            "With either one, a coordinator that is open stays open and keeps its job.",
+        )
+        for words in ("the inbox instead", "on that subject instead"):
+            with self.subTest(words=words):
+                self.assertNotIn(words, row)
 
     def test_the_setup_guide_and_the_reference_point_to_both(self):
         self.assert_holds(
