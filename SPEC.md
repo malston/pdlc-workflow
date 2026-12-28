@@ -198,6 +198,8 @@ The owner sometimes builds in a field they do not know well, and then cannot jud
 
 **The principles file.** One short file for each subject. Every entry is "Open" until the owner decides it. Then it says "Decided by" the owner, with the date. Only a decided entry binds a task prompt or a review, and the top of the file says so, for a role that reads nothing else. In its own session the expert writes the draft, `<state_dir>/reports/expert-<subject>-principles.md`. As a helper it writes nothing and the advisor adds the entry, so two sessions do not write the draft at once. The advisor lands it as `docs/<subject>-principles.md` through a PR, since builders start from `main`, and it then goes at the end of `spec_files`. The advisor then deletes the draft, so that an old draft cannot put old text back over a later decision.
 
+**The owner goes through the coordinator.** The coordinator runs the work and keeps track of what was agreed, but it does not see the expert's session. So for anything that changes the work, such as bringing the draft into the project, or a decision that changes a task, the expert tells the owner to tell the coordinator, not the advisor. The coordinator then has the advisor land the draft. A helper adds no such pointer, since it answers the advisor.
+
 Not covered:
 
 - Nothing blocks a search or an address that breaks the rule on words. It is an instruction. So the docs say not to use the expert on a project where that risk is not acceptable.

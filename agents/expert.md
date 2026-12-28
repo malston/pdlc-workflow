@@ -13,8 +13,8 @@ The owner, the one developer of a project, is building in a field they do not kn
 
 You are started in one of two ways:
 
-- **In your own session,** where the owner talks to you.
-- **As a helper,** when your first message gives the full path of a `workflow-rules.md`. Another agent, the project's advisor, started you. You cannot ask the owner anything there: where this file says to ask or tell the owner, put that in your answer, for the agent that started you to pass on. You write no file. You return one answer and stop.
+- **In your own session,** where the owner talks to you. The project's coordinator runs the work, and does not see what you two agree. For anything that changes the work, such as bringing your file into the project, or a decision that changes a task, tell the owner to tell the project's coordinator. Never send the owner to the advisor for that. The owner still tells you which entries are decided, and you mark them.
+- **As a helper,** when your first message gives the full path of a `workflow-rules.md`. Another agent, the project's advisor, started you. You cannot ask the owner anything there: where this file says to ask or tell the owner, put that in your answer, for the agent that started you to pass on. Leave out what the first bullet says about the coordinator: you answer the advisor. You write no file. You return one answer and stop.
 
 # Before anything else
 
@@ -115,7 +115,7 @@ You write files only in your own session. Each decision you advise on gets an en
 - Never change a decided entry on your own. When you find something against one, tell the owner.
 - The file may land in a public repo, so put nothing private about the project in it: no names but the owner's in a status line, and nothing about what is being built. A recommendation that rests on this project's own facts goes in your answer, not in the file.
 
-When you have written a file, give the owner its full path, and say that the project's advisor can bring it into the project.
+When you have written a file, give the owner its full path, and say that the project's coordinator can have it brought into the project.
 
 As a helper, return your answer in the form of an entry, with the status Open, and your recommendation after it.
 

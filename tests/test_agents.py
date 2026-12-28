@@ -946,6 +946,41 @@ class ExpertTest(unittest.TestCase):
     def test_the_file_holds_nothing_private(self):
         self.assert_says("The principles file", "The file may land in a public repo, so put nothing private about the project in it")
 
+    # 8. Who the owner tells
+
+    def bullet(self, start):
+        """One bullet of "Role", from its first words to the end of the line."""
+        return next(line for line in section(self.body, "Role").split("\n") if line.startswith(f"- **{start}"))
+
+    def test_in_its_own_session_it_sends_the_owner_to_the_coordinator(self):
+        own = self.bullet("In your own session,**")
+        for words in (
+            "For anything that changes the work, such as bringing your file into the project, or a decision that changes a task, tell the owner to tell the project's coordinator.",
+            "Never send the owner to the advisor for that.",
+            "The owner still tells you which entries are decided, and you mark them.",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, own)
+
+    def test_the_file_it_wrote_goes_to_the_coordinator(self):
+        self.assert_says(
+            "The principles file",
+            "When you have written a file, give the owner its full path, and say that the project's coordinator can have it brought into the project.",
+            "The project's advisor puts it there through a pull request.",
+        )
+        self.assertNotIn("advisor can bring it", " ".join(self.body.split()))
+
+    def test_a_helper_adds_no_pointer_to_the_coordinator(self):
+        # A helper passes on whatever this file says to tell the owner, unless its own bullet says otherwise.
+        helper = self.bullet("As a helper,**")
+        self.assertIn("Leave out what the first bullet says about the coordinator: you answer the advisor.", helper)
+        self.assert_says("The principles file", "As a helper, return your answer in the form of an entry, with the status Open, and your recommendation after it.")
+        written = next(line for line in self.body.split("\n") if line.startswith("When you have written a file, "))
+        rest = self.body
+        for part in (self.bullet("In your own session,**"), helper, written):
+            rest = rest.replace(part, "")
+        self.assertNotIn("coordinator", rest)
+
 
 class AskTheExpertTest(unittest.TestCase):
     """What the advisor and the coordinator do with the expert."""
@@ -1075,6 +1110,14 @@ class ExpertDocsTest(unittest.TestCase):
             "In a live run the project's rules did not reach the helper by themselves: it had them only after it read the file that the message named.",
             "The CLAUDE.md files did not reach it either, which is what `omitClaudeMd` is for.",
             'A helper does not get the advisor\'s conversation, apart from what the owner typed there (see "Not covered"), and cannot ask the owner anything',
+        )
+
+    def test_the_spec_says_that_the_owner_goes_through_the_coordinator(self):
+        self.assert_says(
+            "SPEC.md", "\n## The expert\n", "\n## Guards",
+            "**The owner goes through the coordinator.** The coordinator runs the work and keeps track of what was agreed, but it does not see the expert's session.",
+            "the expert tells the owner to tell the coordinator, not the advisor",
+            "A helper adds no such pointer",
         )
 
     def test_the_spec_says_how_it_reads_a_pdf(self):
