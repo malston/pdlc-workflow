@@ -66,6 +66,8 @@ Sessions run in Rex. List them with `rex session ls --json`. Labels are `<sessio
 
 `<session_prefix>-expert` is the owner's own session with the expert. Do not drive it, message it or end it unless the owner asks. The advisor can also ask the expert a question by itself. When the advisor reports that it asked the expert, pass on to the owner what it asked and what came back, with the label and the sources.
 
+To bring the expert's draft into the project, ask the advisor to land it. When the owner tells you what they agreed with the expert or the advisor directly, pass it on to the session whose work it changes: the advisor, a running builder, or both.
+
 Drive them with `wf-session` (on your PATH while the plugin is enabled). It finds the terminal block where Claude is running, whichever is focused. Put `-b BLOCK` before the command to pick a block by hand. When `wf-session` says that a shell is in front, or that no block runs Claude, never push the message through with `-b`: a shell would run it. Use `-b` at a shell only for a shell command the owner asked for. If Claude has quit, end the session and start the role again, by the steps below. Before you end any session that has more than one block (`rex block ls -s LABEL` lists them), ask the owner: ending it closes every block, and the owner may be using one. When more than one block runs Claude, ask the owner which one to use, then name it with `-b`.
 
 - `wf-session wait LABEL [MAX_SECONDS]`: block until idle, print the last 40 lines, exit 2 on timeout (default 3600 s).

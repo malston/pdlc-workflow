@@ -1074,6 +1074,31 @@ class AskTheExpertTest(unittest.TestCase):
             "When the advisor reports that it asked the expert, pass on to the owner what it asked and what came back, with the label and the sources.",
         )
 
+    def test_the_coordinator_has_the_advisor_land_the_draft(self):
+        self.assert_says("coordinator", "Driving sessions", "To bring the expert's draft into the project, ask the advisor to land it.")
+
+    def test_the_coordinator_passes_on_what_the_owner_agreed_elsewhere(self):
+        self.assert_says(
+            "coordinator", "Driving sessions",
+            "When the owner tells you what they agreed with the expert or the advisor directly, pass it on to the session whose work it changes: the advisor, a running builder, or both.",
+        )
+
+    def test_the_advisor_does_not_leave_the_coordinator_out(self):
+        self.assert_says(
+            "advisor", "Role",
+            "When the owner talks to you directly, answer as usual.",
+            "If you agree something that changes the work, such as a task, a prompt or a spec file, say that the coordinator does not know yet, and give the owner a short message to pass on to it.",
+            "You can tell a message from the coordinator apart: it ends by asking for a done file.",
+        )
+
+    def test_the_spec_says_how_an_agreement_reaches_the_coordinator(self):
+        spec = " ".join((ROOT / "SPEC.md").read_text().split("\nThe generic agents keep everything ")[1].split("\n\n")[0].split())
+        self.assertIn(
+            "What the owner agrees with the advisor or the expert directly reaches the coordinator through the owner: the advisor gives the owner a message for it, "
+            "and the coordinator passes it on to the session whose work it changes, and has the advisor land the expert's draft.",
+            spec,
+        )
+
     def test_the_coordinator_gives_a_command_that_wf_start_has(self):
         self.assertIn('"--expert", metavar="SUBJECT"', (ROOT / "bin" / "wf-start").read_text())
 
