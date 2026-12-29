@@ -5,7 +5,7 @@ description: Runs every script in bin/ and every hook in hooks/ of this checkout
 
 # Verify pdlc
 
-The test suite uses a fake `rex`, `beads` and `claude-kit`. This runs the scripts and hooks with the real ones. It costs nothing, starts no Claude and takes about 15 seconds.
+The test suite uses a fake `rex`, `beads` and `claude-kit`. This runs the scripts and hooks with the real ones. It costs nothing, starts no Claude session and takes about 15 seconds. It runs `claude` only to ask which sessions are running (`claude agents --json`), in the temp home folder.
 
 ## 1. Run it
 
@@ -28,7 +28,7 @@ It runs that checkout's code with your own rights, so never run it on a pull req
 
 `--verbose` shows every command and its full output.
 
-It needs Python 3.11 or later as `python3`, and `git`, `rex`, `beads` and `claude-kit` on PATH. A new worktree needs nothing else.
+It needs Python 3.11 or later as `python3`, and `git`, `rex`, `beads`, `claude-kit` and `claude` on PATH. A new worktree needs nothing else.
 
 ## 2. Try your own change
 
@@ -58,21 +58,22 @@ Each part gets a good case, and a refusal or failure where it has one.
 | `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project |
 | `wf-check` | Fails on placeholders, on a missing guard entry, on one that covers Bash and not Monitor, on a guard that lets a call through and on a needle written as a path. With nothing protected, fails on a guard entry whose Python is gone. Passes when all is filled in |
 | `hooks.json` | Runs the right hooks for each tool and each kind of session start, and blocks when a guard cannot start |
-| `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry |
+| `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry. Logs the session's id, title and transcript path |
 | `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry and on a needle written as a path, without repeating the path |
 | `inbox_guard.py` | Holds the inbox agent to `wf-inbox`, and leaves other agents alone |
 | `wf-stage` | Builds a folder with exactly the files in the manifest, and refuses to do it twice |
 | `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |
 | `wf-names` | A clean file, a file with a name, no key, and the wrong key. The first two use a copy with a made-up list |
-| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open |
+| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, and cannot tell whether it is open |
 | `wf-session` | Sends a message, reads the screen, waits for a done file, refuses to type a message into a shell |
 | `wf-inbox` | Reports an issue from a real task list and a waiting item from a handoff, and says what it could not read |
 
 ## Not covered
 
-Nothing here plays Claude, Rex, beads or `claude-kit`, so these have not been run. Say so in your report when your change touches one:
+No Claude session starts here, and nothing plays Claude, Rex, beads or `claude-kit`, so these have not been run. Say so in your report when your change touches one:
 
 - A session with Claude in front: a busy screen, an open prompt, `wf-session` choosing among several tabs, and `wf-inbox` listing a session and reading its screen.
+- A conversation that is really resumed, and `wf-start --resume` refusing one that is open.
 - A real start by `wf-start`, with `--window`, `--split` and `--here` too, and the switch to the session in the Rex app.
 - Whether Claude Code itself runs the hooks and loads the agents. The hooks run here by the commands in `hooks.json`, but Claude Code does not start them.
 - The agent files in `agents/`, and `wf-names` with the real list of names.
