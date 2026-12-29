@@ -3,9 +3,10 @@
 
 Use it after a change to bin/, hooks/, lib/ or templates/. It makes a made-up
 project in a temp folder, with its own home folder and its own Rex server, runs
-every script and hook there, and removes it all. The real git, rex, beads and
-claude-kit take part, and nothing plays any of them. No Claude starts. SKILL.md
-beside this file says what it does not cover; `--help` has the options.
+every script and hook there, and removes it all. The real git, rex, beads, claude-kit
+and claude take part, and nothing plays any of them. claude is only asked which
+sessions run, in the temp home folder: no Claude session starts. SKILL.md beside
+this file says what it does not cover; `--help` has the options.
 """
 
 import sys
@@ -30,13 +31,14 @@ from collections import namedtuple  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-PROGRAMS = ("git", "claude-kit", "beads", "rex")
+PROGRAMS = ("git", "claude-kit", "claude", "beads", "rex")
 COMMAND_LIMIT = 60  # seconds for one command
 WAIT_LIMIT = 10  # seconds for something to show up
 SOCKET_PATH_LIMIT = 103  # bytes, on macOS
 FAILED, INCOMPLETE, INTERRUPTED = 1, 2, 130  # exit codes
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
+CONVERSATION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"  # a made-up session id
 RULE = "Ask Sam before you change the ACME logo."
 WAITING = "Sam: pick the launch date"
 NAME = "zorblax"  # stands in for a name that must not be published
@@ -374,6 +376,16 @@ def broken_registry(box):
     return {"PDLC_REGISTRY": str(path)}
 
 
+def log_conversation(box, data, title):
+    """Have the hook log the start of a coordinator with this name, and return the call it got."""
+    call = {
+        "source": "startup", "agent_type": "pdlc:coordinator", "session_id": CONVERSATION, "session_title": title,
+        "transcript_path": str(box.root / "conversation.jsonl"),
+    }
+    run_hook(box, "print_rules.py", "SessionStart", "startup", call, CLAUDE_PLUGIN_DATA=str(data))
+    return call
+
+
 def check_print_rules(box):
     box.fill_in_profile()
     rules = box.profile / "workflow-rules.md"
@@ -384,6 +396,10 @@ def check_print_rules(box):
     start(box.project, has=[RULE], prints=f"pdlc: project rules from {rules}\n\n{rules.read_text(encoding='utf-8')}")
     start(box.home, prints="")
     start(box.project, has=["pdlc: cannot parse "], lacks=[RULE, "Traceback"], **broken_registry(box))
+    data = box.root / "plugin-data"
+    call = log_conversation(box, data, "acme-coordinator")
+    logged = json.loads((data / "session-start.log").read_text(encoding="utf-8"))
+    same("the hook's log line", {key: logged.get(key) for key in [*call, "cwd"]}, {**call, "cwd": str(box.project)})
 
 
 def check_protected_guard(box):
@@ -553,9 +569,28 @@ def check_wf_start(box):
     box.run("wf-start", "nosuch", "--dry-run", code=1,
             has=["wf-start: no project or folder called nosuch. Projects that are set up: acme, acme-app. To set up a new one, "])
     box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main."])
+    box.run("wf-start", "--inbox", "--resume", "--dry-run", code=1, has=["--inbox takes no --resume"])
+    none = "no saved conversation was found for the {} of acme under the kit main"
+    pick = f"cd {box.project} && claude-kit main --resume --agent pdlc:"
+    box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator"), "\n  wf-start acme\n", f"{pick}coordinator "])
+    data = box.home / ".claude/plugins/data/pdlc-pdlc-local"
+    log_conversation(box, data, "acme-coordinator")
+    box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator")])  # it has no transcript yet
+    write(box.root / "conversation.jsonl", "{}\n")
+    # This also asks the real claude which sessions run in the temp home folder.
+    box.run("wf-start", "acme", "--resume", "--dry-run", has=[
+        f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
+        f"Runs:   claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
+        "-n acme-coordinator 'Run your restart procedure.'\n",
+    ])
+    box.run("wf-start", "acme", "--expert", "--resume", "--dry-run", code=1, has=[none.format("expert"), '\n  wf-start acme --expert "SUBJECT"\n'])
+    box.run("wf-start", "acme", "--resume", "--dry-run", code=1, CLAUDE_CODE_DISABLE_AGENT_VIEW="1",
+            has=["cannot tell whether the conversation of acme-coordinator", "`claude agents --json` failed"])
     box.run("rex", "session", "rename", "acme-spare", "acme-coordinator")
     box.run("wf-start", "acme", "--dry-run",
             prints="acme-coordinator is already open. If Claude has quit there, run `wf-start acme --here` in it.\n")
+    box.run("wf-start", "acme", "--resume", "--dry-run",
+            prints="acme-coordinator is already open. If Claude has quit there, run `wf-start acme --resume --here` in it.\n")
 
 
 def check_wf_session(box):
@@ -613,7 +648,7 @@ STEPS = [
     Step("clean_room_guard.py", [], ["wf-stage"], check_clean_room_guard),
     Step("wf-names", [], [], check_wf_names),
     Step("Rex server", ["rex"], [], start_rex),
-    Step("wf-start", ["claude-kit", "rex"], ["wf-init", "Rex server"], check_wf_start),
+    Step("wf-start", ["claude-kit", "claude", "rex"], ["wf-init", "Rex server"], check_wf_start),
     Step("wf-session", ["rex"], ["Rex server"], check_wf_session),
     Step("wf-inbox", ["git", "beads", "rex"], ["wf-init", "Rex server", "task list"], check_wf_inbox),
 ]

@@ -3,8 +3,8 @@
 A full pass needs the real rex, beads and claude-kit, which CI has not got. So
 most tests give the runner a PATH that holds git and nothing else, and check
 what it does then: which parts still run, what it says about the others, and
-what it leaves behind. RexTest adds a small fake rex and claude-kit, to check
-what the runner asks of Rex and that nothing gets past its private server.
+what it leaves behind. RexTest adds a small fake rex, claude-kit and claude, to
+check what the runner asks of them and that nothing gets past its private server.
 """
 
 import json
@@ -71,7 +71,13 @@ elif args[:2] == ["client", "ls"]:
     print(json.dumps({{"clients": []}}))
 state.write_text(json.dumps(now))
 """
-FAKE_KIT = "#!/bin/sh\n[ \"$*\" = kits ] && printf 'main\\t~/.claude\\n'\n"
+FAKE_KIT = "#!/bin/sh\n[ \"$*\" = kits ] && printf 'main\\t%s/.claude\\n' \"$HOME\"\n"
+# Logs its arguments beside itself, and lists no running session, or fails with agent view turned off.
+FAKE_CLAUDE = """#!/bin/sh
+echo "$*" >> "$(dirname "$(readlink "$0")")/claude.log"
+[ -z "$CLAUDE_CODE_DISABLE_AGENT_VIEW" ] || { echo disabled; exit 1; }
+echo "[]"
+"""
 # Interrupts the runner at the moment it starts its first program, before it can note which one it is.
 INTERRUPT_A_START = """
 import os, runpy, signal, subprocess, sys
@@ -380,11 +386,11 @@ class CleanupTest(VerifyTest):
 
 
 class RexTest(VerifyTest):
-    """With the fake rex and claude-kit on PATH."""
+    """With the fake rex, claude-kit and claude on PATH."""
 
     def setUp(self):
         super().setUp()
-        for name, text in (("rex", FAKE_REX), ("claude-kit", FAKE_KIT)):
+        for name, text in (("rex", FAKE_REX), ("claude-kit", FAKE_KIT), ("claude", FAKE_CLAUDE)):
             (self.path / name).write_text(text)
             (self.path / name).chmod(0o755)
         self.addCleanup(self.stop_server)
@@ -423,6 +429,21 @@ class RexTest(VerifyTest):
         self.assertGreater(len(started), 1)
         for command in started:
             self.assertIn(" --dry-run", command)
+
+    def test_claude_is_only_asked_which_sessions_run(self):
+        self.assertEqual(self.verify(code=REX_PARTS).returncode, 0)
+        self.assertEqual(set((self.path / "claude.log").read_text().splitlines()), {"agents --json"})
+
+    def test_without_claude_wf_start_does_not_run_and_that_is_no_pass(self):
+        (self.path / "claude").unlink()
+        result = self.verify(code=REX_PARTS)
+        self.assertEqual((result.returncode, result.stderr), (2, ""), result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^NOT RUN +wf-start: claude is not on PATH")
+
+    def test_a_hook_that_does_not_log_the_conversation_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "hooks/print_rules.py", '"session_title": call', '"title": call')
+        self.assertRegex(self.verify(repo=repo, code=SOME_PARTS).stdout, r"(?m)^FAILED: print_rules.py$")
 
     def test_a_wf_start_that_ignores_dry_run_gets_no_session(self):
         repo = self.copy_repo()

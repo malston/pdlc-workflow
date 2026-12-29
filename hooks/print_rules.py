@@ -16,8 +16,10 @@ What it prints, always on stdout as UTF-8 with exit 0 and never a traceback:
 - outside every profile, or with no registry: nothing.
 
 When CLAUDE_PLUGIN_DATA is set (Claude Code sets it for plugin hooks), it
-appends one JSON line per run to session-start.log there, with the source and
-agent_type, so a live check can confirm the hook fires under --agent.
+appends one JSON line per run to session-start.log there: when and where the
+session started, its source, agent_type, id and title, and the path of its
+transcript. `wf-start --resume` finds a role's last conversation in it, and a
+live check can confirm the hook fires under --agent.
 
 The top-level syntax stays valid on old Python 3 so the version check can run.
 """
@@ -81,6 +83,9 @@ def log_start(call):
         "source": call.get("source"),
         "agent_type": call.get("agent_type"),
         "cwd": call.get("cwd"),
+        "session_id": call.get("session_id"),
+        "session_title": call.get("session_title"),
+        "transcript_path": call.get("transcript_path"),
     }
     try:
         os.makedirs(folder, exist_ok=True)
@@ -89,7 +94,7 @@ def log_start(call):
         with open(fd, "a", encoding="utf-8") as log:
             log.write(json.dumps(entry) + "\n")
     except OSError:
-        pass  # the log is a diagnostic; the rules matter more
+        pass  # the rules matter more than the log
 
 
 def rules_output(cwd):

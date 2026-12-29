@@ -1286,6 +1286,37 @@ class OptionalHelpersTest(unittest.TestCase):
                 self.assertIn(f"(setup.md#optional-the-{agent})", next(row for row in rows if f"`agents/{agent}.md`" in row))
 
 
+class ResumeDocsTest(unittest.TestCase):
+    """When to restart a role with its conversation kept, and when to start fresh."""
+
+    def assert_holds(self, name, start, *texts):
+        text = (ROOT / name).read_text().split(start)[1].split("\n## ")[0]
+        for words in texts:
+            with self.subTest(file=name, words=words[:60]):
+                self.assertIn(words, text)
+
+    def test_the_user_guide_says_which_restart_to_use(self):
+        self.assert_holds(
+            "docs/user-guide.md", "\n## Restart the coordinator\n",
+            "| pdlc was updated | `wf-start coderay --resume --here` |",
+            "| The coordinator says it's due for a restart | `wf-start coderay --here` |",
+            "A resumed conversation is as full as it was before",
+            '"Resume this conversation?"', "Choose **Resume**.", "`wf-start coderay --expert --resume --here`",
+        )
+
+    def test_the_setup_guide_names_it_where_sessions_are_restarted(self):
+        self.assert_holds("docs/setup.md", "\n## Upgrades\n", "`wf-start <prefix> --resume --here`", "`wf-start <prefix> --expert --resume --here`")
+
+    def test_the_spec_and_the_reference_describe_it(self):
+        self.assert_holds(
+            "SPEC.md", "**Restarting with the conversation kept.**", "--system-prompt-snapshot off", "`session-start.log`", "`claude agents --json`", "Not covered",
+        )
+        rows = (ROOT / "docs" / "reference.md").read_text().splitlines()
+        for name, words in (("bin/wf-start", "`--resume`"), ("hooks/print_rules.py", "`session-start.log`")):
+            with self.subTest(row=name):
+                self.assertIn(words, next(row for row in rows if row.startswith(f"| `{name}` |")))
+
+
 class LinkTest(unittest.TestCase):
     def test_every_link_to_a_heading_has_that_heading(self):
         def anchors(path):

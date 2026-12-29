@@ -64,6 +64,23 @@ Inside Rex, you can add one of these to open it somewhere else:
 
 You don't start the advisor or the builders. The coordinator does that when it needs them. The two optional helpers are yours to start: [the expert](#ask-an-expert) and [the inbox](#see-what-every-project-needs). The advisor can also ask the expert a question by itself, and tells you when it did.
 
+## Restart the coordinator
+
+First type `/exit` to quit Claude. Then, in the same window, run one of these with your own project's name:
+
+| When | Run | What you get |
+|---|---|---|
+| pdlc was updated | `wf-start coderay --resume --here` | The same conversation, with the coordinator's new instructions |
+| The coordinator says it's due for a restart | `wf-start coderay --here` | A new conversation. The coordinator picks up from its notes |
+
+Don't add `--resume` when it's due for a restart. A resumed conversation is as full as it was before, so nothing would get better.
+
+With `--resume`, `wf-start` first says which conversation it takes. If it finds none, it starts nothing and shows you what to run instead. If the conversation is still open in another tab or window, it says so. Quit it there with `/exit`, then try again.
+
+After a long break, Claude Code may ask "Resume this conversation?". Choose **Resume**. If it offers **Resume from summary** instead, you can take that too. It uses less of your Claude plan, but Claude then works from a summary of the conversation.
+
+For [the expert](#ask-an-expert), run `wf-start coderay --expert --resume --here`. Leave the subject out, since the conversation already has one.
+
 ## Get a task done
 
 1. **Tell the coordinator to begin.** For example, `Start task 12.` It gets the instructions from the advisor, then starts a builder and passes them on.
@@ -131,7 +148,7 @@ The inbox only reads. It can't answer a question or approve anything for you, so
 
 - **You don't know what's going on.** Ask the coordinator, `What is running, and what do you need from me?`
 - **You change your mind.** Tell the coordinator to stop. Work that hasn't been merged isn't part of your project.
-- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run `wf-start coderay --here`, with your own project's name.
+- **The coordinator says it's due for a restart.** This is normal in long sessions. It saves its notes first. Type `/exit` to quit Claude. In the same window, run `wf-start coderay --here`, with your own project's name. See [Restart the coordinator](#restart-the-coordinator).
 - **You see FAIL, NOT BLOCKED or ERROR** when a session starts. A safety check didn't pass. Don't go on until it's fixed. [Setup, step 5](setup.md#5-check) explains the check.
 - **Every command is refused.** The message says what is wrong, and usually how to fix it. Make the fix in a plain terminal, since the helpers can't.
 

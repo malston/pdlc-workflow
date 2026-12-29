@@ -252,6 +252,20 @@ class LogTest(HookTest):
         self.assertEqual(lines[0]["cwd"], str(self.repo))
         self.assertIn("time", lines[0])
 
+    def test_logs_what_wf_start_needs_to_resume_the_conversation(self):
+        found = {"session_id": "00893aaf-19fa-41d2-8238-13269b9b3ca0", "session_title": "coderay-expert", "transcript_path": "/x/t.jsonl"}
+        out = self.run_hook(self.start(self.repo, "clear", agent_type="pdlc:expert", **found), data=self.data)
+        self.assertEqual(out, self.expected())
+        (line,) = self.log_lines()
+        self.assertEqual({key: line[key] for key in found}, found)
+        self.assertEqual((line["source"], line["agent_type"], line["cwd"]), ("clear", "pdlc:expert", str(self.repo)))
+
+    def test_a_field_the_session_does_not_have_is_logged_as_null(self):
+        out = self.run_hook(json.dumps({"cwd": str(self.repo)}), data=self.data)
+        self.assertEqual(out, self.expected())
+        (line,) = self.log_lines()
+        self.assertEqual({key for key, value in line.items() if value is None}, {"source", "agent_type", "session_id", "session_title", "transcript_path"})
+
     def test_logs_outside_a_profile_too(self):
         other = self.tmp / "other"
         other.mkdir()

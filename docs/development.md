@@ -19,9 +19,9 @@ python3 .claude/skills/verify/verify.py --verbose   # show every command and its
 python3 .claude/skills/verify/verify.py --keep      # keep the temp folder, to try a change there
 ```
 
-It needs [Rex](https://www.superlogical.com/rex), beads (the `beads` command), [`claude-kit`](https://github.com/malston/claude-kit) and `git` on PATH, and Python 3.11 or later as `python3`. It was tried on macOS with Rex 1.0.1 and beads 1.4.0. When one of them is missing, it runs what it can, names the rest and exits 2. CI does not run it.
+It needs [Rex](https://www.superlogical.com/rex), beads (the `beads` command), [`claude-kit`](https://github.com/malston/claude-kit), `claude` and `git` on PATH, and Python 3.11 or later as `python3`. It was tried on macOS with Rex 1.0.1 and beads 1.4.0. When one of them is missing, it runs what it can, names the rest and exits 2. CI does not run it.
 
-It works in a temp folder with its own home folder and Rex server, so it does not touch your profiles, settings, sessions or task list. It starts no Claude and costs nothing. Claude Code runs the skill by itself before a commit that changes more than docs or tests (code.claude.com/docs/en/skills.md).
+It works in a temp folder with its own home folder and Rex server, so it does not touch your profiles, settings, sessions or task list. It starts no Claude session and costs nothing. Claude Code runs the skill by itself before a commit that changes more than docs or tests (code.claude.com/docs/en/skills.md).
 
 `tests/test_verify_skill.py` fails when a script in `bin/` or a hook in `hooks/` is missing from the skill. So a new one needs a check in `verify.py`, or a line under "Not covered" in `SKILL.md`.
 
