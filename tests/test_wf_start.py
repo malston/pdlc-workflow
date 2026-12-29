@@ -1248,9 +1248,49 @@ class ResumeTest(WfStartBase):
             self.record(TWO, "2026-12-28T10:00:00+0000", agent_type=agent)
         self.assert_resumes(ONE, "coderay")
 
+    def test_takes_one_that_was_moved_to_the_background(self):
+        # Claude Code gives it a new id, and the hook gets `fork` and no agent.
+        # It numbers the name when another background session has it already.
+        self.record(ONE, "2026-12-28T09:00:00+0000")
+        for title in ("coderay-coordinator", "coderay-coordinator (2)", "coderay-coordinator (13)"):
+            with self.subTest(title=title):
+                self.record(ONE, "2026-12-28T10:00:00+0000", source="resume")
+                self.record(TWO, "2026-12-28T10:00:00+0000", source="fork", agent_type=None, title=title)
+                self.assert_resumes(TWO, "coderay")
+        # Resumed from there, it has its agent and its plain name again.
+        self.record(TWO, "2026-12-28T11:00:00+0000", source="resume")
+        self.assert_resumes(TWO, "coderay")
+        self.record(THREE, "2026-12-28T12:00:00+0000", role="expert", source="fork", agent_type=None)
+        self.assert_resumes(TWO, "coderay")
+        self.assert_resumes(THREE, "coderay", "--expert", role="expert")
+
+    def test_skips_a_fork_that_is_not_the_roles(self):
+        self.record(ONE, "2026-12-28T09:00:00+0000")
+        others = [{"agent_type": agent} for agent in ("pdlc:advisor", "pdlc:expert", "claude")]
+        others += [{"agent_type": None, "session_title": title} for title in (None, "coderay-expert", "coderay-advisor", "other-coordinator")]
+        for other in others:
+            self.record(TWO, "2026-12-28T10:00:00+0000", **{"source": "fork", **other})
+        for source in ("startup", "resume", "clear", "compact", None):
+            self.record(TWO, "2026-12-28T10:00:00+0000", source=source, agent_type=None)
+        self.assert_resumes(ONE, "coderay")
+
+    def test_finds_a_transcript_that_moved_to_another_project_folder(self):
+        # /cd moves it, and no hook runs after that.
+        self.record(ONE, "2026-12-28T09:00:00+0000")
+        self.record(TWO, "2026-12-28T10:00:00+0000", gone=True, source="fork", agent_type=None)
+        projects = self.tmp / ".claude-addy" / "projects"
+        for wrong in (f"-work-new/{THREE}.jsonl", f"-work-new/{TWO}.jsonl.bak", f"-work-new/{TWO}/subagents/{TWO}.jsonl", f"../../.claude/projects/-work-new/{TWO}.jsonl"):
+            (projects / wrong).parent.mkdir(parents=True, exist_ok=True)
+            (projects / wrong).write_text("{}\n")
+        (projects / "-a-folder" / f"{TWO}.jsonl").mkdir(parents=True)
+        self.assert_resumes(ONE, "coderay")
+        (projects / "-work-new" / f"{TWO}.jsonl").write_text("{}\n")
+        self.assert_resumes(TWO, "coderay")
+
     def test_goes_by_the_exact_name(self):
         self.record(ONE, "2026-12-28T09:00:00+0000")
-        for title in ("coderay-2-coordinator", "coderay-coordinator-old", "my-coderay-coordinator", "Coderay-coordinator", ["coderay-coordinator"]):
+        for title in ("coderay-2-coordinator", "coderay-coordinator-old", "my-coderay-coordinator", "Coderay-coordinator", ["coderay-coordinator"],
+                      "coderay-coordinator-fizzy-squid", "coderay (2)-coordinator", "coderay-coordinator (2) old", "coderay-coordinator (x)", "coderay-coordinator(2)", "coderay-coordinator (2)\n"):
             self.record(TWO, "2026-12-28T10:00:00+0000", title=title)
         self.assert_resumes(ONE, "coderay")
 
@@ -1361,6 +1401,15 @@ class ResumeTest(WfStartBase):
                 result = self.start("coderay", "--resume", *place, in_rex=True)
                 self.assert_refused(result, f"\n  wf-start coderay {' '.join(place)}\n")
 
+    def test_the_fresh_start_it_gives_keeps_a_given_prompt(self):
+        for prompt, quoted in (("it's next", """'it'"'"'s next'"""), ("", "''")):
+            with self.subTest(prompt=prompt):
+                result = self.start("coderay", "--resume", "--kit", "main", "--prompt", prompt)
+                self.assert_refused(result, f"\n  wf-start coderay --kit main --prompt {quoted}\n")
+                self.assertNotIn(quoted, result.stderr.split("Claude Code's own list")[1])
+        result = self.start("coderay", "--expert", "--resume", "--prompt", "Why?")
+        self.assert_refused(result, "\n  wf-start coderay --expert \"SUBJECT\" --prompt 'Why?'\n")
+
     def test_a_dry_run_that_finds_none_fails_too(self):
         self.assert_none_found("coderay", "--dry-run")
 
@@ -1398,7 +1447,7 @@ class ResumeTest(WfStartBase):
         for flags in ([], ["--window"], ["--here"], ["--dry-run"]):
             with self.subTest(flags=flags):
                 result = self.start("coderay", "--resume", *flags, in_rex=True, FAKE_AGENTS=json.dumps(running))
-                self.assert_refused(result, "still open", "my tab", "`/exit`")
+                self.assert_refused(result, "wf-start: the conversation of coderay-coordinator logged in /work/coderay", "still open", "my tab", "`/exit`")
         nameless = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([{"sessionId": ONE}]))
         self.assert_refused(nameless, "still open, under the name coderay-coordinator. Quit it there with `/exit` first.")
 
@@ -1425,9 +1474,35 @@ class ResumeTest(WfStartBase):
         self.assert_refused(result, "in the background. Stop it first, with `/stop` inside it.")
         self.assertNotIn("None", result.stderr)
 
+    def test_the_role_running_in_another_conversation_stops_it_too(self):
+        # One moved to the background before anything was said has no transcript, so the log cannot lead to it.
+        self.record(ONE)
+        self.record(TWO, "2026-12-28T11:00:00+0100", gone=True, source="fork", agent_type=None)
+        moved = {"sessionId": TWO, "kind": "background", "id": "7c5dcf5d"}
+        for name in ("coderay-coordinator", "coderay-coordinator (2)"):
+            for flags in ([], ["--window"], ["--here"], ["--dry-run"]):
+                with self.subTest(name=name, flags=flags):
+                    result = self.start("coderay", "--resume", *flags, in_rex=True, FAKE_AGENTS=json.dumps([{"sessionId": THREE, "name": "other", "id": "0ther"}, {**moved, "name": name}]))
+                    self.assert_refused(result, f"another conversation of coderay-coordinator is still open, under the name {name}. It runs in the background.", " stop 7c5dcf5d`")
+                    self.assertNotIn("logged in", result.stderr)  # that is the older one, which is closed
+        for session in ({"name": "coderay-coordinator"}, {"sessionId": TWO, "name": "coderay-coordinator", "kind": "interactive"}):
+            with self.subTest(session=session):
+                result = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([session]))
+                self.assert_refused(result, "another conversation of coderay-coordinator is still open", "Quit it there with `/exit` first.")
+
+    def test_the_folders_name_counts_for_a_running_session_too(self):
+        self.add_project("homelab", prefix="holocron")
+        self.record(ONE, title="holocron-coordinator")
+        running = json.dumps([{"sessionId": TWO, "name": "homelab-coordinator"}])
+        self.assert_refused(self.start("holocron", "--resume", FAKE_AGENTS=running), "still open, under the name homelab-coordinator")
+
     def test_other_running_sessions_do_not_stop_it(self):
         self.record(ONE)
-        self.assert_resumes(ONE, "coderay", FAKE_AGENTS=json.dumps([{"sessionId": TWO, "name": "coderay-coordinator"}]))
+        self.record(THREE, role="expert")
+        names = ["other", "coderay-advisor", "coderay-2-coordinator", "acme-coordinator", "coderay-coordinator-fizzy-squid", None, 3, ["coderay-coordinator"]]
+        running = [{"sessionId": TWO, "name": name} for name in names] + [{"sessionId": TWO}]
+        self.assert_resumes(ONE, "coderay", FAKE_AGENTS=json.dumps([*running, {"sessionId": THREE, "name": "coderay-expert"}]))
+        self.assert_resumes(THREE, "coderay", "--expert", role="expert", FAKE_AGENTS=json.dumps([*running, {"sessionId": ONE, "name": "coderay-coordinator"}]))
 
     def test_when_it_cannot_tell_it_starts_nothing(self):
         self.record(ONE)

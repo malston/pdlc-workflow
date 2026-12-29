@@ -285,8 +285,16 @@ class Conversation:
         return f"the conversation of {self.title} logged{where} on {self.time.astimezone():%Y-%m-%d at %H:%M}"
 
 
-def read_conversation(line):
-    """The Conversation in one line of session-start.log, with its agent, or None if it cannot be resumed.
+def has_name(name, labels):
+    """Whether this is one of the labels, or one that Claude Code numbered, as in `coderay-coordinator (2)`.
+
+    It does that when a background session has the name already.
+    """
+    return isinstance(name, str) and re.sub(r" \([0-9]+\)$", "", name) in labels
+
+
+def read_conversation(line, agent):
+    """The Conversation of this agent in one line of session-start.log, or None if it holds none to resume.
 
     Older versions of the hook logged no session, and a write can be cut short.
     """
@@ -296,10 +304,18 @@ def read_conversation(line):
             entry["session_id"], entry["session_title"], entry["cwd"],
             datetime.strptime(entry["time"], "%Y-%m-%dT%H:%M:%S%z"), entry["transcript_path"],
         )
+        # Moving a session to the background gives it a new id, and the hook then gets no agent.
+        of_agent = entry["agent_type"] == agent or (entry["agent_type"] is None and entry["source"] == "fork")
         usable = SESSION_ID.fullmatch(found.session) and isinstance(found.transcript, str)
-        return (entry["agent_type"], found) if usable else None
+        return found if of_agent and usable else None
     except (ValueError, TypeError, KeyError):
         return None
+
+
+def is_saved(conversation, config):
+    """Whether the transcript still exists. /cd moves it to another project's folder, and no hook logs that."""
+    moved = Path(config).glob(f"projects/*/{conversation.session}.jsonl")
+    return os.path.isfile(conversation.transcript) or any(path.is_file() for path in moved)
 
 
 def last_conversation(config, agent, labels):
@@ -313,15 +329,18 @@ def last_conversation(config, agent, labels):
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as exc:
             raise StartError(f"cannot read {log}: {exc.strerror}. It lists the conversations to choose from.") from exc
-        for logged_agent, conversation in filter(None, map(read_conversation, lines)):
-            if logged_agent == agent and conversation.title in labels and os.path.isfile(conversation.transcript):
+        for conversation in filter(None, (read_conversation(line, agent) for line in lines)):
+            if has_name(conversation.title, labels) and is_saved(conversation, config):
                 found.append(conversation)
     # sorted keeps the order of equal times, so of two in one second the last one logged wins.
     return sorted(found, key=lambda conversation: conversation.time)[-1] if found else None
 
 
-def check_closed(conversation, config):
-    """Refuse a conversation that is still open, since two sessions on one would lose messages."""
+def check_closed(conversation, config, labels):
+    """Refuse a conversation that is still open, since two sessions on one would lose messages.
+
+    Refuse too when the role runs in another one, since this may be an older copy of that.
+    """
     # As claude-kit runs it, so that both look in one place.
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
     set_folder = ["-u", "CLAUDE_CONFIG_DIR"]
@@ -343,7 +362,8 @@ def check_closed(conversation, config):
             f"`{shlex.join(command)}` failed for the config folder {config}: {exc}"
         ) from exc
     for session in running:
-        if session.get("sessionId") != conversation.session:
+        same = session.get("sessionId") == conversation.session
+        if not same and not has_name(session.get("name"), labels):
             continue
         close = "Quit it there with `/exit` first."
         if session.get("kind") == "background":
@@ -351,9 +371,8 @@ def check_closed(conversation, config):
             stop = shlex.join(["env", *set_folder, program, "stop", str(session.get("id"))])
             stop = f"`{stop}`, or with " if session.get("id") else ""
             close = f"It runs in the background. Stop it first, with {stop}`/stop` inside it. Its conversation is kept."
-        raise StartError(
-            f"{conversation} is still open, under the name {session.get('name') or conversation.title}. {close} Nothing was started."
-        )
+        found = conversation if same else f"another conversation of {labels[0]}"
+        raise StartError(f"{found} is still open, under the name {session.get('name') or conversation.title}. {close} Nothing was started.")
 
 
 def is_local_app(client):
@@ -512,8 +531,9 @@ def start(args):
         if not conversation:
             place = ["--window"] if args.window else ["--split", args.split] if args.split else ["--here"] if args.here else []
             fresh = shlex.join(["wf-start", name]) + (' --expert "SUBJECT"' if expert else "")
-            raise StartError(none_found(project, agent, kit, " ".join([fresh, *map(shlex.quote, [*place, *kit_given])]), command))
-        check_closed(conversation, config)
+            prompt = ["--prompt", given] if given is not None else []
+            raise StartError(none_found(project, agent, kit, " ".join([fresh, *map(shlex.quote, [*place, *kit_given, *prompt])]), command))
+        check_closed(conversation, config, project.labels)
         command.insert(command.index("--resume") + 1, conversation.session)
         typed = typed_command(command, message, args)
     if args.dry_run:
