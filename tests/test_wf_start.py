@@ -1264,13 +1264,24 @@ class ResumeTest(WfStartBase):
         self.assert_resumes(TWO, "coderay")
         self.assert_resumes(THREE, "coderay", "--expert", role="expert")
 
-    def test_skips_a_fork_that_is_not_the_roles(self):
+    def test_takes_the_one_after_a_clear_in_the_background(self):
+        # It has a new id again, and the hook gets `clear` and still no agent.
+        self.record(ONE, "2026-12-28T09:00:00+0000")
+        self.record(TWO, "2026-12-28T10:00:00+0000", source="fork", agent_type=None)
+        for title in ("coderay-coordinator", "coderay-coordinator (2)"):
+            with self.subTest(title=title):
+                self.record(TWO, "2026-12-28T11:00:00+0000", source="fork", agent_type=None)
+                self.record(THREE, "2026-12-28T11:00:00+0000", source="clear", agent_type=None, title=title)
+                self.assert_resumes(THREE, "coderay")
+
+    def test_skips_a_background_session_that_is_not_the_roles(self):
         self.record(ONE, "2026-12-28T09:00:00+0000")
         others = [{"agent_type": agent} for agent in ("pdlc:advisor", "pdlc:expert", "claude")]
         others += [{"agent_type": None, "session_title": title} for title in (None, "coderay-expert", "coderay-advisor", "other-coordinator")]
         for other in others:
-            self.record(TWO, "2026-12-28T10:00:00+0000", **{"source": "fork", **other})
-        for source in ("startup", "resume", "clear", "compact", None):
+            for source in ("fork", "clear"):
+                self.record(TWO, "2026-12-28T10:00:00+0000", **{"source": source, **other})
+        for source in ("startup", "resume", "compact", None, ["clear"]):
             self.record(TWO, "2026-12-28T10:00:00+0000", source=source, agent_type=None)
         self.assert_resumes(ONE, "coderay")
 
@@ -1371,13 +1382,13 @@ class ResumeTest(WfStartBase):
             result.stderr,
             "wf-start: no saved conversation was found for the coordinator of coderay under the kit addy, so nothing was started. "
             "wf-start knows only those started, resumed, cleared or compacted since this version of pdlc.\n"
+            "If the coordinator is still open in a tab, use it there. Either command below could open a second one.\n"
             "For a fresh start, run:\n  wf-start coderay\n"
-            "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project. "
-            "Do not pick one that is still open somewhere.\n"
+            "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project.\n"
             f"  cd {repo} && claude-kit addy {pick.format('coordinator')}\n",
         )
         result = self.start("coderay", "--expert", "--resume", "--kit", "main")
-        self.assert_refused(result, "the expert of coderay under the kit main", '\n  wf-start coderay --expert "SUBJECT" --kit main\n')
+        self.assert_refused(result, "the expert of coderay under the kit main", "\nIf the expert is still open in a tab,", '\n  wf-start coderay --expert "SUBJECT" --kit main\n')
         self.assertIn(f"\n  cd {repo} && claude-kit main {pick.format('expert')}\n", result.stderr)
 
     def test_the_commands_it_gives_work_when_pasted(self):

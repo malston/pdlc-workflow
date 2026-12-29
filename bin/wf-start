@@ -304,8 +304,8 @@ def read_conversation(line, agent):
             entry["session_id"], entry["session_title"], entry["cwd"],
             datetime.strptime(entry["time"], "%Y-%m-%dT%H:%M:%S%z"), entry["transcript_path"],
         )
-        # Moving a session to the background gives it a new id, and the hook then gets no agent.
-        of_agent = entry["agent_type"] == agent or (entry["agent_type"] is None and entry["source"] == "fork")
+        # A session gets a new id when it moves to the background, and again on a /clear there. The hook gets no agent for either.
+        of_agent = entry["agent_type"] == agent or (entry["agent_type"] is None and entry["source"] in ("fork", "clear"))
         usable = SESSION_ID.fullmatch(found.session) and isinstance(found.transcript, str)
         return found if of_agent and usable else None
     except (ValueError, TypeError, KeyError):
@@ -428,12 +428,13 @@ def check_expert(args):
 
 def none_found(project, agent, kit, fresh, pick):
     """What to say when there is no conversation to resume."""
+    role = agent.removeprefix("pdlc:")
     return (
-        f"no saved conversation was found for the {agent.removeprefix('pdlc:')} of {project.prefix} under the kit {kit}, "
+        f"no saved conversation was found for the {role} of {project.prefix} under the kit {kit}, "
         "so nothing was started. wf-start knows only those started, resumed, cleared or compacted since this version of pdlc.\n"
+        f"If the {role} is still open in a tab, use it there. Either command below could open a second one.\n"
         f"For a fresh start, run:\n  {fresh}\n"
-        "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project. "
-        "Do not pick one that is still open somewhere.\n"
+        "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project.\n"
         f"  {shlex.join(['cd', str(project.folder)])} && {shlex.join(pick)}"
     )
 

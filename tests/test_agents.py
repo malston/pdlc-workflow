@@ -1320,7 +1320,7 @@ class ResumeDocsTest(unittest.TestCase):
             "SPEC.md", "**Restarting with the conversation kept.**", "--system-prompt-snapshot off", "`session-start.log`", "`claude agents --json`", "Not covered",
             "A live look on 2026-12-28 (Claude Code 2.1.358)", "`claude stop <id>`",
             '"No conversation found with session ID"', "`/clear NAME`", "`/rename`",
-            "source `fork` and no agent", "`projects/*/<session id>.jsonl`", "whatever its id", "`coderay-coordinator-fizzy-squid`", "finished and has no process left",
+            "source `fork` or `clear` and no agent", "a plain session that someone gave the role's exact name", "`projects/*/<session id>.jsonl`", "whatever its id", "`coderay-coordinator-fizzy-squid`", "finished and has no process left",
         )
         rows = (ROOT / "docs" / "reference.md").read_text().splitlines()
         for name, words in (("bin/wf-start", "`--resume`"), ("hooks/print_rules.py", "`session-start.log`")):
