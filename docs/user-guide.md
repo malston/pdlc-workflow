@@ -75,7 +75,11 @@ First type `/exit` to quit Claude. Then, in the same window, run one of these wi
 
 Don't add `--resume` when it's due for a restart. A resumed conversation is as full as it was before, so nothing would get better.
 
-With `--resume`, `wf-start` first says which conversation it takes. If it finds none, it starts nothing and shows you what to run instead. If the conversation is still open in another tab or window, it says so. Quit it there with `/exit`, then try again.
+With `--resume`, `wf-start` first says which conversation it takes. If it finds none, it starts nothing and shows you what to run instead. If the conversation is still open in another tab or window, it says so. Quit it there with `/exit`, then try again. If `wf-start` says it runs in the background, `/exit` isn't enough. Stop it with the command it prints. The conversation is kept.
+
+If you started the coordinator with `--kit`, add the same one again, such as `wf-start coderay --resume --here --kit addy`. Otherwise `wf-start` looks under the project's own kit, and finds no conversation or an older one.
+
+If Claude Code answers "No conversation found with session ID", nothing had been said in that conversation yet, for example because you typed `/clear` and then `/exit`. Start fresh, without `--resume`.
 
 After a long break, Claude Code may ask "Resume this conversation?". Choose **Resume**. If it offers **Resume from summary** instead, you can take that too. It uses less of your Claude plan, but Claude then works from a summary of the conversation.
 

@@ -58,7 +58,7 @@ import json, os, sys
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude", os.environ.get("CLAUDE_CONFIG_DIR"), *sys.argv[1:]]) + "\\n")
 print(os.environ.get("FAKE_AGENTS", "[]"))
-sys.exit(os.environ.get("FAKE_AGENTS_FAIL"))
+sys.exit(os.environ.get("FAKE_AGENTS_FAIL") or int(os.environ.get("FAKE_AGENTS_EXIT", 0)))
 """
 
 FAKE_PS = f"""#!{sys.executable}
@@ -1282,6 +1282,12 @@ class ResumeTest(WfStartBase):
                 self.record(ONE, cwd=folder)
                 self.assert_resumes(ONE, "coderay")
 
+    def test_an_entry_without_a_folder_is_named_by_its_time(self):
+        self.record(ONE, cwd=None)
+        result = self.start("coderay", "--resume", "--dry-run", TZ="UTC")
+        self.assert_ok(result)
+        self.assertTrue(result.stdout.startswith("Takes:  the conversation of coderay-coordinator logged on 2026-12-28 at 09:00\n"), result.stdout)
+
     def test_lines_it_cannot_use_are_no_errors(self):
         old = {"time": "2026-12-29T10:00:00+0100", "source": "startup", "agent_type": "pdlc:coordinator", "cwd": "/work/coderay"}
         for line in (json.dumps(old), "", "not json", "[]", "3", "null", '{"time": "2026', "\u00e9\u2028"):
@@ -1393,7 +1399,31 @@ class ResumeTest(WfStartBase):
             with self.subTest(flags=flags):
                 result = self.start("coderay", "--resume", *flags, in_rex=True, FAKE_AGENTS=json.dumps(running))
                 self.assert_refused(result, "still open", "my tab", "`/exit`")
-        self.assert_refused(self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([{"sessionId": ONE}])), "still open")
+        nameless = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([{"sessionId": ONE}]))
+        self.assert_refused(nameless, "still open, under the name coderay-coordinator. Quit it there with `/exit` first.")
+
+    def test_one_that_runs_in_the_background_is_stopped_and_not_quit(self):
+        # There, /exit only detaches and leaves it running (agent-view.md).
+        self.record(ONE)
+        self.record(TWO, kit=".claude")
+        session = {"sessionId": ONE, "name": "my tab", "kind": "background", "id": "7c5dcf5d"}
+        result = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([session]), CLAUDE_CONFIG_DIR="/elsewhere")
+        self.assert_refused(result, "still open", "under the name my tab", "in the background", "`/stop`")
+        self.assertNotIn("/exit", result.stderr)
+        on_main = self.start("coderay", "--resume", "--kit", "main", FAKE_AGENTS=json.dumps([{**session, "sessionId": TWO}]), CLAUDE_CONFIG_DIR="/elsewhere")
+        self.assert_refused(on_main, "in the background")
+        for refusal, config in ((result, f"{self.tmp}/.claude-addy"), (on_main, None)):
+            with self.subTest(config=config):
+                (command,) = [part for part in refusal.stderr.split("`")[1::2] if " stop " in part]
+                self.log.unlink()
+                subprocess.run(["/bin/sh", "-c", command], check=True, capture_output=True, env={**self.env, "CLAUDE_CONFIG_DIR": "/elsewhere"}, timeout=60)
+                self.assertEqual(self.calls("claude"), [["claude", config, "stop", "7c5dcf5d"]])
+        own = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([session]), CLAUDE_BIN=str(self.bin / "claude"))
+        self.assert_refused(own, f"`env CLAUDE_CONFIG_DIR={self.tmp}/.claude-addy {self.bin}/claude stop 7c5dcf5d`")
+        del session["id"]
+        result = self.start("coderay", "--resume", FAKE_AGENTS=json.dumps([session]))
+        self.assert_refused(result, "in the background. Stop it first, with `/stop` inside it.")
+        self.assertNotIn("None", result.stderr)
 
     def test_other_running_sessions_do_not_stop_it(self):
         self.record(ONE)
@@ -1410,6 +1440,10 @@ class ResumeTest(WfStartBase):
             with self.subTest(env=env):
                 result = self.start("coderay", "--resume", **env)
                 self.assert_refused(result, "cannot tell whether", "still open", "`claude agents --json`", f"{self.tmp}/.claude-addy", env.get("FAKE_AGENTS_FAIL", ""))
+        said = self.start("coderay", "--resume", FAKE_AGENTS="disabled by a setting", FAKE_AGENTS_EXIT="1")
+        self.assert_refused(said, f"failed for the config folder {self.tmp}/.claude-addy: disabled by a setting\n")
+        silent = self.start("coderay", "--resume", FAKE_AGENTS="", FAKE_AGENTS_EXIT="3")
+        self.assert_refused(silent, f"failed for the config folder {self.tmp}/.claude-addy: exit 3\n")
         (self.bin / "claude").unlink()
         self.assert_refused(self.start("coderay", "--resume"), "cannot tell whether", "`claude agents --json`")
 

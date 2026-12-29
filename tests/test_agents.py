@@ -1304,12 +1304,22 @@ class ResumeDocsTest(unittest.TestCase):
             '"Resume this conversation?"', "Choose **Resume**.", "`wf-start coderay --expert --resume --here`",
         )
 
+    def test_the_user_guide_covers_what_can_go_wrong(self):
+        self.assert_holds(
+            "docs/user-guide.md", "\n## Restart the coordinator\n",
+            "in the background, `/exit` isn't enough. Stop it with the command it prints",
+            '"No conversation found with session ID"', "Start fresh, without `--resume`.",
+            "`wf-start coderay --resume --here --kit addy`",
+        )
+
     def test_the_setup_guide_names_it_where_sessions_are_restarted(self):
-        self.assert_holds("docs/setup.md", "\n## Upgrades\n", "`wf-start <prefix> --resume --here`", "`wf-start <prefix> --expert --resume --here`")
+        self.assert_holds("docs/setup.md", "\n## Upgrades\n", "`wf-start <prefix> --resume --here`", "`wf-start <prefix> --expert --resume --here`", "If you started it with a `--kit`, give it again.")
 
     def test_the_spec_and_the_reference_describe_it(self):
         self.assert_holds(
             "SPEC.md", "**Restarting with the conversation kept.**", "--system-prompt-snapshot off", "`session-start.log`", "`claude agents --json`", "Not covered",
+            "A live look on 2026-12-28 (Claude Code 2.1.358)", "`claude stop <id>`",
+            '"No conversation found with session ID"', "`/clear NAME`", "`/rename`",
         )
         rows = (ROOT / "docs" / "reference.md").read_text().splitlines()
         for name, words in (("bin/wf-start", "`--resume`"), ("hooks/print_rules.py", "`session-start.log`")):

@@ -281,7 +281,8 @@ class Conversation:
     transcript: str
 
     def __str__(self):
-        return f"the conversation of {self.title} logged in {self.folder} on {self.time.astimezone():%Y-%m-%d at %H:%M}"
+        where = f" in {self.folder}" if self.folder else ""
+        return f"the conversation of {self.title} logged{where} on {self.time.astimezone():%Y-%m-%d at %H:%M}"
 
 
 def read_conversation(line):
@@ -323,9 +324,12 @@ def check_closed(conversation, config):
     """Refuse a conversation that is still open, since two sessions on one would lose messages."""
     # As claude-kit runs it, so that both look in one place.
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    set_folder = ["-u", "CLAUDE_CONFIG_DIR"]
     if Path(config) != Path.home() / ".claude":
         env["CLAUDE_CONFIG_DIR"] = config
-    command = [os.environ.get("CLAUDE_BIN") or "claude", "agents", "--json"]
+        set_folder = [f"CLAUDE_CONFIG_DIR={config}"]
+    program = os.environ.get("CLAUDE_BIN") or "claude"
+    command = [program, "agents", "--json"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, env=env)
         if result.returncode != 0:
@@ -339,11 +343,17 @@ def check_closed(conversation, config):
             f"`{shlex.join(command)}` failed for the config folder {config}: {exc}"
         ) from exc
     for session in running:
-        if session.get("sessionId") == conversation.session:
-            raise StartError(
-                f"{conversation} is still open, under the name {session.get('name') or conversation.title}. "
-                "Quit it there with `/exit` first. Nothing was started."
-            )
+        if session.get("sessionId") != conversation.session:
+            continue
+        close = "Quit it there with `/exit` first."
+        if session.get("kind") == "background":
+            # There, /exit only detaches. Each config folder has background sessions of its own.
+            stop = shlex.join(["env", *set_folder, program, "stop", str(session.get("id"))])
+            stop = f"`{stop}`, or with " if session.get("id") else ""
+            close = f"It runs in the background. Stop it first, with {stop}`/stop` inside it. Its conversation is kept."
+        raise StartError(
+            f"{conversation} is still open, under the name {session.get('name') or conversation.title}. {close} Nothing was started."
+        )
 
 
 def is_local_app(client):
