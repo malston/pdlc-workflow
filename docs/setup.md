@@ -4,6 +4,8 @@ How to install pdlc and set up a project. For daily use, see the [user guide](us
 
 ## New project? Start here
 
+A kit is a named Claude Code setup, with its own settings, plugins and skills. You choose which one a project uses. Kits come from [claude-kit](https://github.com/malston/claude-kit), a small tool that pdlc needs; its README shows how to make one.
+
 In the project's folder, run this, with one of your kits in place of `<kit>`. Leave `--kit` out to see their names:
 
 ```sh
