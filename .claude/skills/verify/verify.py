@@ -559,7 +559,7 @@ def check_wf_start(box):
     box.fill_in_profile()
     write(box.home / ".claude/kits/kits.conf", "main  ~/.claude\n")
     write(box.registry.with_name("inbox.toml"), f'kit = "main"\ntasks = "{box.home}/tasks"\n')
-    run = "Runs:   claude-kit main --agent pdlc:"
+    run = f"Runs:   {AGENT_VIEW_OFF} claude-kit main --agent pdlc:"
     where = "Where:  a new Rex session, acme-{}\nFolder: " + f"{box.project}\n{run}"
     box.run("wf-start", "acme", "--dry-run",
             prints=where.format("coordinator") + "coordinator --effort high -n acme-coordinator 'Run your restart procedure.'\n")
@@ -572,7 +572,7 @@ def check_wf_start(box):
     box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main."])
     box.run("wf-start", "--inbox", "--resume", "--dry-run", code=1, has=["--inbox takes no --resume"])
     none = "no saved conversation was found for the {} of acme under the kit main"
-    pick = f"cd {box.project} && claude-kit main --resume --agent pdlc:"
+    pick = f"cd {box.project} && {AGENT_VIEW_OFF} claude-kit main --resume --agent pdlc:"
     box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator"), "\n  wf-start acme\n", f"{pick}coordinator "])
     data = box.home / ".claude/plugins/data/pdlc-pdlc-local"
     log_conversation(box, data, "acme-coordinator")
@@ -581,7 +581,7 @@ def check_wf_start(box):
     # This also asks the real claude which sessions run in the temp home folder.
     box.run("wf-start", "acme", "--resume", "--dry-run", has=[
         f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
-        f"Runs:   claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
+        f"Runs:   {AGENT_VIEW_OFF} claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
         "-n acme-coordinator 'Run your restart procedure.'\n",
     ])
     box.run("wf-start", "acme", "--expert", "--resume", "--dry-run", code=1, has=[none.format("expert"), '\n  wf-start acme --expert "SUBJECT"\n'])

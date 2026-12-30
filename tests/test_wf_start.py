@@ -48,6 +48,8 @@ if sys.argv[1:] == ["kits"]:
     home = os.environ["HOME"]
     print(f"main\\t{{home}}/.claude\\t\\tc\\naddy\\t{{home}}/.claude-addy\\t\\tcadd")
     sys.exit(os.environ.get("FAKE_KITS_FAIL"))
+if os.environ.get("CLAUDE_CODE_DISABLE_AGENT_VIEW") != "1":
+    sys.exit("claude-kit: this session could be moved to the background")
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
 """
@@ -81,6 +83,7 @@ SSH_MAC = {"client_id": "client:ssh", "info": {"kind": "app"}, "principal": {"tr
 PHONE = {"client_id": "client:phone", "info": {"kind": "app"}, "principal": {"transport": "tailscale"}}
 CLI = {"client_id": "client:cli", "info": {"kind": "cli"}, "principal": {"transport": "unix", "pid": 31}}
 FIRST_MESSAGE = "Run your restart procedure."
+AGENT_VIEW_OFF = ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]
 
 
 class WfStartBase(unittest.TestCase):
@@ -161,6 +164,7 @@ class WfStartBase(unittest.TestCase):
         self.assertEqual(self.changes(), [])
 
     def command(self, name="coderay", kit="addy", message=FIRST_MESSAGE):
+        """The claude-kit command for the coordinator, without the variable in front."""
         words = ["claude-kit", kit, "--agent", "pdlc:coordinator", "--effort", "high", "-n", f"{name}-coordinator"]
         return words + ([message] if message else [])
 
@@ -168,7 +172,7 @@ class WfStartBase(unittest.TestCase):
         (call,) = self.calls("rex", "send")
         self.assertEqual(call[:7], ["rex", "send", "-s", session, "-b", block, "--"])
         self.assertEqual(call[7][-1], "\r")
-        self.assertEqual(shlex.split(call[7][:-1]), command)
+        self.assertEqual(shlex.split(call[7][:-1]), [*AGENT_VIEW_OFF, *command])
 
 
 class WfStartTest(WfStartBase):
@@ -588,6 +592,12 @@ class WfStartTest(WfStartBase):
         self.assert_ok(self.start("coderay", "--prompt", "x" * 700))
         self.assert_ok(self.start("coderay", "--here", "--prompt", "x" * 950, in_rex=True))
 
+    def test_the_length_of_the_whole_typed_line_counts(self):
+        room = 1000 - len(shlex.join([*AGENT_VIEW_OFF, *self.command(message="x")])) + 1
+        self.assert_refused(self.start("coderay", "--prompt", "x" * (room + 1)), "too long")
+        self.assert_ok(self.start("coderay", "--prompt", "x" * room))
+        self.assertEqual(len(self.calls("rex", "send")[0][7][:-1]), 1000)
+
     def test_a_prompt_too_long_to_type_is_refused_before_it_looks_for_an_open_session(self):
         self.set_sessions(("coderay-coordinator", "session:open"))
         self.assert_refused(self.start("coderay", "--prompt", "x" * 950), "too long")
@@ -648,12 +658,17 @@ class WfStartTest(WfStartBase):
         self.assert_ok(result)
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
+    def test_what_a_dry_run_shows_works_when_pasted(self):
+        shown = self.start("coderay", "--dry-run").stdout.split("Runs:   ")[1]
+        subprocess.run(["/bin/sh", "-c", shown], check=True, env=self.env, cwd=self.tmp, timeout=60)
+        self.assertEqual(self.calls("claude-kit"), [["claude-kit", str(self.tmp), *self.command()[1:]]])
+
     def test_dry_run_shows_the_plan_and_changes_nothing(self):
         for flags in ([], ["--window"], ["--split", "below"], ["--here"]):
             with self.subTest(flags=flags):
                 result = self.start("coderay", "--dry-run", *flags, in_rex=True)
                 self.assert_ok(result)
-                self.assertIn(shlex.join(self.command()), result.stdout)
+                self.assertIn(f"\nRuns:   {shlex.join([*AGENT_VIEW_OFF, *self.command()])}\n", result.stdout)
                 self.assertIn(str(self.tmp / "code" / "coderay"), result.stdout)
                 self.assertEqual(self.changes(), [])
 
@@ -711,6 +726,9 @@ class WfStartTest(WfStartBase):
         ):
             with self.subTest(words=words):
                 self.assertIn(words, text)
+
+    def test_help_says_that_a_role_stays_in_front(self):
+        self.assertIn("In a session that wf-start starts, the left arrow and /bg do nothing.", self.help_text())
 
     def test_help_says_when_to_resume(self):
         text = self.help_text()
@@ -803,7 +821,7 @@ class InboxTest(WfStartBase):
     def test_dry_run_changes_nothing(self):
         result = self.start("--inbox", "--dry-run")
         self.assert_ok(result)
-        self.assertEqual(result.stdout, f"Where:  a new Rex session, inbox\nFolder: {self.config}\nRuns:   {shlex.join(self.COMMAND)}\n")
+        self.assertEqual(result.stdout, f"Where:  a new Rex session, inbox\nFolder: {self.config}\nRuns:   {shlex.join([*AGENT_VIEW_OFF, *self.COMMAND])}\n")
         self.assertEqual(self.changes(), [])
 
 
@@ -1036,7 +1054,7 @@ class ExpertTest(WfStartBase):
         self.assert_ok(result)
         self.assertEqual(
             result.stdout,
-            f"Project: beta\nSubject: coderay\nWhere:  a new Rex session, beta-expert\nFolder: {repo}\nRuns:   {shlex.join(self.expert('coderay', name='beta'))}\n",
+            f"Project: beta\nSubject: coderay\nWhere:  a new Rex session, beta-expert\nFolder: {repo}\nRuns:   {shlex.join([*AGENT_VIEW_OFF, *self.expert('coderay', name='beta')])}\n",
         )
         self.assertEqual(self.changes(), [])
         result = self.start("--expert", "coderay", cwd=repo)
@@ -1136,7 +1154,7 @@ class ResumeTest(WfStartBase):
         self.assertEqual(
             result.stdout,
             "Takes:  the conversation of coderay-expert logged in /work/old-name on 2026-12-28 at 09:00\n"
-            f"Where:  a new Rex session, coderay-expert\nFolder: {self.tmp / 'code' / 'coderay'}\nRuns:   {shlex.join(self.resumed(ONE, 'expert'))}\n",
+            f"Where:  a new Rex session, coderay-expert\nFolder: {self.tmp / 'code' / 'coderay'}\nRuns:   {shlex.join([*AGENT_VIEW_OFF, *self.resumed(ONE, 'expert')])}\n",
         )
         self.assertEqual(self.changes(), [])
 
@@ -1385,11 +1403,11 @@ class ResumeTest(WfStartBase):
             "If the coordinator is still open in a tab, use it there. Either command below could open a second one.\n"
             "For a fresh start, run:\n  wf-start coderay\n"
             "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project.\n"
-            f"  cd {repo} && claude-kit addy {pick.format('coordinator')}\n",
+            f"  cd {repo} && env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy {pick.format('coordinator')}\n",
         )
         result = self.start("coderay", "--expert", "--resume", "--kit", "main")
         self.assert_refused(result, "the expert of coderay under the kit main", "\nIf the expert is still open in a tab,", '\n  wf-start coderay --expert "SUBJECT" --kit main\n')
-        self.assertIn(f"\n  cd {repo} && claude-kit main {pick.format('expert')}\n", result.stderr)
+        self.assertIn(f"\n  cd {repo} && env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit main {pick.format('expert')}\n", result.stderr)
 
     def test_the_commands_it_gives_work_when_pasted(self):
         new = self.tmp / "code" / "it's new"

@@ -38,6 +38,8 @@ NO_SUBJECT = object()  # --expert with nothing after it, which only --resume all
 NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
+# Moved to the background, a role would lose its agent: its limits at once, its instructions after a /clear.
+AGENT_VIEW_OFF = ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]
 ROLE_LABEL = re.compile(r"-(coordinator|advisor|expert)$|-build-task-")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -67,6 +69,9 @@ project, which must be set up. It lists the decisions the subject will bring up,
 or answers the question in --prompt. It searches the web: docs/setup.md says when
 not to use it. A project has one expert session. If it is open, wf-start goes to
 it and sends nothing, so name the next subject there.
+
+In a session that wf-start starts, the left arrow and /bg do nothing. In the
+background, Claude Code would drop the agent, and with it the role's limits.
 
 The inbox and the expert do not replace a coordinator. One that is open stays
 open and keeps its job, wherever they open: in a session of their own, or with
@@ -492,7 +497,7 @@ def start(args):
     message = f"Subject: {args.expert}. {f'Question: {question}' if question else LIST_REQUEST}" if args.expert else args.prompt
     # Without the snapshot flag, a resumed session keeps the agent text it was started with.
     resume, current_text = (["--resume"], ["--system-prompt-snapshot", "off"]) if args.resume else ([], [])
-    command = ["claude-kit", kit, *resume, "--agent", agent, "--effort", "high", *current_text, "-n", label]
+    command = [*AGENT_VIEW_OFF, "claude-kit", kit, *resume, "--agent", agent, "--effort", "high", *current_text, "-n", label]
     if not args.resume:
         typed = typed_command(command, message, args)
     name = "--inbox" if args.inbox else project.prefix if project.source else str(project.folder)
