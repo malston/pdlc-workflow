@@ -49,6 +49,8 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude plugin details pdlc@pdlc-local
 
 Do this for each kit the coordinator, the advisor or a builder starts under. For the default `~/.claude`, leave out the `CLAUDE_CONFIG_DIR=~/.claude-work` part, in a shell where that variable is not already set.
 
+pdlc brings no skills of its own. Install the set that the builder and the advisor should use in the same kit, such as [agent-skills](https://github.com/addyosmani/agent-skills). Its README has the steps.
+
 `claude plugin details` should list five agents (advisor, builder, coordinator, expert, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
 You run some of the scripts from a terminal: `wf-start` starts a project's coordinator, its expert, or the inbox, and the steps below use `wf-init` and `wf-check`. Link them all into `~/bin` with one command, once per computer:
