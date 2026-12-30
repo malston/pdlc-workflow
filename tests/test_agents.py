@@ -7,6 +7,7 @@ a dropped restart step would leave a session without its profile checks.
 """
 import json
 import re
+import shlex
 import unittest
 from pathlib import Path
 
@@ -276,10 +277,62 @@ class StartInAShellTest(unittest.TestCase):
             section(body, "Driving sessions"),
         )
         self.assertIn(
-            "3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
-            "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
+            "4. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
+            "5. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit <kit> --agent pdlc:builder --effort high --add-dir '<product_repo>/<state_dir>/reports' -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
             section(body, "Driving sessions"),
         )
+
+    def test_the_builder_gets_the_reports_folder_and_its_message(self):
+        # --add-dir takes every word up to the next flag, so a message right after it would be read as a folder.
+        _, body = split(read("coordinator"))
+        [send] = re.findall(r"`(wf-session send [^`]*--agent pdlc:builder[^`]*)`", section(body, "Driving sessions"))
+        for name, value in (("<product_repo>", "/Users/someone/my code/acme"), ("<state_dir>", ".claude/advisor"), ("<message>", "Read a.txt and do it."), ("<kit>", "addy")):
+            send = send.replace(name, value)
+        # Split twice, as the coordinator's shell and then the builder's shell do.
+        words = shlex.split(shlex.split(send)[-1])
+        self.assertEqual(words.count("--add-dir"), 1)
+        folder, after = (words[words.index("--add-dir") + 1:] + ["", ""])[:2]
+        self.assertEqual(folder, "/Users/someone/my code/acme/.claude/advisor/reports")
+        self.assertTrue(after.startswith("-"), f"after the folder comes {after!r}, not a flag")
+        self.assertEqual(words[-3:], ["-n", "LABEL", "Read a.txt and do it."])
+
+    def test_the_reports_folder_is_there_before_the_builder_starts(self):
+        # Claude Code checks that an --add-dir folder exists, and wf-init does not make this one.
+        _, body = split(read("coordinator"))
+        steps = section(body, "Driving sessions").split("\nTo start a builder:\n")[1]
+        make = "\n3. Make sure that the reports folder is there, in the main checkout: `mkdir -p '<product_repo>/<state_dir>/reports'`, with the full path and no `~`."
+        self.assertIn(make, steps)
+        self.assertLess(steps.index(make), steps.index("--add-dir"))
+
+    def test_the_coordinator_knows_which_folder_to_add_and_why(self):
+        _, body = split(read("coordinator"))
+        steps = section(body, "Driving sessions").split("\nTo start a builder:\n")[1]
+        for words in (
+            "`--add-dir` names the reports folder in the main checkout, by its full path with no `~`, never the link in the worktree.",
+            "Without it, a report written through that link stops at a permission prompt.",
+            "Keep the quotes, and keep a flag right after the folder",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, steps)
+
+    def test_only_a_builder_gets_an_extra_folder(self):
+        for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted(AGENTS.glob("*.md"))]:
+            for command in re.findall(r"[^`\n]*--agent pdlc:[^`\n]*", path.read_text()):
+                with self.subTest(path=path.name, command=command[:80]):
+                    self.assertEqual("--add-dir" in command, "--agent pdlc:builder" in command)
+
+    def test_the_spec_and_the_reference_say_why_a_builder_gets_the_folder(self):
+        spec = (ROOT / "SPEC.md").read_text()
+        part = spec.split("\n**Letting a builder write its reports.**")[1].split("\n**")[0]
+        for words in (
+            "`--add-dir '<product_repo>/<state_dir>/reports'`", "Claude Code 2.1.358", "Writes through a symlink", "How the classifier evaluates actions",
+            "Not covered", "It can still refuse one", "not under a folder that Claude Code protects", "`reports/.claude/`", "`CLAUDE.md` in `reports/`",
+            "the handoff or a prompt", "`sed -n`", "A worktree that a session makes for itself", "A builder that was started before this change",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, part)
+        rows = (ROOT / "docs" / "reference.md").read_text().splitlines()
+        self.assertIn("`--add-dir`", next(row for row in rows if row.startswith("| `agents/coordinator.md`")))
 
     def test_no_start_command_is_passed_to_rex_new(self):
         for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted(AGENTS.glob("*.md"))]:
