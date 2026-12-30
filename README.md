@@ -10,6 +10,8 @@ pdlc is an add-on for [Claude Code](https://code.claude.com/docs/en/overview), A
 
 Two more are there if you want them: an expert and an inbox. See [Two optional helpers](#two-optional-helpers).
 
+They all run side by side in [Rex](https://www.superlogical.com/rex), a terminal app that pdlc needs. The coordinator uses it to start the advisor and the builder, give them work and read their replies. You can open any of them to see what it's doing.
+
 You decide what gets built. Nothing is added to your project until you say yes.
 
 ## Why use it?
@@ -20,6 +22,12 @@ One AI working alone can write code quickly. It can also miss its own mistakes, 
 - **You stay in charge.** You're asked before work is sent for review, and again before it becomes part of your project.
 - **It remembers.** Progress and decisions are written down, so a new session can pick up where the last one stopped.
 - **It helps keep private folders private.** You can mark folders that no AI should open, and commands that name them are blocked. This is a safety net, not a lock.
+
+## Use it with skills you choose
+
+pdlc is a workflow. It sets who does what, when work gets reviewed, and when you're asked. It isn't a spec-driven development framework. It works from [three files you give it](docs/user-guide.md#before-your-first-task): a description of what you're building, a list of tasks, and a plan.
+
+Skills are instructions that Claude follows for one kind of work, such as writing specs, code or tests. pdlc doesn't include any, so you add them yourself. I use it with Addy Osmani's [agent-skills](https://github.com/addyosmani/agent-skills), which covers specs, planning, testing and code review. The builder and the advisor use the skills installed in the same Claude Code setup as pdlc. Another set should work too, if it covers specs, building in small steps, writing tests first and code review.
 
 ## When should you use it?
 
@@ -78,6 +86,7 @@ See [how to use it](docs/user-guide.md#see-what-every-project-needs).
 - **[Reference](docs/reference.md):** what each part does, and the project settings.
 - **[Design](SPEC.md):** how it works inside, and why.
 - **[Development](docs/development.md):** how to work on pdlc itself.
+- **[pdlc-evals](https://github.com/malston/pdlc-evals):** a separate project that tests pdlc. It starts the real coordinator in a made-up project and checks what it does after a restart. The builder and the advisor have no tests there yet.
 
 ## License
 
