@@ -39,6 +39,7 @@ FAILED, INCOMPLETE, INTERRUPTED = 1, 2, 130  # exit codes
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 CONVERSATION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"  # a made-up session id
+AGENT_VIEW_OFF = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1"  # in front of every command that starts a role
 RULE = "Ask Sam before you change the ACME logo."
 WAITING = "Sam: pick the launch date"
 NAME = "zorblax"  # stands in for a name that must not be published
@@ -606,6 +607,12 @@ def check_wf_session(box):
     box.run("wf-session", "state", "nosuch", code=1, has=["wf-session: no Rex session labelled nosuch"])
     box.run("wf-session", "send", "acme-shell", text, code=1, has=["a shell is in front in acme-shell", "nothing was typed"])
     box.run("wf-session", "tail", "acme-shell", lacks=[text])
+    # The command that starts a role goes in. There is no claude at this path, so the shell finds none to start.
+    role = f"{AGENT_VIEW_OFF} none/claude --agent pdlc:builder"
+    box.run("wf-session", "send", "acme-shell", role.replace("env ", "env PATH=/tmp "), code=1, has=["nothing was typed"])
+    box.run("wf-session", "tail", "acme-shell", lacks=["none/claude"])
+    box.run("wf-session", "send", "acme-shell", role, prints="")
+    box.run("wf-session", "tail", "acme-shell", has=["env: none/claude: No such file or directory"], within=WAIT_LIMIT)
 
 
 def check_wf_inbox(box):

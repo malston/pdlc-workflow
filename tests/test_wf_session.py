@@ -696,6 +696,11 @@ STARTS_CLAUDE = (
     "claude\t--agent\tpdlc:advisor",
     "claude --agent pdlc:advisor ''",
     "claude -n acme#1 --agent pdlc:advisor",
+    # As pdlc starts a role: with agent view turned off, so that it cannot move to the background.
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent pdlc:coordinator",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- claude-kit addy --agent pdlc:builder",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 asdf exec claude-kit addy --agent pdlc:builder",
 )
 DOES_NOT_START_CLAUDE = (
     "Restart the builder with claude-kit addy --agent pdlc:builder",
@@ -727,6 +732,33 @@ DOES_NOT_START_CLAUDE = (
     "claude --agent x&rm y",
     "claude --agent x|sh",
     "mise exec -- claude --agent x; rm y",
+    # Any other variable or value: PATH decides which claude runs, and others can load code into it.
+    "PATH=/tmp claude-kit addy --agent x",
+    "PATH=/tmp exec claude-kit addy --agent x",
+    "PATH=/tmp x -- claude --agent x",
+    "CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env claude --agent x",
+    "env PATH=/tmp claude --agent x",
+    "env -i CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "/tmp/env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=0 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW= claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=11 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1;ls claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x; ls",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1$(ls) claude --agent x",
+    "env MY_CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp exec claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp x -- claude --agent x",
+    "env PATH=/tmp CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 npm test",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- npm test",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- PATH=/tmp claude --agent x",
 )
 
 
@@ -812,7 +844,7 @@ class ShellInFrontTest(WfSessionTest):
 
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
-        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
+        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 may stand in front of all that, as in every command that starts a role, and no other variable may. -b skips this check.", text)
 
 
 class StateTest(WfSessionTest):

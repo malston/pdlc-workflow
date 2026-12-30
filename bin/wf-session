@@ -30,8 +30,9 @@ rex block ls.
 
 In a session with one terminal block and a shell in front, Claude is not running,
 so send types only a single command that starts it: claude or claude-kit with
---agent, with or without a launcher such as mise exec -- before it. -b skips this
-check.
+--agent, with or without a launcher such as mise exec -- before it.
+env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 may stand in front of all that, as in every
+command that starts a role, and no other variable may. -b skips this check.
 
 LABEL is the Rex session label (rex session ls), for example advisor or build-task-3,
 or the session's ID.
@@ -119,8 +120,11 @@ def starts_claude(text):
         return False
     if any(word and not word.strip(ends) for word in words):
         return False
+    # What pdlc puts in front to start a role. No other variable: PATH, for one, decides which claude runs.
+    if words[:2] == ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]:
+        words = words[2:]
     starts = [0]
-    if words[1:2] in (["exec"], ["x"]):  # a launcher, such as mise exec
+    if words[1:2] in (["exec"], ["x"]) and "=" not in words[0]:  # a launcher, such as mise exec
         starts.append(2)
         if "--" in words[2:]:
             starts.append(words.index("--", 2) + 1)
