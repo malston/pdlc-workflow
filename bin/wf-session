@@ -121,6 +121,7 @@ def starts_claude(text):
     if any(word and not word.strip(ends) for word in words):
         return False
     # What pdlc puts in front to start a role. No other variable: PATH, for one, decides which claude runs.
+    # So a word with a = is never a launcher or the program, not even PATH=/tmp/claude.
     if words[:2] == ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]:
         words = words[2:]
     starts = [0]
@@ -130,7 +131,7 @@ def starts_claude(text):
             starts.append(words.index("--", 2) + 1)
     return any(
         words[at].split("/")[-1] in ("claude", "claude-kit") and "--agent" in words[at + 1:]
-        for at in starts if at < len(words)
+        for at in starts if at < len(words) and "=" not in words[at]
     )
 
 blocks = terminal_blocks()

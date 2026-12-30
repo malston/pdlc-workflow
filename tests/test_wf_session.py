@@ -762,6 +762,22 @@ DOES_NOT_START_CLAUDE = (
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 npm test",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- npm test",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- PATH=/tmp claude --agent x",
+    "mise exec -- env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    *(
+        front + text
+        for front in ("", "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 ")
+        for text in (
+            # A value that ends in /claude does not make the variable the program.
+            "CLAUDE_BIN=/opt/bin/claude claude-kit addy --agent x",
+            "PATH=/tmp/claude claude --agent x",
+            "PATH=/tmp/claude rm --agent x",
+            "PATH=/tmp/claude exec claude --agent x",
+            "FOO=1 claude --agent x",
+            "FOO=1 exec claude --agent x",
+            "mise exec -- CLAUDE_BIN=/b/claude claude-kit a --agent x",
+            "mise exec CLAUDE_BIN=/b/claude claude-kit a --agent x",
+        )
+    ),
 )
 
 
@@ -802,12 +818,15 @@ class ShellInFrontTest(WfSessionTest):
         self.assertEqual({name: len(commands) for name, commands in found.items()}, {"agents/coordinator.md": 3, "docs/setup.md": 3})
         for name, commands in found.items():
             for command in commands:
-                with self.subTest(file=name, command=command):
-                    self.assertTrue(command.startswith("env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 "))
-                    self.log.unlink(missing_ok=True)
-                    result = self.run_session("send", "build", command)
-                    self.assertEqual((result.returncode, result.stderr), (0, ""))
-                    self.assertEqual(self.typed(), [command, "\r"])
+                off = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 "
+                self.assertTrue(command.startswith(off), command)
+                # A coordinator that runs older agent text types it without the variable.
+                for text in (command, command.removeprefix(off)):
+                    with self.subTest(file=name, text=text):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_session("send", "build", text)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(self.typed(), [text, "\r"])
 
     def test_a_start_command_may_end_with_a_new_line(self):
         self.assertEqual(self.run_session("send", "build", "claude --agent pdlc:advisor\n").returncode, 0)
