@@ -85,6 +85,14 @@ After a long break, Claude Code may ask "Resume this conversation?". Choose **Re
 
 For [the expert](#ask-an-expert), run `wf-start coderay --expert --resume --here`. Leave the subject out, since the conversation already has one.
 
+**In a pdlc session, the left arrow and `/bg` do nothing.** That's on purpose. In other Claude Code sessions they move the session to the background, and a helper that moved there would lose its limits. A helper has lost them if it was moved before you got this update, or if someone started it by hand in another way and then moved it. Type `/stop` in it to stop it. If Claude Code then shows a list of sessions, press Ctrl+C twice to leave it. Then, in the same window, start it again:
+
+- The coordinator: `wf-start coderay --resume --here`
+- The expert: `wf-start coderay --expert --resume --here`
+- The inbox: `wf-start --inbox --here`
+
+The advisor and the builders are the coordinator's to restart, so ask it.
+
 ## Get a task done
 
 1. **Tell the coordinator to begin.** For example, `Start task 12.` It gets the instructions from the advisor, then starts a builder and passes them on.

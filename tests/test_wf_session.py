@@ -9,6 +9,7 @@ so on macOS the script runs under the system bash 3.2.
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -696,6 +697,7 @@ STARTS_CLAUDE = (
     "claude\t--agent\tpdlc:advisor",
     "claude --agent pdlc:advisor ''",
     "claude -n acme#1 --agent pdlc:advisor",
+    "mise exec -- claude --agent pdlc:advisor 'a=b'",
     # As pdlc starts a role: with agent view turned off, so that it cannot move to the background.
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent pdlc:coordinator",
@@ -752,6 +754,7 @@ DOES_NOT_START_CLAUDE = (
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp exec claude --agent x",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp x -- claude --agent x",
     "env PATH=/tmp CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env PATH=/tmp claude --agent x CLAUDE_CODE_DISABLE_AGENT_VIEW=1",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1",
@@ -784,6 +787,27 @@ class ShellInFrontTest(WfSessionTest):
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
                         self.assertEqual(self.typed(), [text, "\r"])
                         self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_the_start_commands_in_the_docs_are_typed(self):
+        # The coordinator types what these files say, so the rule here must take each of them.
+        found = {}
+        for name in ("agents/coordinator.md", "docs/setup.md"):
+            text = (REPO / name).read_text(encoding="utf-8")
+            code = re.findall(r"(?ms)^```sh\n(.*?)\n```$", text) + re.findall(r"`([^`\n]+)`", text)
+            for command in code:
+                command = re.sub(r'^wf-session send \S+ "(.*)"$', r"\1", command)
+                # One that ends in ... shows only what goes in front.
+                if re.search(r"\bclaude(-kit <kit>)? (--agent pdlc:|\.\.\.$)", command):
+                    found.setdefault(name, []).append(command.replace("...", "--agent pdlc:builder"))
+        self.assertEqual({name: len(commands) for name, commands in found.items()}, {"agents/coordinator.md": 3, "docs/setup.md": 3})
+        for name, commands in found.items():
+            for command in commands:
+                with self.subTest(file=name, command=command):
+                    self.assertTrue(command.startswith("env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 "))
+                    self.log.unlink(missing_ok=True)
+                    result = self.run_session("send", "build", command)
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                    self.assertEqual(self.typed(), [command, "\r"])
 
     def test_a_start_command_may_end_with_a_new_line(self):
         self.assertEqual(self.run_session("send", "build", "claude --agent pdlc:advisor\n").returncode, 0)

@@ -199,7 +199,7 @@ class SetupTest(unittest.TestCase):
             "To start the advisor, when the owner has given you work and no `<session_prefix>-advisor` session is running:",
             "1. If the label is listed but its screen shows that Claude has quit, end it with `rex kill <session_prefix>-advisor`.",
             "2. Open a shell for it: `rex new <session_prefix>-advisor -c <product_repo>`.",
-            "3. Type the start command into that shell, first message included: `wf-session send <session_prefix>-advisor \"claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor '<message>'\"`, where `<message>` is `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`",
+            "3. Type the start command into that shell, first message included: `wf-session send <session_prefix>-advisor \"env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit <kit> --agent pdlc:advisor --effort high -n <session_prefix>-advisor '<message>'\"`, where `<message>` is `Run your restart procedure. Whenever you stop, whether you are done or need an answer, create <state_dir>/reports/<name>.done as your last step, holding one line: done, or your question.`",
             "4. Wait for the done file, for 60 seconds the first time. If it is not there by then, read the screen with `wf-session tail`. If that shows a startup question, such as whether to trust the folder, leave that to the owner: the message goes in once it is answered. Then wait again, and read the result before you send anything else.",
         )
 
@@ -277,7 +277,7 @@ class StartInAShellTest(unittest.TestCase):
         )
         self.assertIn(
             "3. If LABEL, `<session_prefix>-build-task-<id>`, is already listed but its screen shows that Claude has quit, end it with `rex kill LABEL`. Then open a shell for the builder: `rex new LABEL -c <worktree>`.\n"
-            "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
+            "4. Start the builder the way you start the advisor, startup questions included: `wf-session send LABEL \"env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit <kit> --agent pdlc:builder --effort high -n LABEL '<message>'\"`, where `<message>` is `Read <state_dir>/prompts/task-<id>.txt and do that task. Whenever you stop",
             section(body, "Driving sessions"),
         )
 
@@ -294,7 +294,9 @@ class StartInAShellTest(unittest.TestCase):
         # different places.
         text = (ROOT / "docs" / "setup.md").read_text()
         blocks = re.findall(r"(?ms)^```sh\n(.*?)^```$", text.split("\n## 6. Start each role\n")[1].split("\n## ")[0])
-        self.assertEqual([block.split()[0] for block in blocks], ["rex", "claude", "rex", "claude-kit"])
+        off = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1"
+        starts = [re.match(r"(?:env \S+ )?\S+", block)[0] for block in blocks]
+        self.assertEqual(starts, ["rex", f"{off} claude", "rex", f"{off} claude-kit"])
         for block in blocks:
             with self.subTest(block=block):
                 self.assertEqual(len(block.splitlines()), 1)
@@ -303,7 +305,7 @@ class StartInAShellTest(unittest.TestCase):
     def test_the_coordinator_knows_what_an_old_python_looks_like(self):
         _, body = split(read("coordinator"))
         self.assertIn(
-            "Never pass the start command to `rex new` itself: a command started that way can find a `python3` older than 3.11, and then the project rules do not load and the guard refuses every Bash command. If a session still reports an old `python3`, end it with `rex kill LABEL` and start it again with your version manager's launcher before `claude-kit`, for example `mise exec -- claude-kit <kit> ...`, and a new `<name>`.",
+            "Never pass the start command to `rex new` itself: a command started that way can find a `python3` older than 3.11, and then the project rules do not load and the guard refuses every Bash command. If a session still reports an old `python3`, end it with `rex kill LABEL` and start it again with your version manager's launcher before `claude-kit`, for example `env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- claude-kit <kit> ...`, and a new `<name>`.",
             section(body, "Driving sessions"),
         )
 
@@ -1311,6 +1313,22 @@ class ResumeDocsTest(unittest.TestCase):
             '"No conversation found with session ID"', "Start fresh, without `--resume`.",
             "`wf-start coderay --resume --here --kit addy`",
         )
+
+    def test_the_docs_say_that_a_role_stays_in_front(self):
+        self.assert_holds(
+            "docs/user-guide.md", "\n## Restart the coordinator\n",
+            "**In a pdlc session, the left arrow and `/bg` do nothing.** That's on purpose.",
+            "Type `/stop` in it to stop it. If Claude Code then shows a list of sessions, press Ctrl+C twice to leave it.",
+            "`wf-start coderay --resume --here`", "`wf-start --inbox --here`", "The advisor and the builders are the coordinator's to restart",
+        )
+        self.assert_holds(
+            "SPEC.md", "**Keeping a role in front.**", "`env CLAUDE_CODE_DISABLE_AGENT_VIEW=1`", "Claude Code 2.1.358", "`--settings '{\"agent\": \"...\"}'`",
+            "Not covered", "A role started by hand without the variable, or before this change", "`/fork` typed in the inbox", "pdlc supports 2.1.295 and later",
+        )
+        rows = (ROOT / "docs" / "reference.md").read_text().splitlines()
+        for name in ("bin/wf-start", "bin/wf-session", "hooks/inbox_guard.py", "agents/coordinator.md"):
+            with self.subTest(row=name):
+                self.assertIn("CLAUDE_CODE_DISABLE_AGENT_VIEW=1`", next(row for row in rows if row.startswith(f"| `{name}`")))
 
     def test_the_setup_guide_names_it_where_sessions_are_restarted(self):
         self.assert_holds("docs/setup.md", "\n## Upgrades\n", "`wf-start <prefix> --resume --here`", "`wf-start <prefix> --expert --resume --here`", "If you started it with a `--kit`, give it again.")
