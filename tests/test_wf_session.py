@@ -9,6 +9,7 @@ so on macOS the script runs under the system bash 3.2.
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -696,6 +697,12 @@ STARTS_CLAUDE = (
     "claude\t--agent\tpdlc:advisor",
     "claude --agent pdlc:advisor ''",
     "claude -n acme#1 --agent pdlc:advisor",
+    "mise exec -- claude --agent pdlc:advisor 'a=b'",
+    # As pdlc starts a role: with agent view turned off, so that it cannot move to the background.
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent pdlc:coordinator",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- claude-kit addy --agent pdlc:builder",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 asdf exec claude-kit addy --agent pdlc:builder",
 )
 DOES_NOT_START_CLAUDE = (
     "Restart the builder with claude-kit addy --agent pdlc:builder",
@@ -727,6 +734,50 @@ DOES_NOT_START_CLAUDE = (
     "claude --agent x&rm y",
     "claude --agent x|sh",
     "mise exec -- claude --agent x; rm y",
+    # Any other variable or value: PATH decides which claude runs, and others can load code into it.
+    "PATH=/tmp claude-kit addy --agent x",
+    "PATH=/tmp exec claude-kit addy --agent x",
+    "PATH=/tmp x -- claude --agent x",
+    "CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env claude --agent x",
+    "env PATH=/tmp claude --agent x",
+    "env -i CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "/tmp/env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=0 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW= claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=11 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1;ls claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x; ls",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1$(ls) claude --agent x",
+    "env MY_CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp exec claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 PATH=/tmp x -- claude --agent x",
+    "env PATH=/tmp CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env PATH=/tmp claude --agent x CLAUDE_CODE_DISABLE_AGENT_VIEW=1",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 npm test",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- npm test",
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- PATH=/tmp claude --agent x",
+    "mise exec -- env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent x",
+    *(
+        front + text
+        for front in ("", "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 ")
+        for text in (
+            # A value that ends in /claude does not make the variable the program.
+            "CLAUDE_BIN=/opt/bin/claude claude-kit addy --agent x",
+            "PATH=/tmp/claude claude --agent x",
+            "PATH=/tmp/claude rm --agent x",
+            "PATH=/tmp/claude exec claude --agent x",
+            "FOO=1 claude --agent x",
+            "FOO=1 exec claude --agent x",
+            "mise exec -- CLAUDE_BIN=/b/claude claude-kit a --agent x",
+            "mise exec CLAUDE_BIN=/b/claude claude-kit a --agent x",
+        )
+    ),
 )
 
 
@@ -752,6 +803,30 @@ class ShellInFrontTest(WfSessionTest):
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
                         self.assertEqual(self.typed(), [text, "\r"])
                         self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+
+    def test_the_start_commands_in_the_docs_are_typed(self):
+        # The coordinator types what these files say, so the rule here must take each of them.
+        found = {}
+        for name in ("agents/coordinator.md", "docs/setup.md"):
+            text = (REPO / name).read_text(encoding="utf-8")
+            code = re.findall(r"(?ms)^```sh\n(.*?)\n```$", text) + re.findall(r"`([^`\n]+)`", text)
+            for command in code:
+                command = re.sub(r'^wf-session send \S+ "(.*)"$', r"\1", command)
+                # One that ends in ... shows only what goes in front.
+                if re.search(r"\bclaude(-kit <kit>)? (--agent pdlc:|\.\.\.$)", command):
+                    found.setdefault(name, []).append(command.replace("...", "--agent pdlc:builder"))
+        self.assertEqual({name: len(commands) for name, commands in found.items()}, {"agents/coordinator.md": 3, "docs/setup.md": 3})
+        for name, commands in found.items():
+            for command in commands:
+                off = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 "
+                self.assertTrue(command.startswith(off), command)
+                # A coordinator that runs older agent text types it without the variable.
+                for text in (command, command.removeprefix(off)):
+                    with self.subTest(file=name, text=text):
+                        self.log.unlink(missing_ok=True)
+                        result = self.run_session("send", "build", text)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(self.typed(), [text, "\r"])
 
     def test_a_start_command_may_end_with_a_new_line(self):
         self.assertEqual(self.run_session("send", "build", "claude --agent pdlc:advisor\n").returncode, 0)
@@ -812,7 +887,7 @@ class ShellInFrontTest(WfSessionTest):
 
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
-        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. -b skips this check.", text)
+        self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 may stand in front of all that, as in every command that starts a role, and no other variable may. -b skips this check.", text)
 
 
 class StateTest(WfSessionTest):

@@ -182,7 +182,7 @@ rex new <prefix>-coordinator -c <product repo>
 In the shell that opened:
 
 ```sh
-claude --agent pdlc:coordinator --effort high -n <prefix>-coordinator
+env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent pdlc:coordinator --effort high -n <prefix>-coordinator
 ```
 
 For the advisor:
@@ -194,14 +194,16 @@ rex new <prefix>-advisor -c <product repo>
 In the shell that opened:
 
 ```sh
-claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
+env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit <kit> --agent pdlc:advisor --effort high -n <prefix>-advisor
 ```
+
+`env CLAUDE_CODE_DISABLE_AGENT_VIEW=1` is on each command so that the session cannot be moved to the background. One press of the left arrow does that otherwise, and the role then loses its limits and its instructions. Your other sessions are not affected.
 
 `--effort high` is on each command because Claude Code ignores an agent's own `effort` setting when the agent is the main session (seen with Claude Code 2.1.347). If the coordinator starts under a kit, use `claude-kit <kit>` in place of `claude` there too. If your shell's startup files set `CLAUDE_CONFIG_DIR`, the coordinator's plain `claude` starts under that config. The coordinator starts each builder itself, one per task, in a worktree of its own ([`agents/coordinator.md`](../agents/coordinator.md), "Driving sessions").
 
 To restart a role, quit Claude with `/exit` and run its command again in the same shell. For a coordinator started with `wf-start`, that command is `wf-start <prefix> --here`, or `wf-start <prefix> --resume --here` to keep its conversation. If you gave it a `--kit`, give it again.
 
-`python3 --version` in that shell must print 3.11 or later, or the project rules do not load and the guard refuses every Bash call. Do not pass the start command to `rex new` itself. A command started that way can find an older Python, because a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. If the shell finds an older version too, put the version manager's own launcher in front of the command, for example `mise exec -- claude-kit <kit> ...`.
+`python3 --version` in that shell must print 3.11 or later, or the project rules do not load and the guard refuses every Bash call. Do not pass the start command to `rex new` itself. A command started that way can find an older Python, because a system folder comes before your version manager's in PATH. This happens with mise when the Rex server was started from a shell where mise was already active. If the shell finds an older version too, put the version manager's own launcher in front of `claude-kit` or `claude`, for example `env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- claude-kit <kit> ...`.
 
 ## 7. Run the first task
 

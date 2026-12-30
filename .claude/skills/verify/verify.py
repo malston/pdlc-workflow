@@ -39,6 +39,7 @@ FAILED, INCOMPLETE, INTERRUPTED = 1, 2, 130  # exit codes
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 CONVERSATION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"  # a made-up session id
+AGENT_VIEW_OFF = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1"  # in front of every command that starts a role
 RULE = "Ask Sam before you change the ACME logo."
 WAITING = "Sam: pick the launch date"
 NAME = "zorblax"  # stands in for a name that must not be published
@@ -558,7 +559,7 @@ def check_wf_start(box):
     box.fill_in_profile()
     write(box.home / ".claude/kits/kits.conf", "main  ~/.claude\n")
     write(box.registry.with_name("inbox.toml"), f'kit = "main"\ntasks = "{box.home}/tasks"\n')
-    run = "Runs:   claude-kit main --agent pdlc:"
+    run = f"Runs:   {AGENT_VIEW_OFF} claude-kit main --agent pdlc:"
     where = "Where:  a new Rex session, acme-{}\nFolder: " + f"{box.project}\n{run}"
     box.run("wf-start", "acme", "--dry-run",
             prints=where.format("coordinator") + "coordinator --effort high -n acme-coordinator 'Run your restart procedure.'\n")
@@ -571,21 +572,30 @@ def check_wf_start(box):
     box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main."])
     box.run("wf-start", "--inbox", "--resume", "--dry-run", code=1, has=["--inbox takes no --resume"])
     none = "no saved conversation was found for the {} of acme under the kit main"
-    pick = f"cd {box.project} && claude-kit main --resume --agent pdlc:"
+    pick = f"cd {box.project} && {AGENT_VIEW_OFF} claude-kit main --resume --agent pdlc:"
     box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator"), "\n  wf-start acme\n", f"{pick}coordinator "])
     data = box.home / ".claude/plugins/data/pdlc-pdlc-local"
     log_conversation(box, data, "acme-coordinator")
     box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator")])  # it has no transcript yet
     write(box.root / "conversation.jsonl", "{}\n")
-    # This also asks the real claude which sessions run in the temp home folder.
-    box.run("wf-start", "acme", "--resume", "--dry-run", has=[
-        f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
-        f"Runs:   claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
-        "-n acme-coordinator 'Run your restart procedure.'\n",
-    ])
+    # This also asks the real claude which sessions run in the temp home folder. Once from a shell that
+    # has the variable, as a role's own shell commands do: claude refuses to answer there.
+    box.run("claude", "agents", "--json", code=1, has=["CLAUDE_CODE_DISABLE_AGENT_VIEW"], CLAUDE_CODE_DISABLE_AGENT_VIEW="1")
+    for shell in ({}, {"CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}):
+        box.run("wf-start", "acme", "--resume", "--dry-run", **shell, has=[
+            f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
+            f"Runs:   {AGENT_VIEW_OFF} claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
+            "-n acme-coordinator 'Run your restart procedure.'\n",
+        ])
     box.run("wf-start", "acme", "--expert", "--resume", "--dry-run", code=1, has=[none.format("expert"), '\n  wf-start acme --expert "SUBJECT"\n'])
-    box.run("wf-start", "acme", "--resume", "--dry-run", code=1, CLAUDE_CODE_DISABLE_AGENT_VIEW="1",
-            has=["cannot tell whether the conversation of acme-coordinator", "`claude agents --json` failed"])
+    settings = box.settings.read_text(encoding="utf-8") if box.settings.exists() else None
+    write(box.settings, json.dumps({**json.loads("{}" if settings is None else settings), "disableAgentView": True}))
+    box.run("wf-start", "acme", "--resume", "--dry-run", code=1,
+            has=["cannot tell whether the conversation of acme-coordinator", "`claude agents --json` failed", "disableAgentView"])
+    if settings is None:
+        box.settings.unlink()
+    else:
+        write(box.settings, settings)
     box.run("rex", "session", "rename", "acme-spare", "acme-coordinator")
     box.run("wf-start", "acme", "--dry-run",
             prints="acme-coordinator is already open. If Claude has quit there, run `wf-start acme --here` in it.\n")
@@ -606,6 +616,12 @@ def check_wf_session(box):
     box.run("wf-session", "state", "nosuch", code=1, has=["wf-session: no Rex session labelled nosuch"])
     box.run("wf-session", "send", "acme-shell", text, code=1, has=["a shell is in front in acme-shell", "nothing was typed"])
     box.run("wf-session", "tail", "acme-shell", lacks=[text])
+    # The command that starts a role goes in. There is no claude at this path, so the shell finds none to start.
+    role = f"{AGENT_VIEW_OFF} none/claude --agent pdlc:builder"
+    box.run("wf-session", "send", "acme-shell", role.replace("env ", "env PATH=/tmp "), code=1, has=["nothing was typed"])
+    box.run("wf-session", "tail", "acme-shell", lacks=["none/claude"])
+    box.run("wf-session", "send", "acme-shell", role, prints="")
+    box.run("wf-session", "tail", "acme-shell", has=["env: none/claude: No such file or directory"], within=WAIT_LIMIT)
 
 
 def check_wf_inbox(box):
