@@ -54,11 +54,14 @@ with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude-kit", os.getcwd(), *sys.argv[1:]]) + "\\n")
 """
 
-# Logs the config folder it was given, and prints the sessions that are running.
+# Logs the config folder it was given, and prints the sessions that are running. With agent view
+# turned off, the real one refuses `agents --json` and `stop` like this (seen in 2.1.358).
 FAKE_CLAUDE = f"""#!{sys.executable}
 import json, os, sys
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(["claude", os.environ.get("CLAUDE_CONFIG_DIR"), *sys.argv[1:]]) + "\\n")
+if os.environ.get("CLAUDE_CODE_DISABLE_AGENT_VIEW") == "1":
+    sys.exit(f"'{{sys.argv[1]}}' is disabled by CLAUDE_CODE_DISABLE_AGENT_VIEW.")
 print(os.environ.get("FAKE_AGENTS", "[]"))
 sys.exit(os.environ.get("FAKE_AGENTS_FAIL") or int(os.environ.get("FAKE_AGENTS_EXIT", 0)))
 """
@@ -1550,6 +1553,35 @@ class ResumeTest(WfStartBase):
         self.assert_refused(silent, f"failed for the config folder {self.tmp}/.claude-addy: exit 3\n")
         (self.bin / "claude").unlink()
         self.assert_refused(self.start("coderay", "--resume"), "cannot tell whether", "`claude agents --json`")
+
+    def test_works_from_a_shell_that_has_agent_view_turned_off(self):
+        # The shell commands of a role have the variable, and pass it on.
+        self.record(ONE)
+        off = {"CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}
+        self.assert_resumes(ONE, "coderay", **off)
+        self.log.unlink()
+        self.assert_ok(self.start("coderay", "--resume", "--here", in_rex=True, **off))
+        self.assertEqual(self.calls("claude-kit")[0][2:], self.resumed(ONE)[1:])
+        running = json.dumps([{"sessionId": ONE, "name": "coderay-coordinator"}])
+        self.log.unlink()
+        self.assert_refused(self.start("coderay", "--resume", FAKE_AGENTS=running, **off), "is still open")
+        disabled = self.start("coderay", "--resume", FAKE_AGENTS_FAIL="disabled by the 'disableAgentView' setting", **off)
+        self.assert_refused(disabled, "cannot tell whether", "disabled by the 'disableAgentView' setting")
+
+    def test_the_command_that_stops_it_works_in_such_a_shell_too(self):
+        self.record(ONE)
+        self.record(TWO, kit=".claude")
+        off = {"CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}
+        for session, kit, config in ((ONE, "addy", f"{self.tmp}/.claude-addy"), (TWO, "main", None)):
+            with self.subTest(kit=kit):
+                running = json.dumps([{"sessionId": session, "name": "coderay-coordinator", "kind": "background", "id": "7c5dcf5d"}])
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", "--resume", "--kit", kit, FAKE_AGENTS=running, **off)
+                self.assert_refused(result, "in the background")
+                (command,) = [part for part in result.stderr.split("`")[1::2] if " stop " in part]
+                self.log.unlink()
+                subprocess.run(["/bin/sh", "-c", command], check=True, capture_output=True, env={**self.env, **off}, timeout=60)
+                self.assertEqual(self.calls("claude"), [["claude", config, "stop", "7c5dcf5d"]])
 
     def test_asks_claude_code_the_way_claude_kit_would_run_it(self):
         self.record(ONE)

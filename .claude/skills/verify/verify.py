@@ -578,15 +578,24 @@ def check_wf_start(box):
     log_conversation(box, data, "acme-coordinator")
     box.run("wf-start", "acme", "--resume", "--dry-run", code=1, has=[none.format("coordinator")])  # it has no transcript yet
     write(box.root / "conversation.jsonl", "{}\n")
-    # This also asks the real claude which sessions run in the temp home folder.
-    box.run("wf-start", "acme", "--resume", "--dry-run", has=[
-        f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
-        f"Runs:   {AGENT_VIEW_OFF} claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
-        "-n acme-coordinator 'Run your restart procedure.'\n",
-    ])
+    # This also asks the real claude which sessions run in the temp home folder. Once from a shell that
+    # has the variable, as a role's own shell commands do: claude refuses to answer there.
+    box.run("claude", "agents", "--json", code=1, has=["CLAUDE_CODE_DISABLE_AGENT_VIEW"], CLAUDE_CODE_DISABLE_AGENT_VIEW="1")
+    for shell in ({}, {"CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}):
+        box.run("wf-start", "acme", "--resume", "--dry-run", **shell, has=[
+            f"Takes:  the conversation of acme-coordinator logged in {box.project} on ",
+            f"Runs:   {AGENT_VIEW_OFF} claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
+            "-n acme-coordinator 'Run your restart procedure.'\n",
+        ])
     box.run("wf-start", "acme", "--expert", "--resume", "--dry-run", code=1, has=[none.format("expert"), '\n  wf-start acme --expert "SUBJECT"\n'])
-    box.run("wf-start", "acme", "--resume", "--dry-run", code=1, CLAUDE_CODE_DISABLE_AGENT_VIEW="1",
-            has=["cannot tell whether the conversation of acme-coordinator", "`claude agents --json` failed"])
+    settings = box.settings.read_text(encoding="utf-8") if box.settings.exists() else None
+    write(box.settings, json.dumps({**json.loads("{}" if settings is None else settings), "disableAgentView": True}))
+    box.run("wf-start", "acme", "--resume", "--dry-run", code=1,
+            has=["cannot tell whether the conversation of acme-coordinator", "`claude agents --json` failed", "disableAgentView"])
+    if settings is None:
+        box.settings.unlink()
+    else:
+        write(box.settings, settings)
     box.run("rex", "session", "rename", "acme-spare", "acme-coordinator")
     box.run("wf-start", "acme", "--dry-run",
             prints="acme-coordinator is already open. If Claude has quit there, run `wf-start acme --here` in it.\n")

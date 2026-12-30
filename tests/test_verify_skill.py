@@ -72,10 +72,12 @@ elif args[:2] == ["client", "ls"]:
 state.write_text(json.dumps(now))
 """
 FAKE_KIT = "#!/bin/sh\n[ \"$*\" = kits ] && printf 'main\\t%s/.claude\\n' \"$HOME\"\n"
-# Logs its arguments beside itself, and lists no running session, or fails with agent view turned off.
+# Logs its arguments beside itself, and lists no running session, or fails with agent view turned off,
+# by the variable or the setting, in the words of the real one.
 FAKE_CLAUDE = """#!/bin/sh
 echo "$*" >> "$(dirname "$(readlink "$0")")/claude.log"
-[ -z "$CLAUDE_CODE_DISABLE_AGENT_VIEW" ] || { echo disabled; exit 1; }
+[ "$CLAUDE_CODE_DISABLE_AGENT_VIEW" != 1 ] || { echo "disabled by CLAUDE_CODE_DISABLE_AGENT_VIEW"; exit 1; }
+! grep -qs '"disableAgentView": true' "$HOME/.claude/settings.json" || { echo "disabled by the 'disableAgentView' setting"; exit 1; }
 echo "[]"
 """
 # Interrupts the runner at the moment it starts its first program, before it can note which one it is.
@@ -444,6 +446,16 @@ class RexTest(VerifyTest):
         repo = self.copy_repo()
         self.break_part(repo, "hooks/print_rules.py", '"session_title": call', '"title": call')
         self.assertRegex(self.verify(repo=repo, code=SOME_PARTS).stdout, r"(?m)^FAILED: print_rules.py$")
+
+    def test_a_wf_start_that_leaves_agent_view_on_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "bin/wf-start", "command = [*AGENT_VIEW_OFF, ", "command = [")
+        self.assertRegex(self.verify(repo=repo, code=REX_PARTS).stdout, r"(?m)^FAILED: wf-start$")
+
+    def test_a_wf_start_that_cannot_resume_in_a_roles_shell_fails(self):
+        repo = self.copy_repo()
+        self.break_part(repo, "bin/wf-start", '("CLAUDE_CONFIG_DIR", NO_AGENT_VIEW)', '("CLAUDE_CONFIG_DIR",)')
+        self.assertRegex(self.verify(repo=repo, code=REX_PARTS).stdout, r"(?m)^FAILED: wf-start$")
 
     def test_a_wf_start_that_ignores_dry_run_gets_no_session(self):
         repo = self.copy_repo()

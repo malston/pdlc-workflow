@@ -39,7 +39,8 @@ NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
 # Moved to the background, a role would lose its agent: its limits at once, its instructions after a /clear.
-AGENT_VIEW_OFF = ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]
+NO_AGENT_VIEW = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
+AGENT_VIEW_OFF = ["env", f"{NO_AGENT_VIEW}=1"]
 ROLE_LABEL = re.compile(r"-(coordinator|advisor|expert)$|-build-task-")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -347,11 +348,13 @@ def check_closed(conversation, config, labels):
     Refuse too when the role runs in another one, since this may be an older copy of that.
     """
     # As claude-kit runs it, so that both look in one place.
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-    set_folder = ["-u", "CLAUDE_CONFIG_DIR"]
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", NO_AGENT_VIEW)}
+    set_env = ["-u", "CLAUDE_CONFIG_DIR"]
     if Path(config) != Path.home() / ".claude":
         env["CLAUDE_CONFIG_DIR"] = config
-        set_folder = [f"CLAUDE_CONFIG_DIR={config}"]
+        set_env = [f"CLAUDE_CONFIG_DIR={config}"]
+    if NO_AGENT_VIEW in os.environ:  # as in a role's own shell commands, where `claude agents` and `claude stop` refuse to run
+        set_env = ["-u", NO_AGENT_VIEW, *set_env]
     program = os.environ.get("CLAUDE_BIN") or "claude"
     command = [program, "agents", "--json"]
     try:
@@ -373,7 +376,7 @@ def check_closed(conversation, config, labels):
         close = "Quit it there with `/exit` first."
         if session.get("kind") == "background":
             # There, /exit only detaches. Each config folder has background sessions of its own.
-            stop = shlex.join(["env", *set_folder, program, "stop", str(session.get("id"))])
+            stop = shlex.join(["env", *set_env, program, "stop", str(session.get("id"))])
             stop = f"`{stop}`, or with " if session.get("id") else ""
             close = f"It runs in the background. Stop it first, with {stop}`/stop` inside it. Its conversation is kept."
         found = conversation if same else f"another conversation of {labels[0]}"

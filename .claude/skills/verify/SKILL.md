@@ -64,7 +64,7 @@ Each part gets a good case, and a refusal or failure where it has one.
 | `wf-stage` | Builds a folder with exactly the files in the manifest, and refuses to do it twice |
 | `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |
 | `wf-names` | A clean file, a file with a name, no key, and the wrong key. The first two use a copy with a made-up list |
-| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, and cannot tell whether it is open |
+| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, works from a shell that has `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, and cannot tell whether it is open. The commands it shows turn agent view off |
 | `wf-session` | Sends a message, reads the screen, waits for a done file, refuses to type a message into a shell. Types the command that starts a role there, and refuses it with another variable |
 | `wf-inbox` | Reports an issue from a real task list and a waiting item from a handoff, and says what it could not read |
 
