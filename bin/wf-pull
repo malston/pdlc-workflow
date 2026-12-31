@@ -131,6 +131,10 @@ class Machine:
         self.name = host or "this machine"
         self.home = self.run('cd "$HOME" && pwd -P').strip()
 
+    def real(self, path):
+        """The path with no link in it, if it is on this machine."""
+        return path if self.host else os.path.realpath(path)
+
     def run(self, script, *args, stdin=""):
         command = ["sh", "-c", script, "sh", *map(str, args)]
         if self.host:
@@ -182,12 +186,17 @@ class Pull:
         self.partials = []  # what was copied and is not in place yet
         self.names = {}  # for each folder there, the names in it that are not copied
 
-    def local(self, path):
-        """Where a path of the other machine belongs on this one."""
+    def written(self, path):
+        """Where a path of the other machine belongs on this one, as the corrected files name it."""
         if not is_in(path, self.there.home) or path == self.there.home or ".." in Path(path).parts:
             raise PullError(f"{path} on {self.there.name} is outside the home folder there, so it has no place here.")
         check_plain(path)
         return Path(self.here.home, Path(path).relative_to(self.there.home))
+
+    def local(self, path):
+        """The same place, with no link above it. Git and Claude Code name a folder this way."""
+        place = self.written(path)
+        return Path(os.path.realpath(place.parent), place.name)
 
     def correct(self, text):
         """The text with the other machine's home folder replaced by this one's."""
@@ -324,7 +333,7 @@ class Pull:
                 f"{session.get('name') or 'a session with no name'}, in {session.get('cwd')}"
                 for session in running
                 if str(session.get("name") or "").startswith(f"{name}-")
-                or any(is_in(str(session.get("cwd") or "/"), folder) for folder in folders)
+                or any(is_in(machine.real(str(session.get("cwd") or "/")), folder) for folder in folders)
             ))
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was copied: {exc}") from exc
@@ -386,7 +395,7 @@ class Pull:
                 missing = self.there.run(MISSING_OBJECTS, there, stdin="\n".join(objects) + "\n").splitlines()
                 found += [objects[number] for number in missing]
             trees = self.git_here(repo, "worktree", "list", "--porcelain").splitlines()
-            trees = [Path(line.removeprefix("worktree ")) for line in trees if line.startswith("worktree ")]
+            trees = [Path(self.here.real(line.removeprefix("worktree "))) for line in trees if line.startswith("worktree ")]
             found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in repos]
         return found
 
@@ -472,19 +481,22 @@ class Pull:
         if replace_all(old, pairs) != old:
             path.write_bytes(replace_all(old, pairs).encode("utf-8", "surrogateescape"))
 
-    def swap(self, partials, every):
+    def swap(self, folders, every):
         """Put the copies in place and keep what was there, or leave everything as it was."""
-        done, kept = [], []
+        done, kept, pairs = [], [], []
+        partials = [(self.partial(self.local(folder)), self.local(folder)) for folder in folders]
         try:
-            for _, place in partials:
+            for folder, (_, place) in zip(folders, partials):
                 if place.exists():
                     aside = self.free_name(place)
+                    # Git writes the real path, and an earlier pull wrote the one through a link above it.
+                    pairs += {place: aside, self.written(folder): self.written(folder).with_name(aside.name)}.items()
                     done.append((place, aside))
                     place.rename(aside)
                     kept.append((place, aside))
             # A kept worktree must go on with its kept repo, not with the new one.
             for place, aside in kept:
-                self.correct_links(aside, kept, place, every)
+                self.correct_links(aside, pairs, place, every)
             for partial, place in partials:
                 done.append((partial, place))
                 partial.rename(place)
@@ -497,7 +509,7 @@ class Pull:
                 if new.exists() and not old.exists():
                     new.rename(old)
             for place, _ in kept:
-                self.correct_links(place, [(aside, old) for old, aside in kept], place, every)
+                self.correct_links(place, [(new, old) for old, new in pairs], place, every)
             if isinstance(exc, (PullError, OSError)):
                 raise PullError(f"the folders were put back as they were, since this went wrong: {exc}") from exc
             raise
@@ -507,7 +519,7 @@ class Pull:
     def copy_profile(self, project):
         """Copy the profile beside its place, correct it and check it."""
         place = self.local(project.profile)
-        partial = place.with_name(place.name + PARTIAL)
+        partial = self.partial(place)
         self.copy(project.profile, partial)
         for name in CORRECTED:
             if (partial / name).is_symlink():
@@ -546,6 +558,10 @@ class Pull:
                 os.replace(path, dest)
         shutil.rmtree(partial)
 
+    def partial(self, place):
+        """Where a copy waits until it goes in its place."""
+        return place.with_name(place.name + PARTIAL)
+
     def free_name(self, place):
         """<name>.before-pull, or the first number of it that is free."""
         number, name = 1, f"{place.name}.before-pull"
@@ -579,7 +595,7 @@ class Pull:
         conversation, source, _, _ = found
         folder = config / "projects" / re.sub("[^A-Za-z0-9]", "-", str(self.local(project.repo)))
         place = folder / f"{conversation.session}.jsonl"
-        partial = place.with_name(place.name + PARTIAL)
+        partial = self.partial(place)
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         check_plain(source)
         self.partials.append(partial)
@@ -643,21 +659,19 @@ class Pull:
             return True
 
         profile, protects = self.copy_profile(project)
-        partials, secrets = [], []
+        secrets = []
         for folder in folders:
             place = self.local(folder)
             say(f"Copying {place}")
-            partial = place.with_name(place.name + PARTIAL)
-            files = self.copy(folder, partial)
+            files = self.copy(folder, self.partial(place))
             secrets += [f"{place.name}/{name[2:]}" for name in files if re.fullmatch(r"\.env(\.(?!example|sample|template).*)?", Path(name).name)]
-            partials.append((partial, place))
-        for partial, place in partials:
-            self.correct_links(partial, self.homes, place, every)
+        for place in map(self.local, folders):
+            self.correct_links(self.partial(place), self.homes, place, every)
         transcript = self.fetch_conversation(project, config, conversation) if conversation else None
         # The copy can take minutes, so look again just before anything here changes.
         self.check_closed(project, config, every, schedules)
         self.check_here(folders, every)
-        self.swap(partials, every)
+        self.swap(folders, every)
         if conversation:
             self.place_conversation(conversation, config, *transcript)
         self.place_profile(profile, self.local(project.profile))

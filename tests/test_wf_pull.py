@@ -398,6 +398,39 @@ class WfPullTest(unittest.TestCase):
         self.assertEqual(self.git(kept, "log", "-1", "--format=%s", "logo"), "In the kept one")
         self.assertEqual(self.git(self.new, "log", "-1", "--format=%s", "logo"), "Logo")
 
+    # A folder above the project is a link here
+
+    def link_code_here(self):
+        (self.here / "disk").mkdir()
+        (self.here / "code").symlink_to(self.here / "disk")
+
+    def test_finds_a_session_here_by_its_real_folder_and_through_a_link(self):
+        self.link_code_here()
+        for folder in ("disk", "code"):
+            with self.subTest(folder):
+                self.open_session(self.here, "evals-build", self.here / folder / "acme/src")
+                self.assert_refused(self.pull(), "open on this machine", "evals-build")
+
+    def assert_kept_worktree_has_its_kept_repo(self):
+        kept, kept_build = self.here / "disk/acme.before-pull", self.here / "disk/acme-build-logo.before-pull"
+        self.git(kept_build, "commit", "-q", "--allow-empty", "-m", "In the kept one")
+        self.assertEqual(self.git(kept, "log", "-1", "--format=%s", "logo"), "In the kept one")
+        self.assertEqual(self.git(self.here / "disk/acme", "log", "-1", "--format=%s", "logo"), "Logo")
+
+    def test_a_worktree_of_an_earlier_pull_keeps_its_repo_when_code_is_a_link(self):
+        self.link_code_here()
+        for _ in range(2):
+            self.assert_moved(self.pull())
+        self.assert_kept_worktree_has_its_kept_repo()
+
+    def test_a_worktree_that_git_made_here_keeps_its_repo_when_code_is_a_link(self):
+        self.link_code_here()
+        self.clone_here()
+        self.git(self.new, "worktree", "add", "-q", str(self.new_build), "logo")
+        self.assertIn("/disk/", (self.new_build / ".git").read_text())
+        self.assert_moved(self.pull())
+        self.assert_kept_worktree_has_its_kept_repo()
+
     def test_puts_everything_back_when_git_does_not_work_in_the_copy(self):
         self.assert_moved(self.pull())
         far = self.tmp / "far"
