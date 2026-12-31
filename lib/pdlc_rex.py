@@ -40,9 +40,10 @@ def at_prompt(process):
         pid = process["foreground"]["pid"]
     except (KeyError, TypeError):
         return None
-    if type(pid) is not int:
+    name = program_in_front(process)
+    if type(pid) is not int or not name:
         return None
-    if (program_in_front(process) or "").lstrip("-") not in SHELLS:
+    if name.lstrip("-") not in SHELLS:
         return False
     try:
         found = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -56,19 +57,20 @@ def at_prompt(process):
 
 
 def wait_for_prompt(read_process, seconds):
-    """Wait until the shell in front is at its prompt. False if it is not by then, None if Rex cannot say.
+    """Wait until the shell in front is at its prompt. False if it is not by then, None if Rex could not say even once.
 
     read_process returns what `rex block call ... process` prints, read as JSON, or None if it failed.
     """
     end = time.monotonic() + seconds
     ready = 0
+    result = None
     while True:
         now = at_prompt(read_process())
-        if now is None:
-            return None
+        if now is not None:
+            result = False
         ready = ready + 1 if now else 0
         if ready == 2:  # a startup file can turn both off for a moment too
             return True
         if time.monotonic() >= end:
-            return False
+            return result
         time.sleep(0.3)

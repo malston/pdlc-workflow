@@ -435,14 +435,17 @@ def wait_for_prompt(session, block, show, again):
             return None
 
     seconds = float(os.environ.get("PDLC_PROMPT_SECONDS", PROMPT_SECONDS))
-    if pdlc_rex.wait_for_prompt(process, seconds / 12) is not False:
+    before = pdlc_rex.wait_for_prompt(process, seconds / 12)
+    if before:
         return
     screen = [line.rstrip() for line in rex("capture", *at).splitlines() if line.strip()]
-    print("The shell is not at its prompt yet. If it asks something, answer it there, and wf-start goes on. Its screen ends with:")
+    print("wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on. Its screen ends with:")
     print("".join(f"  {line}\n" for line in screen[-3:]), end="", flush=True)
     show()
-    if pdlc_rex.wait_for_prompt(process, seconds * 11 / 12) is False:
-        raise StartError(f"the shell did not get to its prompt, so nothing was typed. Once it is there, run this in it:\n  {shlex.join(again)}")
+    after = pdlc_rex.wait_for_prompt(process, seconds * 11 / 12)
+    # Typed blind only when Rex could not say even once, before or after.
+    if after is False or (after is None and before is False):
+        raise StartError(f"wf-start did not see the shell at its prompt, so nothing was typed. Once it is there, run this in it:\n  {shlex.join(again)}")
 
 
 def check_typed(option, text):

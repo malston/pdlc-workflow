@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -46,7 +47,12 @@ elif args[:2] == ["window", "new"]:
 elif args[0] == "split":
     print(json.dumps({{"anchor_id": "block:mine", "block_ids": ["block:split"]}}))
 elif args[:2] == ["block", "call"]:
-    print(os.environ.get("FAKE_REX_PROCESS", "{{}}"))
+    calls = [json.loads(line)[1:] for line in Path(os.environ["FAKE_LOG"]).read_text().splitlines()]
+    reading = sum(call[:2] == ["block", "call"] for call in calls)
+    part = 2 if any(call[0] == "capture" for call in calls) else 1  # it reads the screen between the two
+    if os.environ.get("FAKE_REX_NO_READING") in (f"reading {{reading}}", f"part {{part}}"):
+        sys.exit("Error: request timed out")
+    print(os.environ["FAKE_REX_PROCESS"])
 elif args[0] == "capture":
     print("Last login: today\\n\\nSource it? ")
 """
@@ -101,6 +107,15 @@ AGENT_VIEW_OFF = ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]
 
 
 class WfStartBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # At its prompt, so that a start does not wait. A test about the wait opens its own.
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.ready_shell = ShellTerminal(folder.name)
+        cls.addClassCleanup(cls.ready_shell.close)
+        cls.ready_shell.read_until("ready> ")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -125,6 +140,7 @@ class WfStartBase(unittest.TestCase):
             "FAKE_REX_SESSIONS": str(self.sessions),
             "FAKE_REX_CLIENTS": str(self.clients),
             "FAKE_PS": json.dumps(PROCESSES),
+            "FAKE_REX_PROCESS": self.ready_shell.as_json(),
         }
         self.add_project("coderay")
 
@@ -241,6 +257,30 @@ class WfStartTest(WfStartBase):
                 self.assertIn("\n  wf-start coderay --here --kit main\n", result.stderr)
                 self.assertEqual(self.calls("rex", "send"), [])
                 self.assertEqual(len(self.calls("rex", "-C")), 0 if place else 1)  # a tab or pane beside this one shows already
+
+    def test_types_nothing_when_a_reading_fails_while_the_shell_asks(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        for failed in ("reading 1", "reading 2", "part 1", "part 2"):
+            with self.subTest(failed):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), FAKE_REX_NO_READING=failed, PDLC_PROMPT_SECONDS="1")
+                self.assertEqual(self.calls("rex", "send"), [])
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("nothing was typed", result.stderr)
+                self.assertGreaterEqual(len(self.calls("rex", "block", "call")), 3)
+
+    def test_types_in_the_end_when_rex_can_never_say(self):
+        for cannot_say in ({"FAKE_REX_FAIL": "block call"}, {"FAKE_REX_PROCESS": "{}"}, {"FAKE_REX_PROCESS": "not JSON"}):
+            with self.subTest(cannot_say):
+                self.log.unlink(missing_ok=True)
+                began = time.monotonic()
+                result = self.start("coderay", **cannot_say, PDLC_PROMPT_SECONDS="1")
+                self.assertGreaterEqual(time.monotonic() - began, 1)
+                self.assert_ok(result)
+                self.assert_typed("session:new", "block:new", self.command())
+                # The shell may well be at its prompt, so it must not say that it is not.
+                self.assertTrue(result.stdout.startswith("wf-start cannot tell yet that the shell is at its prompt, so it waits."), result.stdout)
 
     def test_the_command_to_go_on_with_keeps_what_was_asked(self):
         shell = self.open_shell(ASKS["bash"])
@@ -684,7 +724,7 @@ class WfStartTest(WfStartBase):
                 self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
     def test_a_failed_ps_is_not_a_failed_start(self):
-        result = self.start("coderay", FAKE_PS_FAIL="1")
+        result = self.start("coderay", FAKE_PS_FAIL="1", FAKE_REX_PROCESS="{}", PDLC_PROMPT_SECONDS="0.1")
         self.assert_ok(result)
         self.assertEqual(self.calls("rex", "-C"), [])
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
@@ -693,7 +733,7 @@ class WfStartTest(WfStartBase):
         # A PATH with no ps: only the fakes, and the git that finding a project needs.
         (self.bin / "ps").unlink()
         (self.bin / "git").symlink_to(shutil.which("git"))
-        result = self.start("coderay", PATH=str(self.bin))
+        result = self.start("coderay", PATH=str(self.bin), FAKE_REX_PROCESS="{}", PDLC_PROMPT_SECONDS="0.1")
         self.assert_ok(result)
         self.assertEqual(self.calls("rex", "-C"), [])
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)

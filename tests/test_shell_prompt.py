@@ -77,10 +77,41 @@ class WaitForPromptTest(unittest.TestCase):
         terminal.process["foreground"].update(name="claude", argv0="claude")
         self.assertIs(self.wait(terminal, 0.5), False)
 
-    def test_cannot_say_when_rex_does_not(self):
-        for process in (None, {}, {"foreground": None}, {"foreground": {"name": "zsh"}}, {"foreground": {"name": "zsh", "pid": "7"}}):
+    def readings(self, seconds, *names):
+        """What wait_for_prompt says after these readings, the last one again and again, how many it took, and how long."""
+        asking, ready = self.open("bash", ASKS["bash"]), self.open("bash")
+        asking.read_until("Source it? ")
+        self.assertIs(self.wait(ready, 20), True)
+        processes = {"not ready": asking.process, "ready": ready.process, "failed": None}
+        taken = []
+
+        def read_process():
+            taken.append(names[min(len(taken), len(names) - 1)])
+            return processes[taken[-1]]
+
+        began = time.monotonic()
+        found = pdlc_rex.wait_for_prompt(read_process, seconds)
+        return found, len(taken), time.monotonic() - began
+
+    def test_a_failed_reading_does_not_undo_that_the_shell_was_not_ready(self):
+        found, _, took = self.readings(1, "not ready", "not ready", "failed")
+        self.assertIs(found, False)
+        self.assertGreaterEqual(took, 1)
+
+    def test_the_wait_goes_on_after_a_failed_reading(self):
+        found, taken, _ = self.readings(20, "not ready", "not ready", "failed", "ready")
+        self.assertEqual((found, taken), (True, 5))
+
+    def test_a_failed_reading_starts_the_count_of_two_again(self):
+        found, taken, _ = self.readings(20, "ready", "failed", "ready", "ready", "not ready")
+        self.assertEqual((found, taken), (True, 4))
+
+    def test_cannot_say_only_when_no_reading_could(self):
+        for process in (None, {}, {"foreground": None}, {"foreground": {"name": "zsh"}}, {"foreground": {"name": "zsh", "pid": "7"}}, {"foreground": {"pid": 7}}):
             with self.subTest(process):
-                self.assertIsNone(pdlc_rex.wait_for_prompt(lambda: process, 20))
+                began = time.monotonic()
+                self.assertIsNone(pdlc_rex.wait_for_prompt(lambda: process, 0.2))
+                self.assertGreaterEqual(time.monotonic() - began, 0.2)
 
     def test_a_process_that_is_gone_is_not_at_a_prompt(self):
         gone = subprocess.Popen(["true"])

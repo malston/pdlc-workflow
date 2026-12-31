@@ -44,7 +44,8 @@ elif sys.argv[1:3] == ["block", "ls"]:
     sys.exit(int(os.environ.get("FAKE_REX_BLOCK_LS_EXIT", "0")))
 elif sys.argv[1:3] == ["block", "call"]:
     process = block_named().get("process") if "-s" in sys.argv and sys.argv[-1] == "process" else None
-    if process is None:
+    calls = [json.loads(line)[1:] for line in Path(os.environ["FAKE_REX_LOG"]).read_text().splitlines()]
+    if process is None or os.environ.get("FAKE_REX_NO_READING_AT") == str(sum(call[:2] == ["block", "call"] for call in calls)):
         print("Error: block target not found", file=sys.stderr)
         sys.exit(3)
     print(process if isinstance(process, str) else json.dumps(process))
@@ -126,6 +127,7 @@ class WfSessionTest(unittest.TestCase):
             "FAKE_REX_SCREENS": str(self.screens),
             "FAKE_REX_BLOCKS": str(self.blocks),
             "FAKE_REX_COUNT": str(self.tmp / "count"),
+            "PDLC_PROMPT_SECONDS": "0.01",  # these blocks have no shell to wait for; a test about the wait sets its own
         }
 
     def set_screens(self, *screens):
@@ -809,13 +811,28 @@ class ShellInFrontTest(WfSessionTest):
                         self.assertEqual(self.typed(), [text, "\r"])
                         self.assertEqual([call[1] for call in self.block_calls()], ["ls", "call"])
 
-    def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
+    def open_asking_shell(self):
         folder = self.tmp / "shell"
         folder.mkdir()
         shell = ShellTerminal(folder, startup=ASKS["bash"])
         self.addCleanup(shell.close)
         shell.read_until("Source it? ")
         self.set_blocks(block("only", shell.process["foreground"]))
+        return shell
+
+    def test_a_failed_reading_does_not_type_into_a_shell_that_asks(self):
+        self.open_asking_shell()
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        for reading in ("1", "2"):
+            with self.subTest(reading):
+                self.log.unlink(missing_ok=True)
+                self.env["FAKE_REX_NO_READING_AT"] = reading
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+                self.assertEqual((result.returncode, self.typed()), (1, []))
+                self.assertIn("not at its prompt, so nothing was typed", result.stderr)
+
+    def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
+        shell = self.open_asking_shell()
         start = "claude-kit addy --agent pdlc:builder"
         self.env["PDLC_PROMPT_SECONDS"] = "1"
         result = self.run_session("send", "advisor", start)
