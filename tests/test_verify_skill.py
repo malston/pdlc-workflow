@@ -71,7 +71,12 @@ elif args[:2] == ["client", "ls"]:
     print(json.dumps({{"clients": []}}))
 state.write_text(json.dumps(now))
 """
-FAKE_KIT = "#!/bin/sh\n[ \"$*\" = kits ] && printf 'main\\t%s/.claude\\n' \"$HOME\"\n"
+FAKE_KIT = """#!/bin/sh
+case "$*" in
+    kits) printf 'main\\t%s/.claude\\nother\\t%s/.claude-other\\n' "$HOME" "$HOME" ;;
+    move) echo "claude-kit: usage: claude-kit move <kit>" >&2; exit 2 ;;
+esac
+"""
 # Logs its arguments beside itself, and lists no running session, or fails with agent view turned off,
 # by the variable or the setting, in the words of the real one.
 FAKE_CLAUDE = """#!/bin/sh

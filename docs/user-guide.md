@@ -81,6 +81,8 @@ With `--resume`, `wf-start` first says which conversation it takes. If it finds 
 
 If you started the coordinator with `--kit`, add the same one again, such as `wf-start coderay --resume --here --kit addy`. Otherwise `wf-start` looks under the project's own kit, and finds no conversation or an older one.
 
+**Started it with the wrong kit?** When the right kit has no conversation, `wf-start` looks in your other kits. If it finds one there, it shows two commands. One goes on with it in the kit it's in. The other copies it to the right kit and goes on there. Quit the conversation with `/exit` first. The copy goes to the Claude account of the right kit, so check that this project's text may go there.
+
 If Claude Code answers "No conversation found with session ID", nothing had been said in that conversation yet, for example because you typed `/clear` and then `/exit`. Start fresh, without `--resume`.
 
 After a long break, Claude Code may ask "Resume this conversation?". Choose **Resume**. If it offers **Resume from summary** instead, you can take that too. It uses less of your Claude plan, but Claude then works from a summary of the conversation.
