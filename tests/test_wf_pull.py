@@ -1608,17 +1608,18 @@ other = os.environ""", 1))
                 self.assertEqual(self.snapshot(self.there), before)
 
     def test_text_that_a_shell_prints_there_does_not_make_it_the_same_computer(self):
-        """As a startup file can. wf-pull cannot read what comes after it, so it still stops."""
+        """As a startup file can, also an empty line. wf-pull cannot read what comes after it, so it says so in one line."""
         ssh = self.tmp / "tools/ssh"
         plain = ssh.read_text()
         before = self.snapshot(self.here)
-        for text in ("Welcome to other-mac", "# yes"):
+        for text in ("Welcome to other-mac", "# yes", "", " ", "yes\nyes"):
             for args in ((), ("acme", "--from", "other-mac", "--dry-run")):
                 with self.subTest(text, args=args):
                     ssh.write_text(plain.replace("other = os.environ", f"print({text!r}, flush=True)\nother = os.environ", 1))
                     result = self.pull(*args)
-                    self.assert_refused(result, "other-mac")
-                    self.assertNotIn("is this machine", result.stderr)
+                    self.assert_refused(result)
+                    self.assertRegex(result.stderr, r"\Awf-pull: other-mac prints text of its own .* Nothing was changed\. .*\n\Z")
+                    self.assertEqual(result.stdout, "")
                     self.assertEqual(self.snapshot(self.here), before)
 
     def test_a_signal_never_leaves_the_file_it_looked_for_behind(self):

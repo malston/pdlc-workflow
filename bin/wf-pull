@@ -334,11 +334,17 @@ class Pull:
     def check_two_machines(self):
         """Refuse to move a project onto itself. Two machines can have the same names, so this looks for a new file of ours there."""
         with tempfile.NamedTemporaryFile(prefix=".wf-pull-", dir=self.here.home) as mark:
-            same = self.there.run('[ ! -e "$HOME/$1" ] || echo yes', Path(mark.name).name)
+            answer = self.there.run('[ ! -e "$HOME/$1" ] || echo yes', Path(mark.name).name)
             self.stops.held = True  # so that a signal does not stop it from deleting the file
         self.stops.held = False
         self.stops.check()
-        if same == "yes\n":  # and nothing else: a startup file there can print something too
+        if answer not in ("", "yes\n"):
+            raise PullError(
+                f"{self.there.name} prints text of its own before the answer to a command, as a startup file such as ~/.zshenv or ~/.bashrc "
+                "can, so wf-pull cannot read the answers. Nothing was changed. Make it print nothing when no terminal is open, then run "
+                "wf-pull again."
+            )
+        if answer:
             raise PullError(
                 f"{self.there.name} is this machine: both have the same home folder. Nothing was changed. Run wf-pull on the machine "
                 "that the project moves to, and give --from the name of the one it is on now."
