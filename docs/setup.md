@@ -360,7 +360,7 @@ Go on with the project on the new machine only. `wf-pull` changes nothing on the
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 
-To see what it would do, add `--dry-run`.
+To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied.
 
 ## Upgrades
 

@@ -1129,7 +1129,10 @@ def main():
     )
     parser.add_argument("project", metavar="PROJECT", help="the project's name on the other machine")
     parser.add_argument("--from", dest="host", metavar="HOST", required=True, help="the other machine, as ssh knows it")
-    parser.add_argument("--dry-run", action="store_true", help="make every check, say what would be copied, and copy nothing")
+    parser.add_argument("--dry-run", action="store_true", help=(
+        "look for open sessions and for work that is only here, say what would be copied, and copy nothing. A real run checks more: the "
+        "files of the profile, the conversation, and what changed while it copied"
+    ))
     args = parser.parse_args()
     for name in [name for name in os.environ if name.startswith("GIT_") and not name.startswith("GIT_CONFIG")]:
         del os.environ[name]  # GIT_DIR and friends would make git describe some other repo
