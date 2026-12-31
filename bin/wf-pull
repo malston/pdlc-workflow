@@ -61,8 +61,9 @@ It copies, into the same place under your home folder here:
 It leaves out what tools make again, such as .venv and node_modules, but nothing
 inside a .git folder. Another repo inside the project, such as a saved run, is
 copied whole and not changed. A link that git tracks stays as it is, and is named if
-it points into the other home folder. It compares every file it copied, registers
-the project last, and runs wf-check.
+it points into the other home folder. It compares every file it copied, and stops if
+something there changed since it was copied. It registers the project last, and runs
+wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
 other machine does not have, wf-pull names it and stops. A kept folder may hold a
@@ -173,6 +174,7 @@ for folder do
 done | sort -u"""
 MISSING_OBJECTS = '[ -e "$1/.git" ] || exec cat; found=$(git -C "$1" cat-file --batch-check) || exit 1; printf "%s\\n" "$found" | sed -n "s/ missing$//p"'
 LOGS = 'for log in "$1"/plugins/data/pdlc-*/session-start.log; do [ -f "$log" ] && echo "log $log" && cat "$log" && echo; done; true'
+SUM = 'cksum <"$1"'
 TRANSCRIPT = 'for file in "$1"/projects/*/"$2.jsonl"; do [ -f "$file" ] && echo "$file"; done; true'
 
 
@@ -216,6 +218,11 @@ def say(text):
         print(text, flush=True)
     except OSError:  # the window was closed, and the folders must still be put in order
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def differing(theirs, ours):
+    """The names of the files that are not the same in two manifests."""
+    return sorted(name for name in theirs.keys() | ours.keys() if theirs.get(name) != ours.get(name))
 
 
 def content(path):
@@ -284,6 +291,7 @@ class Pull:
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
         self.partials = []  # what was copied and is not in place yet
+        self.copied = {}  # the manifest of each folder there, as it was copied
         self.rules = {}  # for each folder there, the names that are not copied, and the folders in it where they are
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
@@ -660,10 +668,36 @@ class Pull:
         rules += [*(f"--include=/{escaped(folder)}/***" for folder in whole), *(f"--exclude={name}" for name in names)]
         self.rsync("--delete", "--checksum", *rules, f"{self.there.host}:{source}/", f"{dest}/")
         theirs, ours = self.manifest(self.there, source, names, whole), self.manifest(self.here, dest, names, whole)
-        wrong = sorted(name for name in theirs.keys() | ours.keys() if theirs.get(name) != ours.get(name))
+        wrong = differing(theirs, ours)
         if wrong:
             raise PullError(f"{source} changed while it was copied, or the copy failed. Run wf-pull again. These differ:\n{some(wrong)}")
+        self.copied[source] = theirs
         return theirs
+
+    def check_same_there(self, project, config, conversation, transcript):
+        """Stop when something that was copied is not the same there any more. Git's status leaves out what git does not hold."""
+        for source, was in self.copied.items():
+            changed = differing(was, self.manifest(self.there, source, *self.rules.get(source, ((), ()))))
+            if changed:
+                raise PullError(
+                    f"{source} changed on {self.there.name} after it was copied, so nothing was put in place. Run wf-pull again. "
+                    f"These differ:\n{some(changed)}"
+                )
+        newest = self.find_conversation(project, config)
+        if newest is None and conversation is None:
+            return
+        if newest is None:
+            what = f"{conversation[0].session} is gone"
+        elif conversation is None or newest[0].session != conversation[0].session:
+            what = f"{newest[0].session} is now the newest one"
+        elif newest != conversation or self.there.run(SUM, newest[1]) != self.here.run(SUM, transcript[0]):
+            what = f"{newest[0].session} went on"
+        else:
+            return
+        raise PullError(
+            f"something changed on {self.there.name} while it was copied: the coordinator's conversation {what}, so nothing was put "
+            "in place. Run wf-pull again."
+        )
 
     def rsync(self, *args):
         result = subprocess.run(["rsync", "-a", "-e", "ssh -o BatchMode=yes", *args], capture_output=True, text=True)
@@ -972,11 +1006,16 @@ class Pull:
             place = self.local(folder)
             stay += [place / link for link in self.correct_links(self.partial(place), self.homes, folder, self.tracked_there, [])]
         transcript = self.fetch_conversation(project, config, conversation) if conversation else None
-        # The copy can take minutes, so look again just before anything here changes, and for open sessions last.
+        # The copy can take minutes, so look again just before anything here changes: here, there, and for open sessions last.
         self.check_place(project, folders)
         self.check_profile(project, profile, self.local(project.profile))
-        self.check_here(folders, every)
+        try:
+            self.check_here(folders, every)
+        except PullError:  # when a note changed there, the old one here looks like work that is only here
+            self.check_same_there(project, config_there, conversation, transcript)
+            raise
         status = self.status(self.there, every)
+        self.check_same_there(project, config_there, conversation, transcript)
         self.check_closed(project, every, schedules)
         kept = self.swap(folders, every, status)
 

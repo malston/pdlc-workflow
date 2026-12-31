@@ -876,15 +876,89 @@ other = os.environ""", 1))
         self.assertIn("changed while it was copied", result.stderr)
         self.assertFalse(self.new.exists())
 
-    def test_puts_everything_back_when_there_is_a_commit_there_after_the_copy(self):
+    def test_stops_when_something_there_changes_after_it_was_copied(self):
+        """The profile is copied first, then the repo, its worktree and the conversation."""
+        newer = "11111111-19fa-41d2-8238-13269b9b3ca0"
+        self.write(self.tmp / "newer", self.entry(newer, "2026-12-30T11:00:00-0700"))
+        self.write(self.tmp / "again", self.entry(time="2026-12-30T11:00:00-0700"))
+        begins = f"cp {self.transcript} {self.transcript.with_name(newer)}.jsonl; cat {self.tmp}/newer >> {self.log}"
+        repo, tree, conversation = "*/code/acme/*", "*/acme-build-logo/*", f"*{SESSION}.jsonl*"
+        cases = {
+            "a note that git ignores": (tree, f"echo later >> {self.repo}/.claude/advisor/handoff.md", [self.repo, "  ./.claude/advisor/handoff.md"]),
+            "a new note": (tree, f"echo later > {self.repo}/.claude/advisor/plan.md", [self.repo, "  ./.claude/advisor/plan.md"]),
+            "a note that is gone": (tree, f"rm {self.repo}/.claude/advisor/rulings.md", [self.repo, "  ./.claude/advisor/rulings.md"]),
+            "a file in the last folder": (conversation, f"echo later > {self.build}/plan.md", [self.build, "  ./plan.md"]),
+            "a commit": (conversation, f"HOME={self.there} git -C {self.build} commit -q --allow-empty -m Later", [self.repo, "refs/heads/logo"]),
+            "the profile": (repo, f"echo later >> {self.profile}/decisions.md", [self.profile, "  ./decisions.md"]),
+            "the conversation": (conversation, f"echo later >> {self.transcript}", [f"conversation {SESSION} went on"]),
+            "the conversation, opened again": (conversation, f"cat {self.tmp}/again >> {self.log}", [f"conversation {SESSION} went on"]),
+            "a newer conversation": (repo, begins, [f"conversation {newer} is now the newest one"]),
+            "a newer conversation, at the end": (conversation, begins, [f"conversation {newer} is now the newest one"]),
+            "no conversation any more": (conversation, f"rm {self.log}", [f"conversation {SESSION} is gone"]),
+        }
         self.clone_here()
-        before = self.snapshot(self.new)
-        self.after_rsync(f'case "$*" in *.jsonl*) HOME={self.there} git -C {self.repo} commit -q --allow-empty -m Later;; esac')
+        shutil.copytree(self.there, self.tmp / "saved", symlinks=True)
+        before = self.files_here()
+        for name, (after, script, shown) in cases.items():
+            with self.subTest(name):
+                self.after_rsync(f'case "$*" in {after}) {script};; esac')
+                self.assert_changed_there(before, *shown)
+            shutil.rmtree(self.there)
+            shutil.copytree(self.tmp / "saved", self.there, symlinks=True)
+        self.after_rsync(":")
+        self.assert_moved(self.pull())  # the next run goes on from what was copied
+
+    def test_stops_when_a_first_conversation_begins_there_during_the_copy(self):
+        self.log.rename(self.tmp / "log")
+        before = self.files_here()
+        self.after_rsync(f'case "$*" in */code/acme/*) cp {self.tmp}/log {self.log};; esac')
+        self.assert_changed_there(before, f"conversation {SESSION} is now the newest one")
+
+    def test_a_note_that_changes_there_during_a_second_pull_is_not_called_work_of_this_machine(self):
+        """The note here is the old one then, and its owner must not be told to copy it over the new one."""
+        self.assert_moved(self.pull())
+        before = self.files_here()
+        self.after_rsync(f'case "$*" in */acme-build-logo/*) echo later >> {self.repo}/.claude/advisor/handoff.md;; esac')
+        result = self.assert_changed_there(before, self.repo, "  ./.claude/advisor/handoff.md")
+        self.assertNotIn("only on this machine", result.stderr)
+
+    def files_here(self):
+        return {name: content for name, content in self.without_partials(self.here).items() if content is not None}
+
+    def assert_changed_there(self, before, *shown):
+        result = self.pull()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        for text in (*shown, "other-mac", "so nothing was put in place. Run wf-pull again.", "What was copied so far"):
+            self.assertIn(str(text), result.stderr)
+        self.assertEqual(self.files_here(), before)
+        return result
+
+    def test_stops_when_a_file_beside_the_conversation_changes_after_all_is_copied(self):
+        """The script of status() runs after the last copy."""
+        beside = self.transcript.with_suffix("")
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "status --porcelain" in " ".join(args):
+    open("{beside}/tool-results/one.txt", "a").write("later")
+other = os.environ""", 1))
+        self.assert_changed_there(self.files_here(), beside, "  ./tool-results/one.txt")
+
+    def test_looks_for_open_sessions_after_it_has_read_everything_there_again(self):
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "session-start.log" in " ".join(args) and os.path.exists("{self.new}.wf-pull-partial/app.py"):
+    open("{self.there}/.claude-addy/running.json", "w").write('[{{"name": "acme-coordinator", "cwd": "/"}}]')
+other = os.environ""", 1))
+        self.assertIn("still open on other-mac", self.pull().stderr)
+        self.assertFalse(self.new.exists())
+
+    def test_puts_everything_back_when_git_shows_other_changes_in_the_copy(self):
+        self.git(self.repo, "worktree", "add", "-q", "--detach", str(self.repo / ".venv/tree"))  # in a folder that is left out
+        self.clone_here()
+        before = self.snapshot(self.here / "code")
         result = self.pull()
         for text in ("put back as they were", "git shows other changes", f"{SESSION}.jsonl.wf-pull-partial"):
             self.assertIn(text, result.stderr)
-        self.assertEqual(self.snapshot(self.new), before)
-        self.assertFalse(self.new_build.exists())
+        self.assertEqual(self.without_partials(self.here / "code"), before)
 
     def test_stops_when_git_cannot_tell_what_has_changed_there(self):
         self.after_rsync(f'case "$*" in *.jsonl*) echo broken > {self.repo}/.git/index;; esac')
