@@ -1057,6 +1057,57 @@ other = os.environ""", 1))
         self.after_rsync(":")
         self.assert_moved(self.pull())  # the next run goes on from what was copied
 
+    def after_the_profile(self, script):
+        """Run a shell script there after the first copy, when the list of folders has been read and the repo is still to come."""
+        self.after_rsync(f'case "$*" in *{self.profile}/*) export HOME={self.there}; {script};; esac')
+
+    def test_stops_when_a_worktree_begins_there_during_the_copy(self):
+        inside, outside = self.there / "code/acme-job", self.tmp / "scratch"
+        self.clone_here()
+        before = self.files_here()
+        for tree in (inside, outside):
+            with self.subTest(tree.name):
+                self.after_the_profile(f"git -C {self.repo} worktree add -q -b {tree.name} {tree}; echo later > {tree}/new.txt")
+                result = self.assert_changed_there(before, f"  {tree}\n")
+                self.assertEqual(result.stderr.count(f"  {tree}\n"), 1)
+                self.assertNotIn(f"  {self.repo}\n", result.stderr)
+        self.after_rsync(":")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertEqual((self.here / "code/acme-job/new.txt").read_text(), "later\n")
+        self.assertIn(f"Not copied: the worktree {outside}", result.stdout)
+
+    def test_stops_when_a_saved_run_begins_there_during_the_copy(self):
+        """Its .venv is left out until wf-pull knows that it is another repo. One in a .venv is not copied, and has to be named."""
+        run, tool = self.repo / "runs/late", self.repo / ".venv/src/tool"
+        self.save_run(self.repo / "runs/one")
+        self.git(self.repo / ".venv", "init", "-q", "old")
+        self.clone_here()
+        before = self.files_here()
+        for repo in (run, tool):
+            with self.subTest(repo.name):
+                self.after_the_profile(f"git init -q {repo}; mkdir {repo}/.venv; echo later > {repo}/.venv/x")
+                result = self.assert_changed_there(before, f"  {repo}\n")
+                self.assertEqual(result.stderr.count(f"{self.repo}/"), 1)  # the repos that it knew are not named
+        self.after_rsync(":")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertEqual(self.snapshot(self.new / "runs/late"), self.snapshot(run))
+        self.assertEqual((self.new / "runs/late/.venv/x").read_text(), "later\n")
+        self.assertRegex(result.stdout, f"(?s)Not copied, since they are in such a folder.*{tool}\n")
+
+    def test_stops_when_one_begins_in_any_folder_of_the_project_there(self):
+        archive = self.there / "code/archive"
+        self.git(self.there, "clone", "-q", str(self.repo), str(archive))
+        self.register(self.there, (self.profile, archive))  # the product repo is no root
+        before = self.files_here()
+        for folder in (self.repo, archive):
+            tree, run = self.there / f"code/{folder.name}-job", folder / "runs/late"
+            for new, script in ((tree, f"git -C {folder} worktree add -q -b job {tree}"), (run, f"git init -q {run}")):
+                with self.subTest(new.relative_to(self.there)):
+                    self.after_the_profile(script)
+                    self.assert_changed_there(before, f"  {new}\n")
+
     def test_stops_when_a_first_conversation_begins_there_during_the_copy(self):
         self.log.rename(self.tmp / "log")
         before = self.files_here()
