@@ -280,7 +280,8 @@ class WfPullTest(unittest.TestCase):
     def test_a_worktree_inside_the_repo_works_too(self):
         inner = self.repo / ".claude/worktrees/fix"
         self.git(self.repo, "worktree", "add", "-q", "-b", "fix", str(inner))
-        self.assert_moved(self.pull())
+        for _ in range(2):  # it is there too, so it does not stop the second pull
+            self.assert_moved(self.pull())
         self.assertEqual(self.git(self.new, "-C", ".claude/worktrees/fix", "branch", "--show-current"), "fix")
 
     def test_a_worktree_outside_the_home_folder_stays_and_is_named(self):
@@ -307,16 +308,18 @@ class WfPullTest(unittest.TestCase):
         other = {
             "scp": "git@server:{}/git/acme.git", "scp6": "[::1]:{}/git/acme.git", "ssh": "ssh://other-mac{}/git/acme.git",
             "port": "ssh://sam@other-mac:22{}/git/acme.git", "noport": "ssh://other-mac:{}/git/acme.git", "ssh6": "ssh://[::1]{}/git/acme.git",
-            "disk": "/Volumes/B{}/git/acme.git",
+            "neighbor": "{}-2/git/acme.git", **{f"disk{n}": f"/Volumes/B{end}{{}}/git/acme.git" for n, end in enumerate("1_.@+~%$)}]-")},
         }
+        self.git(self.repo, "worktree", "add", "-q", "-b", "plus", str(there / "code/acme+fix"))
         for name, value in {**local, **other}.items():
             self.git(self.repo, "config", f"remote.{name}.url", value.replace("{}", str(there)))
         for kind in ("gitdir", "gitdir/i"):
             self.git(self.repo, "config", f"includeIf.{kind}:{there}/code/.path", f"{there}/more.conf")
-        rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d.\n"
+        rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d. This one too:\n{}/e\n"
         self.write(self.profile / "workflow-rules.md", rules.replace("{}", str(there)) + f"Run scp other-mac:{there}/a .\n")
         self.link(self.repo / "backup", f"/Volumes/B{there}/x")
         self.link(self.repo / "spaced", f"/Volumes/My {there}/x")
+        self.link(self.repo / "neighbor", f"{there}-2/x")
         for _ in range(2):  # the second pull keeps the first as .before-pull, and corrects its links to itself
             self.assert_moved(self.pull())
             for name, value in {**local, **other}.items():
@@ -330,8 +333,11 @@ class WfPullTest(unittest.TestCase):
             )
             self.assertEqual(os.readlink(self.new / "backup"), f"/Volumes/B{there}/x")
             self.assertEqual(os.readlink(self.new / "spaced"), f"/Volumes/My {there}/x")
+            self.assertEqual(os.readlink(self.new / "neighbor"), f"{there}-2/x")
             self.git(self.new, "config", "remote.mirror.url", f"server:{self.new}/x")
-        self.assertEqual(self.git(self.here / "code/acme.before-pull", "config", "remote.mirror.url"), f"server:{self.new}/x")
+        kept = here / "code/acme.before-pull"
+        self.assertEqual(self.git(kept, "config", "remote.mirror.url"), f"server:{self.new}/x")
+        self.assertEqual((kept / ".git/worktrees/acme+fix/gitdir").read_text(), f"{here}/code/acme+fix.before-pull/.git\n")
 
     def link(self, path, target):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,6 +483,11 @@ class WfPullTest(unittest.TestCase):
             for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Inner"]):
                 subprocess.run(["git", "-C", str(self.new / "inner"), *args], check=True, env=self.env)
 
+        def submodule():
+            self.git(self.here, "clone", "-q", str(self.repo), str(self.here / "code/lib"))
+            self.git(self.new, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.here / "code/lib"), "lib")
+            self.git(self.new / "lib", "commit", "-q", "--allow-empty", "-m", "Only here")
+
         def quoted():
             self.write(self.new / '"a"', "mine\n")
             self.write(self.new / "a", "print('hi')\n")  # the repo there has this content
@@ -508,6 +519,7 @@ class WfPullTest(unittest.TestCase):
             "staged only": (stage, "the staged file app.py"),
             "link": (lambda: (self.new / "link").symlink_to("somewhere"), "the link ./link"),
             "repo inside": (inner, "inner"),
+            "commit in a submodule": (submodule, "the branch or tag main"),
             "commit in a saved run that is there too": (commit_in_saved_run, "the branch or tag main"),
             "commit in a repo in a folder that is left out": (commit_in_left_out_folder, "the branch or tag main"),
             "folder of a tool in a repo inside": (lambda: tool("node_modules/a.js"), "node_modules/a.js"),
@@ -534,7 +546,7 @@ class WfPullTest(unittest.TestCase):
         for work in ("none", "a new file"):
             with self.subTest(work):
                 result = self.pull()
-                shown = result.stderr.split("only on this machine:\n")[1].split("\nNo project was changed.")[0].splitlines()
+                shown = result.stderr.split(f"wf-pull: {self.new} has work that is only on this machine:\n")[1].split("\nNo project was changed.")[0].splitlines()
                 self.assertEqual(sorted(shown), [f"  the worktree {self.new}/.claude/worktrees/{name}" for name in ("fix", "logo-2")])
                 self.assertEqual(self.snapshot(self.here), before)
                 self.write(self.new / ".claude/worktrees/fix/mine.txt", "mine\n")
@@ -1333,7 +1345,7 @@ if sys.orig_argv[1].endswith("wf-pull"):
             "host like an option": (lambda: None, ["acme", "--from=-oProxyCommand=x"], "not the name of a machine"),
             "kit that is not here": (lambda: workflow('"addy"', '"other"'), [], "no kit called other"),
             "bad profile": (lambda: workflow('"addy"', '"addy"\nbogus = 1'), [], "unknown key 'bogus'"),
-            "root outside home": (lambda: self.register(self.there, (self.profile, self.tmp / "acme")), [], "outside the home folder"),
+            "root outside home": (lambda: self.register(self.there, (self.profile, self.tmp / "acme")), [], "outside the home folder there, so it has no place"),
             "part of a repo": (lambda: self.register(self.there, (self.profile, self.repo, self.repo / ".claude")), [], "only a part of a git repo"),
             "profile inside the project": (lambda: self.register(self.there, (self.profile, self.repo, self.profile.parent)), [],
                                            "is inside a folder of the project"),
@@ -1349,6 +1361,7 @@ if sys.orig_argv[1].endswith("wf-pull"):
                 shutil.copytree(self.tmp / "saved", self.profile.parent)
                 change()
                 self.assert_refused(self.pull(*args), shown)
+                self.assertFalse(self.new.parent.exists())
 
     def test_a_copy_that_was_cut_short_goes_on(self):
         partial = self.here / "code/acme.wf-pull-partial"

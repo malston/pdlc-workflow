@@ -255,7 +255,7 @@ def replace_paths(text, pairs):
 
 def starts_path(before):
     """Whether a path on this computer can come right after this text."""
-    word = re.search(r"[\w.@+~%$)}\]:/-]*$", before.rpartition("\n")[2])[0]
+    word = re.search(r"[\w.@+~%$)}\]:/-]*\Z", before)[0]
     # As in git, host:/path has no slash before its colon. A list of paths has one, and so has gitdir/i:
     return word in ("", "gitdir:", "file://") or word.endswith(":") and "/" in word and "://" not in word
 
