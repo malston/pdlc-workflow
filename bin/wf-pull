@@ -157,7 +157,7 @@ for folder do
 done"""
 # Each folder, then the names that git tracks in it. Git's names are relative, so none starts with a slash.
 TRACKED = 'for folder do printf "%s\\0" "$folder"; [ ! -e "$folder/.git" ] || git -C "$folder" ls-files -z || exit 1; done'
-REPOS = 'find "$1" -name .git -prune -print0'
+REPOS = 'find -H "$1" -name .git -prune -print0'  # -H goes through a link, when the folder itself is one
 INODES = 'for folder do ls -di "$folder/." || exit 1; done'  # the /. goes through a link
 LINK = 'for link do printf "link\\t%s\\t%s\\n" "$link" "$(readlink "$link")"; done'
 MANIFEST = """

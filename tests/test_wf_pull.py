@@ -447,6 +447,19 @@ class WfPullTest(unittest.TestCase):
         self.assertIn("  ./.git/refs/heads/chore/node_modules\n", result.stderr)
         self.assertFalse(self.new.exists())
 
+    def test_a_saved_run_arrives_whole_when_its_folder_is_a_link_there(self):
+        disk, archive = self.there / "disk/archive", self.there / "code/archive"
+        self.save_run(disk / "one")
+        self.write(disk / "one/node_modules/new.js", "not committed\n")
+        self.link(archive, disk)
+        self.register(self.there, (self.profile, self.repo, archive))
+        for _ in range(2):
+            self.assert_moved(self.pull())
+            new = self.here / "code/archive/one"
+            self.assertEqual((new / "node_modules/new.js").read_text(), "not committed\n")
+            self.assertTrue((new / ".venv/pyvenv.cfg").exists())
+            self.assertEqual(self.snapshot(new), self.snapshot(disk / "one"))
+
     def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
         saved = "runs/one/plugin/.git"
         self.write(self.repo / saved, f"gitdir: {self.there}/code/x/.git/worktrees/plugin\n")
