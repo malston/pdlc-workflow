@@ -914,6 +914,17 @@ other = os.environ""", 1))
                 self.assertNotIn("Copying", result.stdout)
                 self.assertEqual(before.keys() - self.without_partials(self.here).keys(), {n for n in before if "/notes" in n})
 
+    def test_stops_when_the_place_of_the_profile_is_not_a_folder(self):
+        self.new_profile.parent.mkdir(parents=True)
+        for name, make in (("a file", lambda: self.new_profile.write_text("mine\n")), ("a link", lambda: self.new_profile.symlink_to("gone"))):
+            with self.subTest(name):
+                make()
+                before = self.without_partials(self.here)
+                result = self.pull()
+                self.assert_stopped_later(result, before, f"{self.new_profile} is not a folder", "no project was changed")
+                self.assertNotIn("Copying", result.stdout)
+                self.new_profile.unlink()
+
     def test_refuses_a_folder_that_holds_a_registered_profile(self):
         self.clone_here()
         held = self.new / "profiles/recipes"

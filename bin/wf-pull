@@ -780,6 +780,11 @@ class Pull:
         def protected(folder):
             return {(e.needle, e.variable) for e in pdlc_profile.protected_entries([pdlc_profile.Profile(folder, ())])}
 
+        if os.path.lexists(place) and not place.is_dir():
+            raise PullError(
+                f"{place} is not a folder on this machine, and the profile goes there, so no project was changed. Rename it, then run "
+                "wf-pull again."
+            )
         incoming = protected(partial)
         if (place / "workflow.toml").exists() and not protected(place) <= incoming:
             shutil.rmtree(partial)
