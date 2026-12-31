@@ -260,7 +260,7 @@ class Pull:
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
         self.partials = []  # what was copied and is not in place yet
-        self.rules = {}  # for each folder there, what is not copied: see left_out
+        self.rules = {}  # for each folder there, the names that are not copied, and the repos in it where they are
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
 
@@ -503,12 +503,17 @@ class Pull:
             kind, value = theirs.get(name, ("", ""))
             return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
 
-        # A saved run can have a .git that leads nowhere, so git is not asked about one with nothing changed.
-        changed = {name for name in {*ours, *theirs} if ours.get(name) != theirs.get(name)}
-        same = [place / repo for repo in others if not any(is_in(name[2:], repo) for name in changed)]
-        # Worktrees, submodules and other repos inside it too, the innermost first.
-        repos = sorted((git.parent for git in place.rglob(".git")), key=lambda path: -len(path.parts))
-        repos = [repo for repo in repos if not any(is_in(repo, other) for other in same)]
+        # Each folder with a file in it, at any depth, that is not the same there, .git included.
+        changed = {parent for name in {*ours, *theirs} if ours.get(name) != theirs.get(name) for parent in Path(name).parents}
+
+        def is_same(repo):
+            path = repo.relative_to(place)
+            return repo not in expected and path not in changed and any(is_in(path, other) for other in others)
+
+        # Worktrees, submodules and other repos inside it too, the innermost first. A saved run can have
+        # a .git that leads nowhere, so git is not asked about one that is the same there.
+        every_repo = sorted((git.parent for git in place.rglob(".git")), key=lambda path: -len(path.parts))
+        repos = [repo for repo in every_repo if not is_same(repo)]
         inside = {repo: [] for repo in repos}
         found = []
         for name in ours:
@@ -549,7 +554,7 @@ class Pull:
                 found += [objects[number] for number in missing]
             trees = self.git_here(repo, "worktree", "list", "--porcelain").splitlines()
             trees = [Path(self.here.real(line.removeprefix("worktree "))) for line in trees if line.startswith("worktree ")]
-            found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in repos]
+            found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in every_repo]
         return found
 
     def check_here(self, folders, every):

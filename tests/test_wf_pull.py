@@ -350,6 +350,16 @@ class WfPullTest(unittest.TestCase):
                     self.assertEqual(self.snapshot(place / run), self.snapshot(self.repo / run))
             self.assertFalse((place / "runs/abc d/node_modules").exists())
 
+    def test_a_saved_worktree_that_is_there_too_does_not_stop_it_when_its_repo_has_changed(self):
+        saved, tree = self.repo / "runs/one", self.repo / "runs/two"
+        self.save_run(saved)
+        self.git(saved, "worktree", "add", "-q", str(tree))
+        self.write(tree / ".git", "gitdir: ../one/.git/worktrees/two\n")  # as git worktree add --relative-paths does
+        self.write(saved / ".git/worktrees/two/gitdir", "../../../../two/.git\n")
+        self.assert_moved(self.pull())
+        self.git(saved, "commit", "-q", "--allow-empty", "-m", "More")
+        self.assert_moved(self.pull())
+
     def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
         saved = "runs/one/plugin/.git"
         self.write(self.repo / saved, f"gitdir: {self.there}/code/x/.git/worktrees/plugin\n")
