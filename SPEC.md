@@ -234,6 +234,9 @@ Not covered: what a project keeps outside its folders, such as a database or a s
 
 - What is only here but does not stop a pull: a git hook, a git setting, a changed file mode, git notes, and a commit that only the reflog has. They are in the kept folder.
 - A kept worktree with relative links, as `git worktree add --relative-paths` makes them, and a submodule inside a kept worktree. They go on with the new repo, so do not work in them.
+- The paths in git data outside a `.git` folder, such as `.bare`. When the two home folders have different names, that data still has the old path of each worktree here. So run `git worktree repair` in each worktree before any `git worktree prune`, which would break them. A repair in the project's folder does nothing for them, unless it gets their paths.
+- A project whose git data is in a bare repo that its `.git` file names, as `git clone --bare <url> .bare` makes it. Git has no work tree in the project's folder then, so `wf-pull` stops after the copy, and puts nothing in place.
+- A second pull when a root of the project is itself a bare repo. `wf-init` adds a line to its `info/exclude` here, and `wf-pull` stops, since that file looks like work that is only here.
 - A power cut or `kill -9` while the folders change place. The old ones are then under `<name>.before-pull`, and the new ones in place or under `<name>.wf-pull-partial`.
 - A partial clone on a machine with a git older than 2.45. That git does not know `GIT_NO_LAZY_FETCH`, so it can still fetch objects into the repo there.
 
