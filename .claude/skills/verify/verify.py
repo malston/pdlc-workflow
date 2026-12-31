@@ -557,7 +557,7 @@ def new_session(box, label, program):
 
 def check_wf_start(box):
     box.fill_in_profile()
-    write(box.home / ".claude/kits/kits.conf", "main  ~/.claude\n")
+    write(box.home / ".claude/kits/kits.conf", "main  ~/.claude\nother  ~/.claude-other\n")
     write(box.registry.with_name("inbox.toml"), f'kit = "main"\ntasks = "{box.home}/tasks"\n')
     run = f"Runs:   {AGENT_VIEW_OFF} claude-kit main --agent pdlc:"
     where = "Where:  a new Rex session, acme-{}\nFolder: " + f"{box.project}\n{run}"
@@ -569,7 +569,7 @@ def check_wf_start(box):
     box.run("wf-start", "--inbox", "--dry-run", has=[f"Folder: {box.registry.parent}\n{run}inbox --effort high -n inbox 'What needs me?'\n"])
     box.run("wf-start", "nosuch", "--dry-run", code=1,
             has=["wf-start: no project or folder called nosuch. Projects that are set up: acme, acme-app. To set up a new one, "])
-    box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main."])
+    box.run("wf-start", "acme", "--kit", "nosuch", "--dry-run", code=1, has=["there is no kit called nosuch. Yours are: main, other."])
     box.run("wf-start", "--inbox", "--resume", "--dry-run", code=1, has=["--inbox takes no --resume"])
     none = "no saved conversation was found for the {} of acme under the kit main"
     pick = f"cd {box.project} && {AGENT_VIEW_OFF} claude-kit main --resume --agent pdlc:"
@@ -587,6 +587,12 @@ def check_wf_start(box):
             f"Runs:   {AGENT_VIEW_OFF} claude-kit main --resume {CONVERSATION} --agent pdlc:coordinator --effort high --system-prompt-snapshot off "
             "-n acme-coordinator 'Run your restart procedure.'\n",
         ])
+    # Under a kit that has none, it names the one main has. The real claude-kit must know the command it gives.
+    box.run("wf-start", "acme", "--resume", "--kit", "other", "--dry-run", code=1, has=[
+        "of acme under the kit other", "The kit main has the conversation of acme-coordinator", "\n  wf-start acme --resume --kit main\n",
+        f"\n  {AGENT_VIEW_OFF} claude-kit move other {CONVERSATION} --agent pdlc:coordinator ",
+    ])
+    box.run("claude-kit", "move", code=2, has=["usage: claude-kit move"])
     box.run("wf-start", "acme", "--expert", "--resume", "--dry-run", code=1, has=[none.format("expert"), '\n  wf-start acme --expert "SUBJECT"\n'])
     settings = box.settings.read_text(encoding="utf-8") if box.settings.exists() else None
     write(box.settings, json.dumps({**json.loads("{}" if settings is None else settings), "disableAgentView": True}))

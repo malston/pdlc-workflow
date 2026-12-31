@@ -55,8 +55,9 @@ the expert, with its last conversation and the current agent text. Use it after 
 pdlc update. When the coordinator says it is due for a restart, start fresh, since
 a resumed conversation is as full as before. It knows only conversations started,
 resumed, cleared or compacted since this version of pdlc, says which one it takes,
-and starts nothing when it finds none. It never opens a conversation that is still
-open.
+and starts nothing when it finds none. If another kit has one, it gives the
+commands to go on there, or with a copy under this kit. It never opens a
+conversation that is still open.
 
 To set up a new project, run `wf-start --kit <kit>` in its folder. The coordinator
 then offers to set it up. Without --kit, wf-start lists your kits.
@@ -342,6 +343,19 @@ def last_conversation(config, agent, labels):
     return sorted(found, key=lambda conversation: conversation.time)[-1] if found else None
 
 
+def other_conversation(agent, labels):
+    """The newest such conversation under any kit, and that kit's name, or (None, None). For when the role's own kit has none."""
+    found = []
+    for kit, folder in list_kits().items():
+        try:
+            conversation = last_conversation(folder, agent, labels)
+        except StartError:
+            continue  # this is only a hint, and the rest of the message must still be shown
+        if conversation:
+            found.append((conversation, kit))
+    return max(found, key=lambda pair: pair[0].time, default=(None, None))
+
+
 def check_closed(conversation, config, labels):
     """Refuse a conversation that is still open, since two sessions on one would lose messages.
 
@@ -434,13 +448,14 @@ def check_expert(args):
     check_typed("--expert", args.expert)
 
 
-def none_found(project, agent, kit, fresh, pick):
-    """What to say when there is no conversation to resume."""
+def none_found(project, agent, kit, fresh, pick, elsewhere):
+    """What to say when there is no conversation to resume. `elsewhere` says how to go on with one under another kit, or is ""."""
     role = agent.removeprefix("pdlc:")
     return (
         f"no saved conversation was found for the {role} of {project.prefix} under the kit {kit}, "
         "so nothing was started. wf-start knows only those started, resumed, cleared or compacted since this version of pdlc.\n"
-        f"If the {role} is still open in a tab, use it there. Either command below could open a second one.\n"
+        f"If the {role} is still open in a tab, use it there. {'Any' if elsewhere else 'Either'} command below could open a second one.\n"
+        f"{elsewhere}"
         f"For a fresh start, run:\n  {fresh}\n"
         "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project.\n"
         f"  {shlex.join(['cd', str(project.folder)])} && {shlex.join(pick)}"
@@ -541,7 +556,20 @@ def start(args):
             place = ["--window"] if args.window else ["--split", args.split] if args.split else ["--here"] if args.here else []
             fresh = shlex.join(["wf-start", name]) + (' --expert "SUBJECT"' if expert else "")
             prompt = ["--prompt", given] if given is not None else []
-            raise StartError(none_found(project, agent, kit, " ".join([fresh, *map(shlex.quote, [*place, *kit_given, *prompt])]), command))
+            elsewhere = ""
+            other, other_kit = other_conversation(agent, project.labels)
+            if other:
+                there = ["wf-start", name, *(["--expert"] if expert else []), "--resume", *place, "--kit", other_kit, *prompt]
+                role_flags = command[command.index("--resume") + 1:]
+                copy = [*AGENT_VIEW_OFF, "claude-kit", "move", kit, other.session, *role_flags, *([message] if message else [])]
+                elsewhere = (
+                    f"The kit {other_kit} has {other}.\n"
+                    f"To go on with it under {other_kit}, run:\n  {shlex.join(there)}\n"
+                    f"To go on with a copy under {kit}, quit it and run this. The copy's history goes to the Claude account of {kit}.\n"
+                    f"  {shlex.join(copy)}\n"
+                )
+            fresh = " ".join([fresh, *map(shlex.quote, [*place, *kit_given, *prompt])])
+            raise StartError(none_found(project, agent, kit, fresh, command, elsewhere))
         check_closed(conversation, config, project.labels)
         command.insert(command.index("--resume") + 1, conversation.session)
         typed = typed_command(command, message, args)
