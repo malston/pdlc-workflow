@@ -31,9 +31,15 @@ os.execve("/bin/sh", ["sh", "-c", " ".join(args[1:])], {{**env, "HOME": other, "
 
 FAKE_KIT = f"""#!{sys.executable}
 import os, sys
+from pathlib import Path
 assert sys.argv[1:] == ["kits"], sys.argv
 home = os.environ["HOME"]
-print(f"main\\t{{home}}/.claude\\t\\tc\\naddy\\t{{home}}/.claude-addy\\t\\tcadd")
+kits = Path(home, "kits.conf")  # a line for each kit: its name and its folder in the home folder
+if not kits.exists():
+    sys.exit("claude-kit: there is no kits.conf")
+for line in kits.read_text().splitlines():
+    kit, folder = line.split()
+    print(f"{{kit}}\\t{{home}}/{{folder}}\\t\\tc{{kit}}")
 """
 
 FAKE_CLAUDE = f"""#!{sys.executable}
@@ -65,6 +71,7 @@ class WfPullTest(unittest.TestCase):
         for home in (self.here, self.there):
             for config in (".claude", ".claude-addy"):
                 (home / config / "projects").mkdir(parents=True)
+            (home / "kits.conf").write_text("main .claude\naddy .claude-addy\n")
             # After a commit, git's maintenance goes on in the background, and its lock file would come and go in a snapshot.
             (home / ".gitconfig").write_text(
                 "[user]\n\tname = Sam\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n"
@@ -604,6 +611,73 @@ class WfPullTest(unittest.TestCase):
         self.register(self.here, (held, self.here / "code/recipes"))
         self.assert_refused(self.pull(), "a profile that is registered on this machine")
 
+    # Other projects in the registry of this machine
+
+    def assert_registry_stops_it(self, *shown):
+        """It stops before it copies anything, also with --dry-run, and changes nothing."""
+        before = self.snapshot(self.here)
+        for args in ((), ("acme", "--from", "other-mac", "--dry-run")):
+            with self.subTest(args=args):
+                self.assert_refused(self.pull(*args), *map(str, shown))
+                self.assertEqual(self.snapshot(self.here), before)
+
+    def make_profile(self, folder, prefix):
+        self.write(folder / "workflow.toml", f'session_prefix = "{prefix}"\n')
+        self.write(folder / "workflow-rules.md", f"Rules of {prefix}\n")
+
+    def test_never_replaces_the_profile_of_another_project(self):
+        self.make_profile(self.new_profile, "wine")
+        self.register(self.here, (self.new_profile, self.here / "code/acme", self.here / "code/wine"))
+        self.assert_registry_stops_it(self.new_profile, self.here / "code/wine")
+
+    def test_never_replaces_the_profile_of_another_project_that_is_registered_through_a_link(self):
+        self.make_profile(self.new_profile, "wine")
+        self.link(self.here / "profiles", self.here / ".config/pdlc")
+        self.register(self.here, (self.here / "profiles/acme", self.here / "code/wine"))
+        self.assert_registry_stops_it(self.new_profile, self.here / "code/wine")
+
+    def test_a_second_pull_can_bring_a_new_root_and_lose_an_old_one(self):
+        self.link_code_here()  # so the registry here can name the roots in two ways
+        old, new = self.there / "code/acme-old", self.there / "code/acme-new"
+        for root in (old, new):
+            self.write(root / "a.txt", "a\n")
+        self.register(self.there, (self.profile, self.repo, old))
+        self.assert_moved(self.pull())
+        self.register(self.here, (self.new_profile, self.new, self.here / "code/acme-old"))
+        shutil.rmtree(old)  # its root is still in the registry there
+        self.register(self.there, (self.profile, self.repo, old, new))
+        self.assert_moved(self.pull())
+        registry = (self.here / ".config/pdlc/profiles.toml").read_text()
+        self.assertIn(f'roots = ["{self.here}/disk/acme", "{self.here}/disk/acme-new"]', registry)
+
+    def test_stops_when_a_root_belongs_to_another_profile_here(self):
+        second = self.there / "code/acme-notes"
+        self.write(second / "a.txt", "a\n")
+        self.register(self.there, (self.profile, self.repo, second))
+        other = self.here / ".config/pdlc/acme-old"
+        self.make_profile(other, "acme")
+        self.link(self.here / "linked", self.here / "code")
+        for root in ("code/acme", "code/acme-notes", "linked/acme-notes"):
+            with self.subTest(root):
+                self.register(self.here, (other, self.here / "code/wine", self.here / root))
+                self.assert_registry_stops_it(other, self.here / root.replace("linked", "code"))
+
+    def test_a_profile_for_a_folder_above_or_inside_the_root_does_not_stop_it(self):
+        for name in ("above", "inside"):
+            self.make_profile(self.here / ".config/pdlc" / name, name)
+        self.register(self.here, *(
+            (self.here / ".config/pdlc" / name, root) for name, root in (("above", self.here / "code"), ("inside", self.new / "runs"))
+        ))
+        self.assert_moved(self.pull())
+
+    def test_registers_every_root(self):
+        second = self.there / "code/acme-notes"
+        self.write(second / "a.txt", "a\n")
+        self.register(self.there, (self.profile, self.repo, second))
+        self.assert_moved(self.pull())
+        registry = (self.here / ".config/pdlc/profiles.toml").read_text()
+        self.assertIn(f'path = "{self.new_profile}"\nroots = ["{self.new}", "{self.here}/code/acme-notes"]', registry)
+
     def test_a_linked_rules_file_never_changes_what_it_points_to(self):
         (self.profile / "workflow-rules.md").unlink()
         (self.profile / "workflow-rules.md").symlink_to("../shared.md")
@@ -673,15 +747,73 @@ class WfPullTest(unittest.TestCase):
                 self.assertFalse(self.new.exists())
                 running.unlink()
 
-    def test_finds_a_session_of_a_kit_that_keeps_its_files_elsewhere(self):
-        kits = self.tmp / "tools/claude-kit"
-        kits.write_text(kits.read_text().replace("/.claude-addy", "/.kits/addy"))
+    def move_kit(self, home, folder):
+        """Keep the files of the kit addy in another folder of one computer."""
+        (home / folder).parent.mkdir(parents=True, exist_ok=True)
+        (home / ".claude-addy").rename(home / folder)
+        self.write(home / "kits.conf", f"main .claude\naddy {folder}\n")
+
+    def test_finds_a_session_in_the_folder_each_computer_has_for_the_kit(self):
+        self.move_kit(self.there, ".kits/addy")
+        self.move_kit(self.here, "kits/my-addy")
+        for home, folder in ((self.there, ".kits/addy"), (self.here, "kits/my-addy")):
+            with self.subTest(folder):
+                self.open_session(home, "acme-coordinator", self.repo, folder)
+                self.assert_refused(self.pull(), "acme-coordinator")
+                (home / folder / "running.json").unlink()
+
+    def test_finds_a_session_under_a_kit_that_is_not_the_projects(self):
         for home in (self.here, self.there):
-            (home / ".claude-addy").rename(home / "addy")
-            (home / ".kits").mkdir()
-            (home / "addy").rename(home / ".kits/addy")
-        self.open_session(self.there, "acme-coordinator", self.repo, ".kits/addy")
-        self.assert_refused(self.pull(), "acme-coordinator")
+            with self.subTest(home.name):
+                self.write(home / "kits.conf", "main .claude\naddy .claude-addy\nother .kits/other\n")
+                (home / ".kits/other/projects").mkdir(parents=True)
+                self.open_session(home, "acme-advisor", self.repo, ".kits/other")
+                self.assert_refused(self.pull(), "acme-advisor")
+                (home / ".kits/other/running.json").unlink()
+
+    def test_finds_the_conversation_in_the_folder_the_kit_has_there(self):
+        self.move_kit(self.there, ".kits/addy")
+        self.log = self.there / ".kits/addy/plugins/data/pdlc-pdlc-local/session-start.log"
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new)
+        self.assertEqual((moved / f"{SESSION}.jsonl").read_text(), '{"said": "hello"}\n')
+        self.assertEqual((moved / SESSION / "tool-results/one.txt").read_text(), "a long result\n")
+
+    def test_stops_when_it_cannot_tell_where_the_kits_are_there(self):
+        kits = self.there / "kits.conf"
+        cases = {
+            "fails": (kits.unlink, ["`claude-kit kits` failed on other-mac", "there is no kits.conf"]),
+            "no such kit": (lambda: kits.write_text("main .claude\n"), ["no kit called addy on other-mac", "main"]),
+            "no such folder": (lambda: kits.write_text("main .claude\naddy .kits/addy\n"), [f"{self.there}/.kits/addy on other-mac", "no such folder"]),
+        }
+        for name, (change, shown) in cases.items():
+            with self.subTest(name):
+                change()
+                before = self.snapshot(self.here)
+                self.assert_refused(self.pull(), *shown)
+                self.assertEqual(self.snapshot(self.here), before)
+
+    def hide_kit_tool_there(self):
+        """The other computer has no claude-kit on the PATH that ssh gives a command."""
+        ssh, tool = self.tmp / "tools/ssh", self.tmp / "tools-here/claude-kit"
+        tool.parent.mkdir()
+        (self.tmp / "tools/claude-kit").rename(tool)
+        self.env["PATH"] = f"{tool.parent}:{self.env['PATH']}"
+        ssh.write_text(ssh.read_text().replace("os.chdir(other)", f"env['PATH'] = env['PATH'].removeprefix('{tool.parent}:')\nos.chdir(other)"))
+        return tool
+
+    def test_says_where_it_looked_when_claude_kit_is_not_found_there(self):
+        self.hide_kit_tool_there()
+        self.assert_refused(self.pull(), "cannot find claude-kit on other-mac", "~/bin", "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
+
+    def test_finds_claude_kit_in_the_bin_folders_there(self):
+        tool = self.hide_kit_tool_there()
+        for folder in ("bin", ".local/bin"):
+            with self.subTest(folder):
+                (self.there / folder).mkdir(parents=True)
+                shutil.copy2(tool, self.there / folder)
+                self.assert_moved(self.pull())
+                shutil.rmtree(self.there / folder)
 
     def test_a_background_session_with_no_process_is_not_open_unless_it_is_working(self):
         entry = {"name": "acme-coordinator", "cwd": str(self.repo), "kind": "background"}

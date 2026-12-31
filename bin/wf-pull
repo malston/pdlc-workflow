@@ -85,10 +85,19 @@ for folder do
     [ -d "$tree" ] && echo "folder $tree"
   done
 done; true"""
-SESSIONS = """
-PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+# A command over ssh gets a short PATH. The message of kit_folders names these folders.
+FIND_TOOLS = """
+PATH="$PATH:$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+"""
+KITS = FIND_TOOLS + """
+command -v claude-kit >/dev/null || { echo "not found"; exit; }
+claude-kit kits </dev/null"""
+SESSIONS = FIND_TOOLS + """
 unset CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AGENT_VIEW
-for config in "$HOME/.claude" "$HOME"/.claude-* "$1"; do
+seen=:
+for config in "$HOME/.claude" "$HOME"/.claude-* "$@"; do
+  case "$seen" in *":$config:"*) continue;; esac
+  seen="$seen$config:"
   [ -d "$config/projects" ] || continue
   [ "$config" = "$HOME/.claude" ] || export CLAUDE_CONFIG_DIR="$config"
   list=$("${CLAUDE_BIN:-claude}" agents --json </dev/null) || exit 1
@@ -132,6 +141,7 @@ class Machine:
         self.host = host
         self.name = host or "this machine"
         self.home = self.run('cd "$HOME" && pwd -P').strip()
+        self.kits = []  # the config folder of each kit it has: see kit_folder
 
     def real(self, path):
         """The path with no link in it, if it is on this machine."""
@@ -154,6 +164,7 @@ class Project:
     roots: list[str]
     repo: str
     kit: str
+    registered: tuple[str, ...]  # every root in the registry there, those that are gone included
 
 
 def say(text):
@@ -178,6 +189,13 @@ def replace_all(text, pairs):
     for old, new in pairs:
         text = text.replace(f"{old}/", f"{new}/")
     return text
+
+
+def same_folder(one, two):
+    try:
+        return os.path.samefile(one, two)
+    except OSError:  # one of them is not there
+        return os.path.realpath(one) == os.path.realpath(two)
 
 
 def escaped(path):
@@ -261,7 +279,7 @@ class Pull:
         for key, value in values.items():
             if not isinstance(value, str) or not value or value.startswith("<"):
                 raise PullError(f"{self.there.name}:{profile}/workflow.toml has no {key} yet. Finish the setup there first.")
-        return Project(values["session_prefix"], profile, roots, expand(values["product_repo"]), values["kit"])
+        return Project(values["session_prefix"], profile, roots, expand(values["product_repo"]), values["kit"], tuple(roots))
 
     def find_folders(self, project):
         """The folders to copy, those of its worktrees included, and all the worktrees."""
@@ -340,10 +358,12 @@ class Pull:
 
     # Whether it can be moved
 
-    def check_place(self, folders):
+    def check_place(self, project, folders):
+        """Refuse a place on this machine that belongs to something else."""
         plugin = pdlc_profile._main_checkout(PLUGIN) or PLUGIN
         tasks = pdlc_inbox.load_settings().tasks.resolve() if pdlc_inbox.settings_path().exists() else None
         registered = pdlc_profile.load_registry()
+        self.check_registry(project, registered)
         for place in (self.local(folder).resolve() for folder in folders):
             inside = next((profile.path for profile in registered if profile.path.is_relative_to(place)), None)
             if inside:  # the guard blocks every command while it is gone
@@ -353,22 +373,54 @@ class Pull:
             if tasks and tasks.is_relative_to(place):
                 raise PullError(f"{place} holds your beads task list, which is in use. Bring it up to date with beads and git instead.")
 
-    def kit_folder(self, kit):
-        """The kit's config folder on this machine."""
-        try:
-            result = subprocess.run(["claude-kit", "kits"], capture_output=True, text=True)
-        except OSError as exc:
-            raise PullError("cannot find claude-kit on PATH. docs/setup.md says where to get it.") from exc
-        if result.returncode != 0:
-            raise PullError(f"`claude-kit kits` failed: {' '.join(result.stderr.split())}")
-        kits = dict(line.split("\t")[:2] for line in result.stdout.splitlines() if "\t" in line)
-        if kit not in kits:
-            raise PullError(f"the project uses the kit {kit}, and there is no kit called {kit} here. Yours are: {', '.join(kits) or 'none'}.")
-        return Path(kits[kit]).resolve()
+    def check_registry(self, project, registered):
+        """Refuse to replace another project's profile, and to register a root that already has one.
 
-    def open_sessions(self, machine, name, config, folders):
+        The first profile with a root wins, so its rules would stay in force.
+        """
+        profile = self.local(project.profile)
+        for other in registered:
+            if same_folder(other.path, profile):
+                roots = [self.correct(f"{root}/") for root in project.registered]
+                for root in other.roots:
+                    if not any(same_folder(root, own) for own in roots):
+                        raise PullError(
+                            f"{profile} is registered on this machine with the folder {root}, which is not a folder of {project.name} on "
+                            f"{self.there.name}. So it may be the profile of another project, and nothing was copied. If you do not need "
+                            f"that entry, run `wf-init --remove {profile}` from a plain terminal. Then run wf-pull again."
+                        )
+            else:
+                for root in other.roots:
+                    if any(same_folder(root, self.local(own)) for own in project.roots):
+                        raise PullError(
+                            f"{root} already belongs to another profile on this machine, {other.path}, and its rules would stay in "
+                            f"force. So nothing was copied. If you do not need that profile, run `wf-init --remove {other.path}` from a "
+                            "plain terminal. Then run wf-pull again."
+                        )
+
+    def kit_folder(self, machine, kit):
+        """The kit's config folder on a machine. Notes those of its other kits too, where a session can be open."""
         try:
-            lists = [json.loads(text) for text in machine.run(SESSIONS, config).split("\0")[:-1]]
+            lines = machine.run(KITS).splitlines()
+        except PullError as exc:
+            raise PullError(f"`claude-kit kits` failed on {machine.name}, so nothing was copied: {exc}") from exc
+        if lines == ["not found"]:
+            raise PullError(
+                f"cannot find claude-kit on {machine.name}, so nothing was copied. wf-pull looked on PATH, and in ~/bin, ~/.local/bin, "
+                "/opt/homebrew/bin and /usr/local/bin. docs/setup.md says where to get it."
+            )
+        kits = dict(line.split("\t")[:2] for line in lines if "\t" in line)
+        if kit not in kits:
+            raise PullError(
+                f"the project uses the kit {kit}, and there is no kit called {kit} on {machine.name}, so nothing was copied. "
+                f"The kits there are: {', '.join(kits) or 'none'}."
+            )
+        machine.kits = list(kits.values())
+        return kits[kit]
+
+    def open_sessions(self, machine, name, folders):
+        try:
+            lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits).split("\0")[:-1]]
             # One that waits for an answer and has no process does nothing until someone opens it again.
             running = [session for sessions in lists for session in sessions
                        if session.get("kind") != "background" or session.get("state") != "blocked" or session.get("pid")]
@@ -466,15 +518,15 @@ class Pull:
                     f"to {self.there.name}. If you do not need it, rename the folder. Then run wf-pull again."
                 )
 
-    def check_closed(self, project, config, every, schedules):
-        there = self.open_sessions(self.there, project.name, f"{self.there.home}/{config.relative_to(self.here.home)}", every)
+    def check_closed(self, project, every, schedules):
+        there = self.open_sessions(self.there, project.name, every)
         if there:
             raise PullError(
                 f"{project.name} is still open on {self.there.name}, so it was not moved:\n{some(there)}\n\n"
                 f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again.\n\n"
                 f"{self.prepare_message(project, schedules)}"
             )
-        here = self.open_sessions(self.here, project.name, config, [self.local(folder) for folder in every])
+        here = self.open_sessions(self.here, project.name, [self.local(folder) for folder in every])
         if here:
             raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{some(here)}")
 
@@ -643,10 +695,9 @@ class Pull:
 
     # The conversation
 
-    def find_conversation(self, project, config):
-        """The coordinator's newest saved conversation there: its transcript, its log and its line, or None."""
+    def find_conversation(self, project, there):
+        """The coordinator's newest saved conversation in the kit's folder there: its transcript, its log and its line, or None."""
         labels = {f"{project.name}-coordinator", f"{Path(project.repo).name}-coordinator"}
-        there = f"{self.there.home}/{config.relative_to(self.here.home)}"
         found, log = [], None
         for line in self.there.run(LOGS, there).splitlines():
             if line.startswith("log "):
@@ -716,14 +767,18 @@ class Pull:
     def move(self, wanted, dry_run):
         project = self.find_project(wanted)
         folders, every = self.find_folders(project)
-        self.check_place(folders)
-        config = self.kit_folder(project.kit)
-        if not config.is_relative_to(self.here.home):
-            raise PullError(f"the kit {project.kit} keeps its files in {config}, outside your home folder, and wf-pull cannot use that.")
+        self.check_place(project, folders)
+        config_there = self.kit_folder(self.there, project.kit)
+        if not self.there.run('[ ! -d "$1" ] || echo yes', config_there):
+            raise PullError(
+                f"the kit {project.kit} has the folder {config_there} on {self.there.name}, and there is no such folder, so wf-pull "
+                "cannot tell whether a session is open. Nothing was copied."
+            )
+        config = Path(os.path.realpath(self.kit_folder(self.here, project.kit)))
         schedules = self.there.run(SCHEDULES, *folders).splitlines()
-        self.check_closed(project, config, every, schedules)
+        self.check_closed(project, every, schedules)
         self.check_here(folders, every)
-        conversation = self.find_conversation(project, config)
+        conversation = self.find_conversation(project, config_there)
         if dry_run:
             say(f"Would copy from {self.there.name}:\n" + some(self.local(f) for f in [*folders, project.profile]))
             say(f"  {conversation[0]}" if conversation else "  no conversation: none was found")
@@ -741,7 +796,7 @@ class Pull:
             stay += [place / link for link in self.correct_links(self.partial(place), self.homes, folder, self.tracked_there)]
         transcript = self.fetch_conversation(project, config, conversation) if conversation else None
         # The copy can take minutes, so look again just before anything here changes.
-        self.check_closed(project, config, every, schedules)
+        self.check_closed(project, every, schedules)
         self.check_here(folders, every)
         self.swap(folders, every)
         if conversation:
