@@ -1515,6 +1515,22 @@ if sys.orig_argv[1].endswith("wf-pull"):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-pull: stopped\n"))
         self.assertEqual(self.snapshot(self.here), before)
 
+    def test_stops_when_the_product_repo_is_outside_the_home_folder_and_is_no_root(self):
+        """It is no worktree that can stay: the project cannot work without it."""
+        vault = self.tmp / "vault/acme"
+        self.git(self.there, "clone", "-q", str(self.repo), str(vault))
+        workflow = self.profile / "workflow.toml"
+        workflow.write_text(workflow.read_text().replace(f'product_repo = "{self.repo}"', f'product_repo = "{vault}"'))
+        before = self.snapshot(self.here)
+        for conversation in ("a conversation", "none"):
+            for args in ((), ("acme", "--from", "other-mac", "--dry-run")):
+                with self.subTest(conversation, args=args):
+                    result = self.pull(*args)
+                    self.assert_refused(result, f"{vault} on other-mac is outside the home folder there, so it has no place here")
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(self.snapshot(self.here), before)
+            self.log.unlink(missing_ok=True)
+
     def test_refuses_what_it_cannot_move_safely(self):
         def workflow(old, new):
             path = self.profile / "workflow.toml"
