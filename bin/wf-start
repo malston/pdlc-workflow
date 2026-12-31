@@ -424,7 +424,7 @@ def go_to(session, label):
     print(f"Go to {label} in Rex.")
 
 
-def wait_for_prompt(session, block, show, again):
+def wait_for_prompt(session, block, seconds, show, again):
     """Wait until the shell in the block can take a command. A startup file may ask something first, and would read it as the answer."""
     at = ["-s", session, "-b", block]
 
@@ -434,12 +434,15 @@ def wait_for_prompt(session, block, show, again):
         except (StartError, ValueError):
             return None
 
-    seconds = float(os.environ.get("PDLC_PROMPT_SECONDS", PROMPT_SECONDS))
     before = pdlc_rex.wait_for_prompt(process, seconds / 12)
     if before:
         return
-    screen = [line.rstrip() for line in rex("capture", *at).splitlines() if line.strip()]
-    print("wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on. Its screen ends with:")
+    try:
+        screen = [line.rstrip() for line in rex("capture", *at).splitlines() if line.strip()]
+    except StartError:  # the screen is only information
+        screen = []
+    ends_with = " Its screen ends with:" if screen else ""
+    print(f"wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on.{ends_with}")
     print("".join(f"  {line}\n" for line in screen[-3:]), end="", flush=True)
     show()
     after = pdlc_rex.wait_for_prompt(process, seconds * 11 / 12)
@@ -622,6 +625,10 @@ def start(args):
         if own_name or not ROLE_LABEL.search(named):
             rex("session", "rename", own, label)
         os.execvp(command[0], command)
+    try:
+        seconds = pdlc_rex.prompt_seconds(PROMPT_SECONDS)
+    except ValueError as exc:
+        raise StartError(str(exc)) from exc
     # The command is typed into a shell, not passed to rex. A shell Rex opens
     # itself finds the user's own python3, and is still there after /exit.
     # Rex finds a block only when its session is named too.
@@ -633,7 +640,7 @@ def start(args):
     else:
         new = rex_json("new", label, "-c", folder)
         session, opened = new["session_id"], new["initial_windows"][0]["block_ids"][0]
-    wait_for_prompt(session, opened, lambda: session == own or go_to(session, label), again)
+    wait_for_prompt(session, opened, seconds, lambda: session == own or go_to(session, label), again)
     try:
         rex("send", "-s", session, "-b", opened, "--", typed + "\r")
     except StartError as exc:

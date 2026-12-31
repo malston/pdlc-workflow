@@ -245,6 +245,28 @@ class WfStartTest(WfStartBase):
         self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
         self.assert_typed("session:new", "block:new", self.command())
 
+    def test_a_failed_capture_does_not_end_the_start(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        threading.Timer(2, shell.type, ["n"]).start()
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), FAKE_REX_FAIL="capture", PDLC_PROMPT_SECONDS="12")
+        self.assert_ok(result)
+        self.assertEqual(
+            result.stdout,
+            "wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on.\n"
+            "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n",
+        )
+        self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
+        self.assert_typed("session:new", "block:new", self.command())
+
+    def test_a_bad_number_of_seconds_is_refused_before_anything_opens(self):
+        for seconds in ("abc", "", "0", "-1", "nan", "inf"):
+            for place in ([], ["--window"], ["--split", "left"]):
+                with self.subTest(seconds=seconds, place=place):
+                    result = self.start("coderay", *place, in_rex=True, PDLC_PROMPT_SECONDS=seconds)
+                    self.assert_refused(result)
+                    self.assertEqual(result.stderr, f"wf-start: PDLC_PROMPT_SECONDS must be a number of seconds above 0, not {seconds!r}.\n")
+
     def test_types_nothing_when_the_answer_does_not_come(self):
         shell = self.open_shell(ASKS["bash"])
         shell.read_until("Source it? ")

@@ -150,7 +150,18 @@ if not blocks:
 if len(blocks) == 1:
     # A start command goes in when Rex cannot say what runs there, too: every role starts this way.
     if command == "send" and starts_claude(text):
-        if pdlc_rex.wait_for_prompt(lambda: process_or_none(blocks[0]), float(os.environ.get("PDLC_PROMPT_SECONDS", 20))) is False:
+        try:
+            seconds = pdlc_rex.prompt_seconds(20)
+        except ValueError as exc:
+            sys.exit(f"wf-session: {exc}")
+        readings = []
+        def read_process():
+            readings.append(process_or_none(blocks[0]))
+            return readings[-1]
+        if pdlc_rex.wait_for_prompt(read_process, seconds) is False:
+            front = [name for name in map(pdlc_rex.program_in_front, readings) if name][-1]
+            if front.lstrip("-") not in pdlc_rex.SHELLS:
+                sys.exit(f"wf-session: {front} is in front in {label}, and a start command needs a shell there, so nothing was typed. Read the screen with wf-session tail {label}. Send this again only if the shell is back in front.")
             sys.exit(f"wf-session: the shell in {label} is not at its prompt, so nothing was typed. A startup file may be asking something: read the screen with wf-session tail {label}. Leave the answer to the owner, and send this again once the prompt is there.")
     elif command == "send" and in_front(blocks[0]).lstrip("-") in pdlc_rex.SHELLS:
         sys.exit(f"wf-session: a shell is in front in {label}, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b {blocks[0]} send {label} TEXT")

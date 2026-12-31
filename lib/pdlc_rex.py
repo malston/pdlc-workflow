@@ -6,6 +6,7 @@ wf-session runs it with whatever python3 is on PATH, so keep the syntax valid
 on Python 3.7.
 """
 
+import math
 import os
 import subprocess
 import termios
@@ -54,6 +55,20 @@ def at_prompt(process):
             os.close(terminal)
     except (OSError, termios.error):  # it has just ended, or its terminal is not ready
         return False
+
+
+def prompt_seconds(default):
+    """How many seconds to wait for the prompt: PDLC_PROMPT_SECONDS, else the default. Raises ValueError if no wait can be that long."""
+    value = os.environ.get("PDLC_PROMPT_SECONDS")
+    if value is None:
+        return default
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = 0
+    if not 0 < seconds < math.inf:  # nan is refused here too
+        raise ValueError("PDLC_PROMPT_SECONDS must be a number of seconds above 0, not {!r}.".format(value))
+    return seconds
 
 
 def wait_for_prompt(read_process, seconds):

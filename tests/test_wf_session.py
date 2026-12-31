@@ -831,6 +831,28 @@ class ShellInFrontTest(WfSessionTest):
                 self.assertEqual((result.returncode, self.typed()), (1, []))
                 self.assertIn("not at its prompt, so nothing was typed", result.stderr)
 
+    def test_a_bad_number_of_seconds_is_refused_before_a_start_command_is_typed(self):
+        for seconds in ("abc", "", "0", "-1", "nan", "inf"):
+            with self.subTest(seconds):
+                self.env["PDLC_PROMPT_SECONDS"] = seconds
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder", timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertEqual(result.stderr, f"wf-session: PDLC_PROMPT_SECONDS must be a number of seconds above 0, not {seconds!r}.\n")
+                self.assertEqual(self.typed(), [])
+
+    def test_a_start_command_is_not_typed_into_another_program_and_send_names_it(self):
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        self.set_blocks(block("only", {**CLAUDE, "pid": os.getpid()}))
+        for failed in ("none", "2"):  # what an earlier reading said still counts
+            with self.subTest(failed):
+                self.log.unlink(missing_ok=True)
+                self.env["FAKE_REX_NO_READING_AT"] = failed
+                began = time.monotonic()
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+                self.assertGreaterEqual(time.monotonic() - began, 1)  # a startup file can run a program for a moment
+                self.assertEqual((result.returncode, self.typed()), (1, []))
+                self.assertEqual(result.stderr, "wf-session: claude is in front in advisor, and a start command needs a shell there, so nothing was typed. Read the screen with wf-session tail advisor. Send this again only if the shell is back in front.\n")
+
     def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
         shell = self.open_asking_shell()
         start = "claude-kit addy --agent pdlc:builder"
