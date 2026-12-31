@@ -525,6 +525,21 @@ class WfPullTest(unittest.TestCase):
                 self.assert_refused(self.pull(), "on this machine", shown)
                 self.assertEqual(self.snapshot(self.here), before)
 
+    def test_names_a_worktree_inside_the_project_that_is_only_here(self):
+        """Its files and branches can all be there, so naming those would not be true."""
+        self.assert_moved(self.pull())
+        for name in ("fix", "logo-2"):
+            self.git(self.new, "worktree", "add", "-q", "--detach", str(self.new / ".claude/worktrees" / name))
+        before = self.snapshot(self.here)
+        for work in ("none", "a new file"):
+            with self.subTest(work):
+                result = self.pull()
+                shown = result.stderr.split("only on this machine:\n")[1].split("\nNo project was changed.")[0].splitlines()
+                self.assertEqual(sorted(shown), [f"  the worktree {self.new}/.claude/worktrees/{name}" for name in ("fix", "logo-2")])
+                self.assertEqual(self.snapshot(self.here), before)
+                self.write(self.new / ".claude/worktrees/fix/mine.txt", "mine\n")
+                before = self.snapshot(self.here)
+
     def test_stops_when_the_repo_there_cannot_be_read(self):
         self.clone_here()
         self.write(self.new / "app.py", "print('here')\n")

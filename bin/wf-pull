@@ -564,6 +564,11 @@ class Pull:
             else:
                 found.append(f"the file {name}")
         for repo, names in inside.items():
+            git = f"./{repo.relative_to(place)}/.git"
+            if git in ours and git not in theirs:  # a file, as in a worktree or a submodule
+                if Path(self.git_here(repo, "rev-parse", "--absolute-git-dir").strip(), "commondir").exists():  # only a worktree has it
+                    found.append(f"the worktree {repo}")
+                    continue
             there = str(Path(folder, repo.relative_to(place)))
             objects = {}
             refs = self.git_here(repo, "for-each-ref", "--format=%(objectname) the branch or tag %(refname:short)", "refs/heads", "refs/tags")
