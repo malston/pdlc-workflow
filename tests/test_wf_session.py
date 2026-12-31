@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -45,7 +46,7 @@ elif sys.argv[1:3] == ["block", "ls"]:
 elif sys.argv[1:3] == ["block", "call"]:
     process = block_named().get("process") if "-s" in sys.argv and sys.argv[-1] == "process" else None
     calls = [json.loads(line)[1:] for line in Path(os.environ["FAKE_REX_LOG"]).read_text().splitlines()]
-    if process is None or os.environ.get("FAKE_REX_NO_READING_AT") == str(sum(call[:2] == ["block", "call"] for call in calls)):
+    if process is None or str(sum(call[:2] == ["block", "call"] for call in calls)) in os.environ.get("FAKE_REX_NO_READING_AT", "").split():
         print("Error: block target not found", file=sys.stderr)
         sys.exit(3)
     print(process if isinstance(process, str) else json.dumps(process))
@@ -843,7 +844,7 @@ class ShellInFrontTest(WfSessionTest):
     def test_a_start_command_is_not_typed_into_another_program_and_send_names_it(self):
         self.env["PDLC_PROMPT_SECONDS"] = "1"
         self.set_blocks(block("only", {**CLAUDE, "pid": os.getpid()}))
-        for failed in ("none", "2"):  # what an earlier reading said still counts
+        for failed in ("", "2 3 4 5 6 7 8 9"):  # what an earlier reading said still counts
             with self.subTest(failed):
                 self.log.unlink(missing_ok=True)
                 self.env["FAKE_REX_NO_READING_AT"] = failed
@@ -853,6 +854,14 @@ class ShellInFrontTest(WfSessionTest):
                 self.assertEqual((result.returncode, self.typed()), (1, []))
                 self.assertEqual(result.stderr, "wf-session: claude is in front in advisor, and a start command needs a shell there, so nothing was typed. Read the screen with wf-session tail advisor. Send this again only if the shell is back in front.\n")
 
+    def test_send_names_the_program_that_was_in_front_last(self):
+        self.env["PDLC_PROMPT_SECONDS"] = "2"
+        self.set_blocks(block("only", {"name": "vim", "pid": os.getpid()}))
+        threading.Timer(0.8, self.set_blocks, [block("only", {**CLAUDE, "pid": os.getpid()})]).start()
+        result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+        self.assertEqual((result.returncode, self.typed()), (1, []))
+        self.assertIn("wf-session: claude is in front in advisor", result.stderr)
+
     def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
         shell = self.open_asking_shell()
         start = "claude-kit addy --agent pdlc:builder"
@@ -861,7 +870,7 @@ class ShellInFrontTest(WfSessionTest):
         self.assertEqual((result.returncode, self.typed()), (1, []))
         self.assertIn("not at its prompt, so nothing was typed", result.stderr)
         shell.type("n")
-        self.env["PDLC_PROMPT_SECONDS"] = "20"
+        del self.env["PDLC_PROMPT_SECONDS"]
         result = self.run_session("send", "advisor", start)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(self.typed()[0], start)

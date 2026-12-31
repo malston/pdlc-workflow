@@ -93,10 +93,12 @@ class WaitForPromptTest(unittest.TestCase):
         found = pdlc_rex.wait_for_prompt(read_process, seconds)
         return found, len(taken), time.monotonic() - began
 
-    def test_a_failed_reading_does_not_undo_that_the_shell_was_not_ready(self):
-        found, _, took = self.readings(1, "not ready", "not ready", "failed")
-        self.assertIs(found, False)
-        self.assertGreaterEqual(took, 1)
+    def test_failed_readings_do_not_undo_what_an_earlier_one_said(self):
+        for said in (["not ready", "not ready"], ["ready"]):
+            with self.subTest(said):
+                found, _, took = self.readings(1, *said, "failed")
+                self.assertIs(found, False)
+                self.assertGreaterEqual(took, 1)
 
     def test_the_wait_goes_on_after_a_failed_reading(self):
         found, taken, _ = self.readings(20, "not ready", "not ready", "failed", "ready")
