@@ -595,6 +595,56 @@ class WfPullTest(unittest.TestCase):
                 self.assert_refused(self.pull(), "on this machine", shown)
                 self.assertEqual(self.snapshot(self.here), before)
 
+    NOTES = ("handoff.md", "carry-forward.md", "rulings.md")
+
+    def test_a_note_that_wf_init_made_here_does_not_stop_the_next_pull(self):
+        for missing in (("rulings.md",), self.NOTES):
+            with self.subTest(missing):
+                shutil.rmtree(self.here / "code", ignore_errors=True)
+                for name in missing:
+                    (self.repo / ".claude/advisor" / name).unlink(missing_ok=True)
+                self.assert_moved(self.pull())
+                for name in missing:
+                    self.assertEqual((self.new / ".claude/advisor" / name).read_text(), (REPO / "templates" / name).read_text())
+                self.assert_moved(self.pull())
+
+    def test_a_note_that_wf_init_made_before_it_failed_does_not_stop_the_next_pull(self):
+        (self.repo / ".claude/advisor/rulings.md").unlink()
+        registry = self.here / "registry"  # it can be read and locked, but not written
+        for name in ("profiles.toml", "profiles.toml.lock"):
+            self.write(registry / name, "")
+        self.link(self.here / ".config/pdlc/profiles.toml", registry / "profiles.toml")
+        registry.chmod(0o500)
+        self.addCleanup(registry.chmod, 0o700)
+        result = self.pull()
+        self.assertIn("cannot write", result.stderr)
+        self.assertIn("Still missing: the entry in the registry", result.stderr)
+        self.assertTrue((self.new / ".claude/advisor/rulings.md").exists())
+        registry.chmod(0o700)
+        self.assert_moved(self.pull())
+
+    def test_stops_for_a_note_here_that_is_not_as_wf_init_made_it_or_is_in_another_place(self):
+        (self.repo / ".claude/advisor/rulings.md").unlink()
+        self.assert_moved(self.pull())
+        template = (REPO / "templates/rulings.md").read_text()
+        cases = {
+            ".claude/advisor/rulings.md": template + "One more line.\n",
+            ".claude/advisor/carry-forward.md": template,
+            ".claude/advisor/plan.md": template,
+            ".claude/advisor/old/rulings.md": template,
+            "rulings.md": template,
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                path = self.new / name
+                was = path.read_text() if path.exists() else None
+                self.write(path, text)
+                before = self.snapshot(self.here)
+                self.assert_refused(self.pull(), "only on this machine", f"the file ./{name}")
+                self.assertEqual(self.snapshot(self.here), before)
+                path.unlink() if was is None else path.write_text(was)
+        self.assert_moved(self.pull())
+
     def test_names_a_worktree_inside_the_project_that_is_only_here(self):
         """Its files and branches can all be there, so naming those would not be true."""
         self.assert_moved(self.pull())

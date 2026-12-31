@@ -39,6 +39,7 @@ REBUILT = (".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache
 GIT_OWN = "fsmonitor--daemon*"  # the files of git's file monitor, inside .git
 REFS = "refs"  # git keeps a file here with the name of each branch and tag, and any name can be a branch
 GIT_FILES = ("config", "config.worktree", "gitdir", "alternates")  # these can hold full paths
+STATE_NOTES = ("handoff.md", "carry-forward.md", "rulings.md")  # wf-init makes each that is missing, from its template
 CORRECTED = ("workflow.toml", "workflow-rules.md")  # decisions.md is history, so it stays as written
 HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_.@+/-]+")  # rsync gives a path to a shell on the other machine
@@ -209,6 +210,7 @@ class Project:
     profile: str  # these paths are the other machine's
     roots: list[str]
     repo: str
+    state_dir: str  # the folder of the notes, in the repo
     kit: str
     registered: tuple[str, ...]  # every root in the registry there, those that are gone included
 
@@ -290,6 +292,7 @@ class Pull:
         self.stops = stops
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
+        self.state_folder = None  # where the notes of the project go here
         self.partials = []  # what was copied and is not in place yet
         self.copied = {}  # the manifest of each folder there, as it was copied
         self.rules = {}  # for each folder there, the names that are not copied, and the folders in it where they are
@@ -368,11 +371,12 @@ class Pull:
         profile, roots, workflow, problem = found[0]
         if problem:
             raise PullError(problem)
-        values = {key: workflow.get(key) for key in ("session_prefix", "product_repo", "kit")}
+        values = {key: workflow.get(key) for key in ("session_prefix", "product_repo", "state_dir", "kit")}
         for key, value in values.items():
             if not isinstance(value, str) or not value or value.startswith("<"):
                 raise PullError(f"{self.there.name}:{profile}/workflow.toml has no {key} yet. Finish the setup there first.")
-        return Project(values["session_prefix"], profile, roots, expand(values["product_repo"]), values["kit"], tuple(roots))
+        repo = expand(values["product_repo"])
+        return Project(values["session_prefix"], profile, roots, repo, values["state_dir"], values["kit"], tuple(roots))
 
     def find_folders(self, project):
         """The folders to copy, those of its worktrees included, and all the worktrees."""
@@ -394,6 +398,7 @@ class Pull:
         for folder in folders:
             self.local(folder)
         self.local(project.profile)
+        self.state_folder = (self.local(project.repo) / project.state_dir).resolve()
         if any(is_in(project.profile, folder) for folder in folders):
             raise PullError(f"the profile {project.profile} is inside a folder of the project, and wf-pull cannot move that.")
         seen = {}
@@ -542,6 +547,7 @@ class Pull:
         """What the folder on this machine has that the other machine's does not.
 
         A file counts as there when the same file is there, or when the repo there has its content in some commit.
+        A note that wf-init made here, and that nobody changed, is no work.
         """
         place = self.local(folder)
         names, whole = self.rules[folder]
@@ -551,6 +557,10 @@ class Pull:
         def is_there(name):
             kind, value = theirs.get(name, ("", ""))
             return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
+
+        def is_from_wf_init(name):
+            path = place / name
+            return path.parent == self.state_folder and path.name in STATE_NOTES and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
 
         # Each folder with a file in it, at any depth, that is not the same there, .git included.
         changed = {parent for name in {*ours, *theirs} if ours.get(name) != theirs.get(name) for parent in Path(name).parents}
@@ -566,7 +576,7 @@ class Pull:
         inside = {repo: [] for repo in repos}
         found = []
         for name in ours:
-            if ".git" in Path(name).parts or is_there(name):
+            if ".git" in Path(name).parts or is_there(name) or is_from_wf_init(name):
                 continue
             repo = next((repo for repo in repos if (place / name).is_relative_to(repo)), None)
             if repo:
