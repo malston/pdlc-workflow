@@ -12,7 +12,7 @@ import shutil
 import stat
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pdlc_profile
 
@@ -214,6 +214,21 @@ def expand(word, env):
     return Path(os.path.expanduser(word))  # ~user
 
 
+def shell_word(path, env):
+    """path as a word of a hook's command, starting with ~/ when it is in the home folder of a hook run with env.
+
+    Only the rest is quoted: a shell does not expand a quoted ~/. Links are not followed. With no HOME,
+    or one that is not a full path or is /, a full path stays as it is.
+    """
+    path = PurePosixPath(path)
+    home = PurePosixPath({**os.environ, **env}.get("HOME", ""))
+    if len(home.parts) > 1 and path.is_relative_to(home):
+        # A .. in path can lead out of the home folder again.
+        if PurePosixPath(os.path.normpath(path)).is_relative_to(os.path.normpath(home)):
+            return "~/" + shlex.quote(str(path.relative_to(home)))
+    return shlex.quote(str(path))
+
+
 def called_guards(command, env):
     """Every guard file a command names, expanded with env, or [] if no word of it does."""
     try:
@@ -356,7 +371,7 @@ def check_guards(report, settings, calls, harmless=False, plugin_root=None, env=
         report.entry(f"{path}: {command}" + (f" (with the env of {env_source})" if env_source else ""))
         guards = called_guards(command, env)
         mismatches = [guard_mismatch(guard) for guard in guards] if guards else [f"cannot find the {GUARD_NAME} it runs"]
-        installed = pdlc_profile.guard_install_dir() / "hooks" / GUARD_NAME
+        installed = shell_word(pdlc_profile.guard_install_dir() / "hooks" / GUARD_NAME, env)
         for mismatch in filter(None, mismatches):
             report.fail(f"{path}: {mismatch}; point the entry at {installed} (`wf-init --install-guard`)")
         for call in calls:

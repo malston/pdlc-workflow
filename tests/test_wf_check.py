@@ -61,6 +61,7 @@ class WfCheckTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.guard_command = json.loads(result.stdout[result.stdout.index("\n{") + 1 :])["hooks"][0]["command"]
+        self.installed_guard = str(self.claude / "hooks" / "pdlc" / "hooks" / "protected_bash_guard.py")
         self.user_settings = self.claude / "settings.json"
         self.kit_settings = self.kit / "settings.json"
         self.write_settings(self.user_settings, [self.guard_group()])
@@ -249,8 +250,7 @@ class NotBlockedTest(WfCheckTest):
             self.assertEqual(result.stdout.count(outcome("blocked", call)), 2)
 
     def test_a_missing_interpreter_is_not_blocked(self):
-        guard = shlex.split(self.guard_command)[1]
-        command = shlex.join([str(self.tmp / "no-such" / "python3"), guard])
+        command = shlex.join([str(self.tmp / "no-such" / "python3"), self.installed_guard])
         self.write_settings(self.kit_settings, [self.guard_group(command)])
         result = self.run_check()
         self.assert_fails(result, outcome("NOT BLOCKED", LS_CALL) + " (exit 127)")
@@ -293,7 +293,6 @@ class NothingProtectedTest(WfCheckTest):
     def setUp(self):
         super().setUp()
         self.workflow.write_text('kit = "testkit"\n')
-        self.guard = shlex.split(self.guard_command)[1]
 
     def harmless_fail(self, path, command, why):
         return f"FAIL     {path}: {command}: does not let a harmless call through ({why}"
@@ -305,21 +304,21 @@ class NothingProtectedTest(WfCheckTest):
         """
         log = self.tmp / "calls.log"
         python = self.write_script("python3", f'#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(sys.executable)} "$@"\n')
-        return shlex.join([str(python), self.guard]), log
+        return shlex.join([str(python), self.installed_guard]), log
 
     def recorded(self, log):
         calls = log.read_text().replace("}}{", "}}\n{").splitlines()
         return [json.loads(call)["tool_input"]["command"] for call in calls]
 
     def test_a_dead_entry_beside_a_good_one_fails(self):
-        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.installed_guard])
         self.write_settings(self.kit_settings, [self.guard_group(dead)])
         result = self.run_check()
         self.assert_fails(result, self.harmless_fail(self.kit_settings, dead, "exit 127: "), "wf-check: 1 problem\n")
         self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
 
     def test_every_guard_entry_in_a_file_is_tried(self):
-        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.guard])
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.installed_guard])
         self.write_settings(self.kit_settings, [self.guard_group(), self.guard_group(dead)])
         self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, dead, "exit 127: "))
 
@@ -328,7 +327,7 @@ class NothingProtectedTest(WfCheckTest):
         slow = self.write_script("slow", "#!/bin/sh\nexec sleep 5\n")
         for python, why, extra in ((refuses, "exit 2: too old)", {}), (slow, "timed out after 1s)", {"timeout": 1})):
             with self.subTest(why=why):
-                command = shlex.join([str(python), self.guard])
+                command = shlex.join([str(python), self.installed_guard])
                 self.write_settings(self.kit_settings, [self.guard_group(command, **extra)])
                 self.assert_fails(self.run_check(), self.harmless_fail(self.kit_settings, command, why))
 
@@ -341,7 +340,7 @@ class NothingProtectedTest(WfCheckTest):
         self.assertEqual(result.stdout.count("FAIL"), 1, result.stdout)
 
     def test_the_call_runs_with_the_env_of_the_file(self):
-        command = f'"$GUARD_PYTHON" {shlex.quote(self.guard)}'
+        command = f'"$GUARD_PYTHON" {shlex.quote(self.installed_guard)}'
         group = self.guard_group(command)
         for python, passes in ((sys.executable, True), (str(self.tmp / "gone"), False)):
             with self.subTest(passes=passes):
@@ -426,7 +425,7 @@ class SettingsEntryTest(WfCheckTest):
         self.assertEqual(result.stdout.count(outcome("blocked", LS_CALL)), 4)
 
     def test_a_dead_entry_for_either_tool_fails_beside_a_good_one_for_the_other(self):
-        dead = shlex.join([str(self.tmp / "gone" / "python3"), shlex.split(self.guard_command)[1]])
+        dead = shlex.join([str(self.tmp / "gone" / "python3"), self.installed_guard])
         for workflow, said in ((WORKFLOW, outcome("NOT BLOCKED", LS_CALL) + " (exit 127)"), ('kit = "testkit"\n', "does not let a harmless call through (exit 127")):
             self.workflow.write_text(workflow)
             for tool, other in (("Bash", "Monitor"), ("Monitor", "Bash")):
@@ -565,6 +564,54 @@ class CalledGuardTest(WfCheckTest):
                 self.write_settings(self.kit_settings, [self.guard_group(f"{shlex.quote(sys.executable)} {path}")])
                 self.assert_passes(self.run_check())
 
+    def test_a_wrong_guard_is_to_be_replaced_by_the_installed_one_as_the_entry_writes_it(self):
+        stale = self.copy_guard(self.tmp / "stale", change="hooks")
+        self.write_settings(self.kit_settings, [self.guard_group(shlex.join([sys.executable, str(stale)]))])
+        file = "hooks/pdlc/hooks/protected_bash_guard.py"
+        self.assert_fails(self.run_check(), f"; point the entry at ~/.claude/{file} (`wf-init --install-guard`)\n")
+        elsewhere = self.tmp / "elsewhere"
+        self.write_settings(elsewhere / "settings.json", [self.guard_group()])
+        result = self.run_check(env=self.env(PDLC_HOME=str(elsewhere)))
+        self.assert_fails(result, f"; point the entry at {elsewhere}/{file} (`wf-init --install-guard`)\n")
+        # The entry's shell takes its home folder from the file's env block, when that sets one.
+        settings = json.loads(self.kit_settings.read_text()) | {"env": {"HOME": str(self.tmp / "other")}}
+        self.kit_settings.write_text(json.dumps(settings))
+        self.assert_fails(self.run_check(), f"; point the entry at {self.claude}/{file} (`wf-init --install-guard`)\n")
+
+    def test_the_ways_to_write_the_home_folder_that_pass_and_fail(self):
+        python, guard = "py/python3", ".claude/hooks/pdlc/hooks/protected_bash_guard.py"
+        for name in ("sam", "sam smith"):
+            home = self.tmp / name
+            shim = home / python
+            shim.parent.mkdir(parents=True)
+            shutil.copy2(self.bin / "python3", shim)
+            env = self.env(HOME=str(home), PDLC_HOME=str(home / ".claude"))
+            settings = home / ".claude" / "settings.json"
+            self.fake_claude_kit(f"testkit\t{home / '.claude'}\t\t\n")
+            splits = " " in name  # the shell splits an unquoted variable at a space
+            cases = {
+                shlex.join([str(shim), str(home / guard)]): True,
+                f"~/{python} ~/{guard}": True,
+                f'"$HOME"/{python} "$HOME"/{guard}': True,
+                f'"$HOME/{python}" "$HOME/{guard}"': True,
+                f'"${{HOME}}"/{python} "${{HOME}}"/{guard}': True,
+                f"$HOME/{python} $HOME/{guard}": not splits,
+                f"${{HOME}}/{python} ${{HOME}}/{guard}": not splits,
+                f'"~/{python}" "~/{guard}"': False,
+                f'"~/{python}" ~/{guard}': False,
+                f'~/{python} "~/{guard}"': False,
+            }
+            for command, works in cases.items():
+                with self.subTest(home=name, command=command):
+                    self.write_settings(settings, [self.guard_group(command)])
+                    for args in ([], ["--python", str(shim)]):
+                        said = self.run_check("--install-guard", *args, env=env, script=WF_INIT)
+                        self.assertEqual((said.returncode, said.stderr), (0, ""), said.stdout)
+                        self.assertEqual(f"  {settings}: has the guard entry\n" in said.stdout, works, said.stdout)
+                        self.assertEqual("Fix the guard entry in" in said.stdout, not works, said.stdout)
+                    checked = self.run_check(env=env)
+                    self.assert_passes(checked) if works else self.assert_fails(checked, str(settings))
+
     def test_an_entry_naming_the_guard_only_in_a_comment_fails(self):
         self.write_settings(self.kit_settings, [self.guard_group("exit 2 # see protected_bash_guard.py")])
         self.assert_fails(self.run_check(), f"FAIL     {self.kit_settings}: ")
@@ -582,7 +629,7 @@ class CalledGuardTest(WfCheckTest):
 
     def test_every_guard_word_in_a_command_is_compared(self):
         stale = self.copy_guard(self.tmp / "stale", change="hooks")
-        command = f"test -f {shlex.quote(shlex.split(self.guard_command)[1])} && {shlex.join([sys.executable, str(stale)])}"
+        command = f"test -f {shlex.quote(self.installed_guard)} && {shlex.join([sys.executable, str(stale)])}"
         self.write_settings(self.kit_settings, [self.guard_group(command)])
         self.assert_fails(self.run_check(), f"{stale} differs from")
 

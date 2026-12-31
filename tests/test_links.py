@@ -100,7 +100,11 @@ class LinkCommandTest(unittest.TestCase):
 
 class SetupTextTest(unittest.TestCase):
     def test_no_command_after_the_link_runs_a_script_by_path(self):
-        self.assertEqual(re.findall(r"\S*bin/wf-\w[\w-]*", SETUP), [])
+        # A computer that has a shared settings.json and not much else may not have the links yet.
+        sharing = section("Sharing settings between computers")
+        by_path = r"[^\s`]*bin/wf-\w[\w-]*"
+        self.assertEqual(set(re.findall(by_path, sharing)), {"<pdlc>/bin/wf-init", "<pdlc>/bin/wf-check"})
+        self.assertEqual(re.findall(by_path, SETUP.replace(sharing, "")), [])
         self.assertNotIn("scripts by path", SETUP)
 
     def test_it_says_that_the_folder_must_be_on_path(self):
