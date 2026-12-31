@@ -22,6 +22,7 @@ bin/wf-inbox                     reports issues, sessions and handoffs that wait
 bin/wf-init                      sets up a project: profile, registry entry, memory files, excludes
 bin/wf-check                     runs a canary Bash call through the guard per protected entry, or a harmless one when nothing is protected
 bin/wf-stage                     builds a clean-room folder from a manifest
+bin/wf-pull                      moves a project from another machine to this one, over ssh
 bin/wf-names                     checks files for names that must not be published
 hooks/hooks.json                 PreToolUse Bash|Monitor -> protected_bash_guard.py, inbox_guard.py; SessionStart -> print_rules.py
 hooks/protected_bash_guard.py    refuses commands that name a protected folder; entries read from registered profiles
@@ -31,6 +32,7 @@ hooks/clean_room_guard.py        limits a clean-room session to its folder; writ
 lib/pdlc_profile.py              finds a session's profile through the registry (shared by hooks and bin/)
 lib/pdlc_settings.py             finds the settings files that need the guard entry and judges it (shared by wf-check and wf-init)
 lib/pdlc_inbox.py                reads inbox.toml (shared by wf-inbox and wf-start)
+lib/pdlc_conversation.py         reads a role's conversations from session-start.log (shared by wf-start and wf-pull)
 lib/pdlc_rex.py                  names the program in front in a Rex block (shared by wf-session and wf-inbox)
 lib/pdlc_names.py                finds forbidden words by keyed hash (shared by wf-names and the tests)
 lib/forbidden-words.hmac         the keyed hashes of the forbidden words
@@ -195,6 +197,22 @@ Not covered: a session with one terminal block and some other program in front, 
 **Waiting for a session.** `wf-session wait` judges only the screen, and a screen can mislead: a session showing a shell's detail reads as idle while it works, and a done line can be indented, bulleted or scrolled out of view. So whenever a session stops, done or needing an answer, it creates a done file, `<state_dir>/reports/<name>.done`, as its last step, and `wf-session wait-for LABEL FILE [MAX_SECONDS]` blocks until that file exists and the session is idle, by the same two idle readings in a row as `wait`, both taken once the file exists. It then prints the file and the session's last 40 lines. Exit codes match `wait`: 2 on a timeout (default 3600 s), saying whether the file or the two idle readings were missing, and 1 on a failed rex call.
 
 **Reading a state once.** `wf-session state LABEL [LINES]` prints `busy`, `idle` or `prompt`, then the last lines, all from one reading of the screen. An open prompt counts before work in the background. One reading can show a pause between two steps as idle. In every command, LABEL can also be a session ID, and an ID wins over a label that copies it.
+
+## Moving a project
+
+A project is more than its repo: the profile, the registry entry and the coordinator's conversation are outside it. `wf-pull PROJECT --from HOST` moves all of it to this machine over ssh.
+
+- **One project at a time, whole.** Its roles work through the same folders and the same Rex, so they cannot be split over two machines. It copies every root and every git worktree under the home folder. A worktree elsewhere is named and stays.
+- **Not a clone, and not a sync.** A clone has no notes, unpushed branches or uncommitted work. Keeping two machines in step would let two coordinators work from one state. So it copies once, and only while no session of the project is open on either machine. It asks `claude agents --json` for each config folder, and stops when that fails. A session counts by its folder or by the project's prefix. A background session that waits for an answer and has no process does not count, since it does nothing until someone opens it again. The copy can take minutes, so it asks again just before it puts the folders in place. The message it prints has the coordinator write everything down first.
+- **Nothing changes on the other machine.** The scripts it runs there only read.
+- **A copy that is cut short does no harm.** It copies to `<name>.wf-pull-partial`, compares the checksum of every file, and only then puts the folders in place. If that goes wrong, or git shows another commit or other changes here than there, it puts the old folders back. The registry entry comes last, through `wf-init`, since the guard blocks every command while a registered profile is missing or broken. It never copies `profiles.toml`, which names projects this machine does not have.
+- **Nothing here is lost.** A folder in the way is renamed. It stops when that folder has a commit, stash, worktree, staged file or file whose content the other machine lacks, in a repo inside it too, since a renamed folder is easy to forget. An older version of a note that git does not hold counts as well: only the owner can say that it is older. A kept worktree goes on with its kept repo. It refuses to replace a folder that holds a registered profile. It keeps a copy of a profile it replaces, and refuses to replace one that protects a folder the incoming profile does not. A conversation that went on in both places is left alone.
+- **Paths.** The home folder is replaced in `workflow.toml`, `workflow-rules.md`, git's own files and links. Another repo inside the project, such as one that a saved run keeps, stays exactly as it was. Notes and `decisions.md` stay as written, and the message has the coordinator add a line about it. It takes only plain characters in a path, since rsync hands paths to a shell on the other machine.
+- **Two folders it refuses.** The one pdlc runs from, which every project uses, and the beads task list, which is a live database.
+
+`wf-start` in a repo with notes but no profile says that the project may be set up on another machine, before it offers a new setup.
+
+Not covered: what a project keeps outside its folders, such as a database or a schedule. It names each launchd, systemd and crontab entry that holds the project's path. Read deny rules are in the settings, so it says to add them.
 
 ## The inbox
 

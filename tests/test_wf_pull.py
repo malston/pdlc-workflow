@@ -1,0 +1,659 @@
+"""Tests for bin/wf-pull, with real git, rsync and wf-init between two temp home folders.
+
+A fake ssh runs the command on this machine with the other home folder. The fake
+claude-kit lists the kits, and the fake claude prints the sessions of a config folder.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SESSION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"
+
+FAKE_SSH = f"""#!{sys.executable}
+import os, sys
+args = sys.argv[1:]
+while args[0].startswith("-"):
+    args = args[2:]
+if args[0] != "other-mac":
+    sys.exit("ssh: Could not resolve hostname " + args[0])
+other = os.environ["OTHER_HOME"]
+env = {{k: v for k, v in os.environ.items() if not k.startswith(("PDLC_", "GIT_"))}}
+os.chdir(other)
+os.execve("/bin/sh", ["sh", "-c", " ".join(args[1:])], {{**env, "HOME": other, "ON_OTHER": "1"}})
+"""
+
+FAKE_KIT = f"""#!{sys.executable}
+import os, sys
+assert sys.argv[1:] == ["kits"], sys.argv
+home = os.environ["HOME"]
+print(f"main\\t{{home}}/.claude\\t\\tc\\naddy\\t{{home}}/.claude-addy\\t\\tcadd")
+"""
+
+FAKE_CLAUDE = f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+assert sys.argv[1:] == ["agents", "--json"], sys.argv
+if os.environ.get("CLAUDE_CODE_DISABLE_AGENT_VIEW"):
+    sys.exit("'agents' is disabled by CLAUDE_CODE_DISABLE_AGENT_VIEW.")
+if os.environ.get("ON_OTHER") and os.environ.get("FAKE_AGENTS_FAIL"):
+    sys.exit("agents: fake failure")
+running = Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ["HOME"] + "/.claude") / "running.json"
+print(running.read_text() if running.exists() else "[]")
+"""
+
+
+class WfPullTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.here, self.there = self.tmp / "Users/sam", self.tmp / "Users/samuel"
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name, text in (("ssh", FAKE_SSH), ("claude-kit", FAKE_KIT), ("claude", FAKE_CLAUDE)):
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        for program in ("git", "rsync"):
+            (tools / program).symlink_to(shutil.which(program))
+        for home in (self.here, self.there):
+            for config in (".claude", ".claude-addy"):
+                (home / config / "projects").mkdir(parents=True)
+            (home / ".gitconfig").write_text("[user]\n\tname = Sam\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n")
+        self.env = {
+            "PATH": f"{tools}:/usr/bin:/bin", "HOME": str(self.here), "OTHER_HOME": str(self.there),
+            "TMPDIR": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        self.repo, self.build = self.there / "code/acme", self.there / "code/acme-build-logo"
+        self.new, self.new_build = self.here / "code/acme", self.here / "code/acme-build-logo"
+        self.profile, self.new_profile = self.there / ".config/pdlc/acme", self.here / ".config/pdlc/acme"
+        self.make_project()
+
+    # The project on the other machine
+
+    def git(self, folder, *args):
+        env = {**self.env, "HOME": str(folder.parents[1])}
+        return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def make_project(self):
+        self.write(self.repo / "app.py", "print('hi')\n")
+        self.write(self.repo / ".gitignore", ".env\n.venv/\n__pycache__/\n")
+        self.git(self.repo, "init", "-q")
+        self.git(self.repo, "add", ".")
+        self.git(self.repo, "commit", "-qm", "First")
+        self.write(self.repo / ".git/info/exclude", "/.claude/advisor\n")
+        self.write(self.repo / ".claude/advisor/handoff.md", f"Build in {self.build}\n")
+        for name in ("carry-forward.md", "rulings.md"):
+            self.write(self.repo / ".claude/advisor" / name, "None.\n")
+        self.write(self.repo / ".env", "TOKEN=not-to-be-shown\n")
+        self.write(self.repo / ".venv/pyvenv.cfg", f"home = {self.there}/python\n")
+        self.git(self.repo, "worktree", "add", "-q", "-b", "logo", str(self.build))
+        self.write(self.build / "logo.txt", "ACME\n")
+        self.git(self.build, "add", ".")
+        self.git(self.build, "commit", "-qm", "Logo")
+        self.write(self.build / "app.py", "print('not committed')\n")
+        (self.build / ".claude").mkdir()
+        (self.build / ".claude/advisor").symlink_to(self.repo / ".claude/advisor")
+        self.write(self.profile / "workflow.toml", (
+            f'product_repo = "{self.repo}"\nstate_dir = ".claude/advisor"\n'
+            f'decision_log = "{self.profile}/decisions.md"\nkit = "addy"\nsession_prefix = "acme"\n'
+        ))
+        self.write(self.profile / "workflow-rules.md", f"Never edit {self.repo}/app.py by hand.\n")
+        self.write(self.profile / "decisions.md", f"Moved {self.repo} on Monday.\n")
+        gone = self.there / ".config/pdlc/private"
+        self.write(gone / "workflow.toml", 'session_prefix = "private"\n')
+        self.register(self.there, (self.profile, self.repo), (gone, self.there / "code/private"))
+        self.transcript = self.there / f".claude-addy/projects/{self.encoded(self.repo)}/{SESSION}.jsonl"
+        self.write(self.transcript, '{"said": "hello"}\n')
+        self.write(self.transcript.with_suffix("") / "tool-results/one.txt", "a long result\n")
+        self.log = self.there / ".claude-addy/plugins/data/pdlc-pdlc-local/session-start.log"
+        self.write(self.log, "not json\n" + self.entry())
+
+    def encoded(self, path):
+        return "".join(c if c.isascii() and c.isalnum() else "-" for c in str(path))
+
+    def entry(self, session=SESSION, time="2026-12-30T10:00:00-0700", **changes):
+        return json.dumps({
+            "time": time, "source": "startup", "agent_type": "pdlc:coordinator", "cwd": str(self.repo), "session_id": session,
+            "session_title": "acme-coordinator", "transcript_path": str(self.transcript.with_name(f"{session}.jsonl")), **changes,
+        }) + "\n"
+
+    def register(self, home, *projects):
+        self.write(home / ".config/pdlc/profiles.toml", "".join(
+            f'[[profile]]\npath = "{profile}"\nroots = [{", ".join(json.dumps(str(r)) for r in roots)}]\n' for profile, *roots in projects
+        ))
+
+    def open_session(self, home, name, cwd, config=".claude-addy"):
+        self.write(home / config / "running.json", json.dumps([{"name": name, "cwd": str(cwd), "status": "idle", "sessionId": SESSION}]))
+
+    # Running it
+
+    def pull(self, *args, plugin=REPO, **env):
+        command = [sys.executable, str(plugin / "bin/wf-pull"), *(args or ("acme", "--from", "other-mac"))]
+        before = self.snapshot(self.there)
+        result = subprocess.run(command, env={**self.env, **env}, cwd=self.here, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.other_is_the_same = self.snapshot(self.there) == before
+        return result
+
+    def snapshot(self, folder):
+        found = {}
+        for path in sorted(folder.rglob("*")):
+            name = str(path.relative_to(folder))
+            found[name] = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        return found
+
+    def assert_moved(self, result):
+        self.assertTrue(self.other_is_the_same)
+        self.assertIn("Start it with:\n  wf-start acme --resume\n", result.stdout, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def assert_refused(self, result, *texts):
+        """It says why, and changed nothing on either machine."""
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        for text in texts:
+            self.assertIn(text, result.stdout + result.stderr)
+        self.assertFalse(list(self.here.rglob("*before-pull*")))
+        self.assertTrue(self.other_is_the_same)
+
+    def assert_stopped_later(self, result, before, *texts):
+        """It copied, and then stopped with everything on this machine as it was."""
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        for text in (*texts, "What was copied so far"):
+            self.assertIn(text, result.stderr)
+        now = self.snapshot(self.here)
+        self.assertEqual({name: now[name] for name in now if "wf-pull-partial" not in name}, before)
+
+    # Moving
+
+    def test_moves_the_repo_its_worktree_and_what_git_does_not_hold(self):
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertEqual((self.new / ".env").read_text(), "TOKEN=not-to-be-shown\n")
+        self.assertIn("acme/.env", result.stdout)
+        self.assertNotIn("not-to-be-shown", result.stdout + result.stderr)
+        self.assertFalse((self.new / ".venv").exists())
+        self.assertIn("tools make them again: .venv", result.stdout)
+        self.assertEqual(self.git(self.new, "worktree", "list", "--porcelain").count(str(self.here) + "/"), 2)
+        self.assertEqual(self.git(self.new_build, "log", "-1", "--format=%s"), "Logo")
+        self.assertEqual(self.git(self.new_build, "status", "--porcelain").split(), ["M", "app.py"])
+        self.assertEqual(os.readlink(self.new_build / ".claude/advisor"), str(self.new / ".claude/advisor"))
+        self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
+
+    def test_corrects_the_profile_and_registers_only_this_project(self):
+        self.write(self.here / ".config/pdlc/recipes/workflow.toml", 'session_prefix = "recipes"\n')
+        self.register(self.here, (self.here / ".config/pdlc/recipes", self.here / "code/recipes"))
+        self.assert_moved(self.pull())
+        registry = (self.here / ".config/pdlc/profiles.toml").read_text()
+        self.assertEqual(registry.count("[[profile]]"), 2)
+        self.assertIn(f'path = "{self.new_profile}"\nroots = ["{self.new}"]', registry)
+        self.assertNotIn("pdlc/private", registry)
+        self.assertNotIn(str(self.there), (self.new_profile / "workflow.toml").read_text())
+        self.assertEqual((self.new_profile / "workflow-rules.md").read_text(), f"Never edit {self.new}/app.py by hand.\n")
+        self.assertEqual((self.new_profile / "decisions.md").read_text(), f"Moved {self.repo} on Monday.\n")  # history
+
+    def test_wf_start_finds_the_newest_conversation_afterwards(self):
+        newer = "11111111-19fa-41d2-8238-13269b9b3ca0"
+        self.write(self.transcript.with_name(f"{newer}.jsonl"), "newer\n")
+        with self.log.open("a") as log:
+            log.write(self.entry(newer, "2026-12-30T11:00:00-0700"))
+            log.write(self.entry("22222222-19fa-41d2-8238-13269b9b3ca0", "2026-12-30T12:00:00-0700"))  # its transcript is gone
+            log.write(self.entry("33333333-19fa-41d2-8238-13269b9b3ca0", "2026-12-30T13:00:00-0700", agent_type="pdlc:advisor"))
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new)
+        self.assertEqual([p.name for p in moved.iterdir()], [f"{newer}.jsonl"])
+        logged = (self.here / ".claude-addy/plugins/data/pdlc-pdlc-local/session-start.log").read_text().splitlines()
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(json.loads(logged[0])["transcript_path"], str(moved / f"{newer}.jsonl"))
+        self.assertEqual(json.loads(logged[0])["cwd"], str(self.new))
+
+    def test_copies_what_the_conversation_keeps_beside_it(self):
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new) / SESSION
+        self.assertEqual((moved / "tool-results/one.txt").read_text(), "a long result\n")
+
+    def test_a_project_with_no_conversation_starts_fresh(self):
+        self.log.unlink()
+        result = self.pull()
+        self.assertIn("No coordinator conversation was found", result.stdout, result.stderr)
+        self.assertIn("Start it with:\n  wf-start acme\n", result.stdout)
+
+    def test_moves_every_root_and_passes_over_one_that_is_gone(self):
+        second = self.there / "code/acme-archive"
+        self.write(second / "old.txt", "old\n")
+        self.register(self.there, (self.profile, self.repo, second, self.there / "code/acme-gone"))
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertEqual((self.here / "code/acme-archive/old.txt").read_text(), "old\n")
+        self.assertIn("acme-gone", result.stdout)
+        self.assertNotIn("acme-gone", (self.here / ".config/pdlc/profiles.toml").read_text())
+
+    def test_a_worktree_inside_the_repo_works_too(self):
+        inner = self.repo / ".claude/worktrees/fix"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "fix", str(inner))
+        self.assert_moved(self.pull())
+        self.assertEqual(self.git(self.new, "-C", ".claude/worktrees/fix", "branch", "--show-current"), "fix")
+
+    def test_a_worktree_outside_the_home_folder_stays_and_is_named(self):
+        scratch = self.tmp / "scratch"
+        self.git(self.repo, "worktree", "add", "-q", "--detach", str(scratch))
+        self.assertNotIn("changes that are not committed", self.pull("acme", "--from", "other-mac", "--dry-run").stdout)
+        self.write(scratch / "app.py", "changed\n")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertRegex(result.stdout, f"{scratch}.* changes that are not committed")
+
+    def test_corrects_a_git_setting_that_names_the_old_home(self):
+        self.git(self.repo, "config", "core.hooksPath", f"{self.repo}/hooks")
+        self.assert_moved(self.pull())
+        self.assertEqual(self.git(self.new, "config", "core.hooksPath"), f"{self.new}/hooks")
+
+    def test_never_changes_another_repo_that_the_project_keeps_inside_it(self):
+        saved = self.repo / "runs/one/product"
+        self.write(saved / "a.txt", "saved\n")
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Saved"], ["remote", "add", "origin", f"{self.there}/code/x"]):
+            subprocess.run(["git", "-C", str(saved), *args], check=True, env=self.env)
+        for _ in range(2):  # the second pull keeps the first as .before-pull
+            self.assert_moved(self.pull())
+        for place in (self.new, self.here / "code/acme.before-pull"):
+            self.assertEqual((place / "runs/one/product/.git/config").read_bytes(), (saved / ".git/config").read_bytes())
+
+    def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
+        saved = "runs/one/plugin/.git"
+        self.write(self.repo / saved, f"gitdir: {self.there}/code/x/.git/worktrees/plugin\n")
+        self.assert_moved(self.pull())
+        self.assertEqual((self.new / saved).read_bytes(), (self.repo / saved).read_bytes())
+
+    def test_names_a_schedule_that_still_runs_there(self):
+        self.write(self.there / "Library/LaunchAgents/com.acme.check.plist", f"<string>{self.repo}/run.sh</string>\n")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertIn("com.acme.check.plist", result.stdout)
+
+    def test_a_problem_wf_check_finds_comes_before_the_start_command(self):
+        result = self.pull()  # the guard is not installed in this home folder
+        self.assertEqual(result.returncode, 1)
+        self.assertLess(result.stdout.index("run `wf-init --install-guard`"), result.stdout.index("Start it with:"))
+
+    def test_dry_run_copies_nothing(self):
+        before = self.snapshot(self.here)
+        result = self.pull("acme", "--from", "other-mac", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(self.new_build), result.stdout)
+        self.assertEqual(self.snapshot(self.here), before)
+
+    # A folder that is already here
+
+    def clone_here(self):
+        self.new.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(self.new)], check=True, env=self.env)
+
+    def test_keeps_an_older_copy_beside_the_new_one(self):
+        self.clone_here()
+        old = self.snapshot(self.new)
+        self.write(self.here / "code/acme.before-pull/keep.txt", "from an earlier pull\n")
+        self.assert_moved(self.pull())
+        self.assertEqual(self.snapshot(self.here / "code/acme.before-pull-2"), old)
+        self.assertTrue((self.here / "code/acme.before-pull/keep.txt").exists())
+        self.assertTrue((self.new / ".claude/advisor/handoff.md").exists())
+
+    def test_stops_for_work_that_is_only_here(self):
+        def commit():
+            self.write(self.new / "app.py", "print('here')\n")
+            self.git(self.new, "commit", "-qam", "Only here")
+            self.git(self.new, "checkout", "-q", "-b", "side")
+
+        def detach():
+            self.git(self.new, "checkout", "-q", "--detach")
+            self.write(self.new / "app.py", "print('here')\n")
+            self.git(self.new, "commit", "-qam", "Only here")
+            for branch in self.git(self.new, "branch", "--format=%(refname:short)").splitlines():
+                if not branch.startswith("("):
+                    self.git(self.new, "branch", "-D", branch)
+
+        def stash():
+            self.write(self.new / "app.py", "print('stashed')\n")
+            self.git(self.new, "stash")
+
+        def hide():
+            self.git(self.new, "update-index", "--skip-worktree", "app.py")
+            self.write(self.new / "app.py", "print('hidden')\n")
+
+        def stage():
+            old = (self.new / "app.py").read_text()
+            self.write(self.new / "app.py", "print('staged')\n")
+            self.git(self.new, "add", "app.py")
+            self.write(self.new / "app.py", old)
+
+        def inner():
+            self.write(self.new / "inner/a.txt", "mine\n")
+            for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Inner"]):
+                subprocess.run(["git", "-C", str(self.new / "inner"), *args], check=True, env=self.env)
+
+        cases = {
+            "commits": (commit, "the branch or tag main"),
+            "changes": (lambda: self.write(self.new / "app.py", "print('here')\n"), "app.py"),
+            "stash": (stash, "stash"),
+            "ignored file": (lambda: self.write(self.new / ".env", "TOKEN=other\n"), ".env"),
+            "new file": (lambda: self.write(self.new / "notes.md", "mine\n"), "notes.md"),
+            "quoted name": (lambda: self.write(self.new / 'my "notes".md', "mine\n"), 'my "notes".md'),
+            "accented name": (lambda: self.write(self.new / "cafe\u0301.md", "mine\n"), "cafe\u0301.md"),
+            "hidden change": (hide, "app.py"),
+            "staged only": (stage, "the staged file app.py"),
+            "link": (lambda: (self.new / "link").symlink_to("somewhere"), "the link ./link"),
+            "repo inside": (inner, "inner"),
+            "broken git": (lambda: (self.new / ".git/index").write_text("broken"), "git cannot read"),
+            "commit on no branch": (detach, "the commit it is on"),
+            "worktree": (lambda: self.git(self.new, "worktree", "add", "-q", "--detach", str(self.here / "code/mine")), "code/mine"),
+        }
+        for name, (change, shown) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.here / "code", ignore_errors=True)
+                self.clone_here()
+                change()
+                before = self.snapshot(self.here)
+                self.assert_refused(self.pull(), "on this machine", shown)
+                self.assertEqual(self.snapshot(self.here), before)
+
+    def test_stops_when_the_repo_there_cannot_be_read(self):
+        self.clone_here()
+        self.write(self.new / "app.py", "print('here')\n")
+        self.git(self.new, "commit", "-qam", "Only here")
+        (self.repo / ".git/HEAD").write_text("broken\n")
+        self.assert_refused(self.pull(), "other-mac")
+
+    def test_a_file_whose_content_is_in_an_older_commit_there_is_no_work_of_its_own(self):
+        self.clone_here()
+        self.write(self.repo / "app.py", "print('newer')\n")
+        self.git(self.repo, "commit", "-qam", "Newer")
+        self.assert_moved(self.pull())
+        self.assertEqual((self.here / "code/acme.before-pull/app.py").read_text(), "print('hi')\n")
+
+    def test_stops_for_a_link_or_a_file_in_the_way(self):
+        self.new.parent.mkdir()
+        for make in (lambda: self.new.symlink_to(self.here), lambda: self.new.write_text("a file\n")):
+            make()
+            self.assert_refused(self.pull(), "is a link or a file")
+            self.new.unlink()
+
+    def test_a_kept_worktree_goes_on_with_its_kept_repo(self):
+        self.assert_moved(self.pull())
+        self.assert_moved(self.pull())
+        kept, kept_build = self.here / "code/acme.before-pull", self.here / "code/acme-build-logo.before-pull"
+        self.git(kept_build, "commit", "-qam", "In the kept one")
+        self.assertEqual(self.git(kept, "log", "-1", "--format=%s", "logo"), "In the kept one")
+        self.assertEqual(self.git(self.new, "log", "-1", "--format=%s", "logo"), "Logo")
+
+    def test_puts_everything_back_when_git_does_not_work_in_the_copy(self):
+        self.assert_moved(self.pull())
+        far = self.tmp / "far"
+        self.write(self.repo / "app.py", "print('newer')\n")
+        self.git(self.repo, "commit", "-qam", "Newer")
+        (self.repo / ".git/objects").rename(far)
+        (self.repo / ".git/objects/pack").mkdir(parents=True)
+        self.write(self.repo / ".git/objects/info/alternates", f"{self.there}/far\n")
+        far.rename(self.there / "far")  # a repo that borrows from a folder which is not moved
+        before = self.snapshot(self.here)
+        self.assert_stopped_later(self.pull(), before, "put back as they were")
+        self.assertEqual(self.git(self.new_build, "log", "-1", "--format=%s"), "Logo")
+
+    def after_rsync(self, script):
+        """Run a shell script after each copy, with the arguments of rsync."""
+        tool = self.tmp / "tools/rsync"
+        tool.unlink()
+        tool.write_text(f'#!/bin/sh\n{shutil.which("rsync")} "$@" || exit\n[ "$ON_OTHER" ] || {{ {script}\n}}\n')
+        tool.chmod(0o755)
+
+    def test_stops_when_a_file_there_changes_during_the_copy(self):
+        self.after_rsync(f'echo "# more" >> {self.repo}/app.py')
+        result = self.pull()
+        self.assertIn("changed while it was copied", result.stderr)
+        self.assertFalse(self.new.exists())
+
+    def test_puts_everything_back_when_there_is_a_commit_there_after_the_copy(self):
+        self.clone_here()
+        before = self.snapshot(self.new)
+        self.after_rsync(f'case "$*" in *.jsonl*) HOME={self.there} git -C {self.repo} commit -q --allow-empty -m Later;; esac')
+        result = self.pull()
+        for text in ("put back as they were", "git shows other changes", f"{SESSION}.jsonl.wf-pull-partial"):
+            self.assertIn(text, result.stderr)
+        self.assertEqual(self.snapshot(self.new), before)
+        self.assertFalse(self.new_build.exists())
+
+    def test_a_git_folder_in_the_environment_changes_nothing(self):
+        self.clone_here()
+        self.assert_moved(self.pull(GIT_DIR=str(self.tmp / "nowhere"), GIT_WORK_TREE=str(self.tmp)))
+
+    def test_a_link_whose_old_target_is_in_a_commit_there_is_no_work_of_its_own(self):
+        for target in ("one", "two"):
+            (self.repo / "link").unlink(missing_ok=True)
+            (self.repo / "link").symlink_to(target)
+            self.git(self.repo, "add", "link")
+            self.git(self.repo, "commit", "-qm", target)
+            if target == "one":
+                self.clone_here()
+        self.assert_moved(self.pull())
+        self.assertEqual(os.readlink(self.new / "link"), "two")
+
+    def test_refuses_one_folder_that_is_named_twice(self):
+        alias = self.there / "code/alias"
+        alias.symlink_to(self.repo)
+        self.register(self.there, (self.profile, self.repo, alias))
+        self.assert_refused(self.pull(), "are one folder on other-mac")
+
+    def test_a_second_pull_does_not_log_the_conversation_twice(self):
+        for _ in range(2):
+            self.assert_moved(self.pull())
+        log = self.here / ".claude-addy/plugins/data/pdlc-pdlc-local/session-start.log"
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+
+    def test_other_ignore_rules_on_this_machine_do_not_stop_it(self):
+        self.write(self.there / ".config/git/ignore", "**/.claude/settings.local.json\n")
+        self.write(self.repo / ".claude/settings.local.json", "{}\n")
+        self.assert_moved(self.pull())
+
+    def test_copies_a_folder_that_tools_make_when_git_holds_it(self):
+        self.write(self.repo / "node_modules/keep.js", "keep\n")
+        self.git(self.repo, "add", "node_modules")
+        self.git(self.repo, "commit", "-qm", "Keep")
+        self.assert_moved(self.pull())
+        self.assertEqual((self.new / "node_modules/keep.js").read_text(), "keep\n")
+
+    def test_a_copy_with_the_same_size_and_time_but_other_content_is_repaired(self):
+        partial = self.here / "code/acme.wf-pull-partial/app.py"
+        self.write(partial, "print('HI')\n")
+        found = (self.repo / "app.py").stat()
+        os.utime(partial, ns=(found.st_atime_ns, found.st_mtime_ns))
+        self.assert_moved(self.pull())
+        self.assertEqual((self.new / "app.py").read_text(), "print('hi')\n")
+
+    def test_stops_for_a_plain_folder_with_other_files(self):
+        self.write(self.new / "mine.txt", "mine\n")
+        self.assert_refused(self.pull(), "only on this machine", "mine.txt")
+
+    def test_replaces_a_profile_and_keeps_the_old_one(self):
+        self.write(self.new_profile / "workflow.toml", f'product_repo = "{self.new}"\n')
+        self.write(self.new_profile / "extra.md", "mine\n")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertIn('session_prefix = "acme"', (self.new_profile / "workflow.toml").read_text())
+        kept = self.new_profile.with_name("acme.before-pull")
+        self.assertEqual((kept / "workflow.toml").read_text(), f'product_repo = "{self.new}"\n')
+        self.assertTrue((self.new_profile / "extra.md").exists())
+        self.assertIn(str(kept), result.stdout)
+
+    def test_keeps_a_file_in_a_profile_subfolder_that_it_replaces(self):
+        self.write(self.profile / "notes/a.md", "there\n")
+        self.assert_moved(self.pull())
+        self.write(self.new_profile / "notes/a.md", "edited here\n")
+        self.assert_moved(self.pull())
+        self.assertEqual((self.new_profile / "notes/a.md").read_text(), "there\n")
+        self.assertEqual((self.new_profile.with_name("acme.before-pull") / "notes/a.md").read_text(), "edited here\n")
+
+    def test_refuses_a_folder_that_holds_a_registered_profile(self):
+        self.clone_here()
+        held = self.new / "profiles/recipes"
+        self.write(held / "workflow.toml", 'session_prefix = "recipes"\n')
+        self.register(self.here, (held, self.here / "code/recipes"))
+        self.assert_refused(self.pull(), "a profile that is registered on this machine")
+
+    def test_a_linked_rules_file_never_changes_what_it_points_to(self):
+        (self.profile / "workflow-rules.md").unlink()
+        (self.profile / "workflow-rules.md").symlink_to("../shared.md")
+        shared = self.here / ".config/pdlc/shared.md"
+        self.write(shared, f"{self.there}/code\n")
+        self.assertIn("is a link", self.pull().stderr)
+        self.assertEqual(shared.read_text(), f"{self.there}/code\n")
+
+    def test_never_drops_a_protected_folder(self):
+        self.write(self.new_profile / "workflow.toml", '[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n')
+        result = self.pull()
+        self.assert_refused(result, "protects a folder")
+        self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
+        self.assertNotIn("acme-sealed", result.stdout + result.stderr)
+
+    def test_says_which_deny_rules_to_add_for_a_protected_folder(self):
+        with (self.profile / "workflow.toml").open("a") as out:
+            out.write('[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n')
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertIn("Read deny rule", result.stdout)
+
+    def test_a_second_pull_after_work_here_does_not_lose_the_conversation(self):
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new) / f"{SESSION}.jsonl"
+        with moved.open("a") as out:
+            out.write('{"said": "more, here"}\n')
+        self.assert_moved(self.pull())
+        self.assertIn("more, here", moved.read_text())
+        with self.transcript.open("a") as out:
+            out.write('{"said": "more, there"}\n')
+        before = self.snapshot(self.here)
+        self.assert_stopped_later(self.pull(), {n: v for n, v in before.items()}, "went on in both places")
+        self.assertIn("more, here", moved.read_text())
+        logged = (self.here / ".claude-addy/plugins/data/pdlc-pdlc-local/session-start.log").read_text().splitlines()
+        self.assertEqual(len(logged), 1)
+
+    # Refusing
+
+    def test_stops_while_a_session_is_open_there_and_gives_the_message_to_paste(self):
+        cases = {"by name": ("acme-advisor", self.there), "by folder": ("evals-build", self.build / "src")}
+        for case, (name, cwd) in cases.items():
+            for config in (".claude", ".claude-addy"):
+                with self.subTest(case, config=config):
+                    self.open_session(self.there, name, cwd, config)
+                    self.assert_refused(self.pull(), name, "Prepare for the transfer", str(self.new), "handoff.md")
+                    (self.there / config / "running.json").unlink()
+
+    def test_a_session_of_another_project_does_not_stop_it(self):
+        self.open_session(self.there, "acmeville-advisor", self.there / "code/acme-other")
+        self.assert_moved(self.pull())
+
+    def test_works_from_a_role_s_shell(self):
+        self.assert_moved(self.pull(CLAUDE_CODE_DISABLE_AGENT_VIEW="1"))
+
+    def test_stops_when_a_session_opens_during_the_copy(self):
+        for home, shown in ((self.there, "still open on other-mac"), (self.here, "open on this machine")):
+            with self.subTest(shown):
+                running = home / ".claude-addy/running.json"
+                opened = json.dumps([{"name": "acme-coordinator", "cwd": "/"}])
+                tool = self.tmp / "tools/rsync"
+                tool.unlink()
+                tool.write_text(f"#!/bin/sh\n[ -n \"$ON_OTHER\" ] || echo '{opened}' > {running}\nexec {shutil.which('rsync')} \"$@\"\n")
+                tool.chmod(0o755)
+                result = self.pull()
+                self.assertIn(shown, result.stderr)
+                self.assertFalse(self.new.exists())
+                running.unlink()
+
+    def test_finds_a_session_of_a_kit_that_keeps_its_files_elsewhere(self):
+        kits = self.tmp / "tools/claude-kit"
+        kits.write_text(kits.read_text().replace("/.claude-addy", "/.kits/addy"))
+        for home in (self.here, self.there):
+            (home / ".claude-addy").rename(home / "addy")
+            (home / ".kits").mkdir()
+            (home / "addy").rename(home / ".kits/addy")
+        self.open_session(self.there, "acme-coordinator", self.repo, ".kits/addy")
+        self.assert_refused(self.pull(), "acme-coordinator")
+
+    def test_a_background_session_with_no_process_is_not_open_unless_it_is_working(self):
+        entry = {"name": "acme-coordinator", "cwd": str(self.repo), "kind": "background"}
+        for changes, moves in (({"state": "blocked", "pid": 7}, False), ({"state": "working"}, False), ({"state": "blocked"}, True)):
+            with self.subTest(changes):
+                self.write(self.there / ".claude-addy/running.json", json.dumps([{**entry, **changes}]))
+                result = self.pull()
+                self.assert_moved(result) if moves else self.assert_refused(result, "still open on other-mac")
+
+    def test_stops_while_a_session_is_open_here(self):
+        self.open_session(self.here, "acme-coordinator", self.new)
+        self.assert_refused(self.pull(), "acme-coordinator", "on this machine")
+
+    def test_stops_when_it_cannot_tell_what_is_open(self):
+        self.assert_refused(self.pull(FAKE_AGENTS_FAIL="1"), "cannot tell", "agents: fake failure")
+
+    def test_refuses_the_folder_the_plugin_runs_from(self):
+        plugin = self.new
+        shutil.copytree(REPO / "bin", plugin / "bin")
+        shutil.copytree(REPO / "lib", plugin / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        self.assert_refused(self.pull(plugin=plugin), "pdlc runs from")
+
+    def test_refuses_the_task_list_through_a_link_too(self):
+        (self.here / "disk").mkdir()
+        (self.here / "code").symlink_to(self.here / "disk")
+        self.write(self.here / ".config/pdlc/inbox.toml", f'kit = "main"\ntasks = "{self.here}/disk/acme"\n')
+        self.assert_refused(self.pull(), "task list")
+
+    def test_refuses_the_folder_with_the_task_list(self):
+        self.write(self.here / ".config/pdlc/inbox.toml", 'kit = "main"\ntasks = "~/code/acme"\n')
+        self.assert_refused(self.pull(), "task list")
+
+    def test_refuses_what_it_cannot_move_safely(self):
+        def workflow(old, new):
+            path = self.profile / "workflow.toml"
+            path.write_text(path.read_text().replace(old, new))
+
+        cases = {
+            "unknown project": (lambda: None, ["nope", "--from", "other-mac"], "Projects there: acme, private"),
+            "unknown host": (lambda: None, ["acme", "--from", "nowhere"], "Could not resolve hostname nowhere"),
+            "host like an option": (lambda: None, ["acme", "--from=-oProxyCommand=x"], "not the name of a machine"),
+            "kit that is not here": (lambda: workflow('"addy"', '"other"'), [], "no kit called other"),
+            "bad profile": (lambda: workflow('"addy"', '"addy"\nbogus = 1'), [], "unknown key 'bogus'"),
+            "root outside home": (lambda: self.register(self.there, (self.profile, self.tmp / "acme")), [], "outside the home folder"),
+            "part of a repo": (lambda: self.register(self.there, (self.profile, self.repo, self.repo / ".claude")), [], "only a part of a git repo"),
+            "profile inside the project": (lambda: self.register(self.there, (self.profile, self.repo, self.profile.parent)), [],
+                                           "is inside a folder of the project"),
+            "odd path": (lambda: self.register(self.there, (self.profile, self.there / "code/a b")), [], "takes only letters"),
+            "no registry": (lambda: (self.there / ".config/pdlc/profiles.toml").unlink(), [], "no pdlc projects"),
+        }
+        shutil.copytree(self.profile.parent, self.tmp / "saved")
+        for folder in (self.tmp / "acme", self.there / "code/a b"):
+            folder.mkdir()
+        for name, (change, args, shown) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.profile.parent)
+                shutil.copytree(self.tmp / "saved", self.profile.parent)
+                change()
+                self.assert_refused(self.pull(*args), shown)
+
+    def test_a_copy_that_was_cut_short_goes_on(self):
+        partial = self.here / "code/acme.wf-pull-partial"
+        self.write(partial / "app.py", "half\n")
+        self.write(partial / "gone.txt", "no longer there\n")
+        self.assert_moved(self.pull())
+        self.assertEqual((self.new / "app.py").read_text(), "print('hi')\n")
+        self.assertFalse((self.new / "gone.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

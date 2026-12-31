@@ -21,10 +21,10 @@ import shlex  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
-from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from pdlc_conversation import has_name, read_conversation  # noqa: E402
 import pdlc_inbox  # noqa: E402
 import pdlc_profile  # noqa: E402
 
@@ -42,7 +42,6 @@ TYPED_LIMIT = 1000
 NO_AGENT_VIEW = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
 AGENT_VIEW_OFF = ["env", f"{NO_AGENT_VIEW}=1"]
 ROLE_LABEL = re.compile(r"-(coordinator|advisor|expert)$|-build-task-")
-SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 DESCRIPTION = "Start a project's coordinator in Rex, and have it run its restart procedure. Or start its expert, or the inbox."
 EPILOG = """\
@@ -278,46 +277,6 @@ def check_kit(kit, source):
     return kits[kit]
 
 
-@dataclass
-class Conversation:
-    session: str
-    title: str
-    folder: str | None
-    time: datetime
-    transcript: str
-
-    def __str__(self):
-        where = f" in {self.folder}" if self.folder else ""
-        return f"the conversation of {self.title} logged{where} on {self.time.astimezone():%Y-%m-%d at %H:%M}"
-
-
-def has_name(name, labels):
-    """Whether this is one of the labels, or one that Claude Code numbered, as in `coderay-coordinator (2)`.
-
-    It does that when a background session has the name already.
-    """
-    return isinstance(name, str) and re.sub(r" \([0-9]+\)$", "", name) in labels
-
-
-def read_conversation(line, agent):
-    """The Conversation of this agent in one line of session-start.log, or None if it holds none to resume.
-
-    Older versions of the hook logged no session, and a write can be cut short.
-    """
-    try:
-        entry = json.loads(line)
-        found = Conversation(
-            entry["session_id"], entry["session_title"], entry["cwd"],
-            datetime.strptime(entry["time"], "%Y-%m-%dT%H:%M:%S%z"), entry["transcript_path"],
-        )
-        # A session gets a new id when it moves to the background, and again on a /clear there. The hook gets no agent for either.
-        of_agent = entry["agent_type"] == agent or (entry["agent_type"] is None and entry["source"] in ("fork", "clear"))
-        usable = SESSION_ID.fullmatch(found.session) and isinstance(found.transcript, str)
-        return found if of_agent and usable else None
-    except (ValueError, TypeError, KeyError):
-        return None
-
-
 def is_saved(conversation, config):
     """Whether the transcript still exists. /cd moves it to another project's folder, and no hook logs that."""
     moved = Path(config).glob(f"projects/*/{conversation.session}.jsonl")
@@ -485,6 +444,13 @@ def start(args):
     kit = args.kit or project.kit
     if not kit:
         kits = ", ".join(list_kits()) or "none"
+        notes = project.folder / ".claude/advisor/handoff.md"  # the state_dir of the template
+        if not project.source and notes.is_file():
+            raise StartError(
+                f"{project.prefix} is not set up on this machine, but it has notes from an earlier setup, in {notes}. If it is set "
+                f"up on another machine, bring the rest over with `wf-pull {shlex.quote(project.prefix)} --from HOST`. See \"Moving a project to "
+                f"another machine\" in docs/setup.md. To set it up as a new project, {NEW_PROJECT}. Your kits: {kits}."
+            )
         raise StartError(f"{project.prefix} is not set up yet. To set it up, {NEW_PROJECT}. Your kits: {kits}.")
     config = check_kit(kit, None if args.kit else project.source)
     block = os.environ.get("REX_BLOCK")

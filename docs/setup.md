@@ -293,6 +293,26 @@ If a registered profile folder is missing, the guard blocks every Bash call in e
 
 If the product repo moves, its sessions stop finding the profile, and the coordinator offers to set the project up as if it were new. Say no. Set `product_repo` in `workflow.toml` to the new path, then run `wf-init --profile` with the same profile folder and the new roots. Also fix any command in `workflow.toml` and any Read deny rule that holds the old path. If the project has a weekly upkeep task, pick the new folder in the task's **Edit** form.
 
+## Moving a project to another machine
+
+To go on with a project on another machine, run `wf-pull` there. It copies the repo with its worktrees and notes, the profile, and the coordinator's conversation. Copying only the repo is not enough, and copying the whole `~/.config/pdlc` folder is a trap: its `profiles.toml` names projects the new machine does not have, and then the guard blocks every command.
+
+The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt.
+
+1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. While the project is open there, it copies nothing and prints a message.
+2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
+3. Run the same command again. It copies the project, compares every file and prints the `wf-start` command to go on with.
+
+Go on with the project on the new machine only. `wf-pull` changes nothing on the old one, so the old copy stays until you delete it.
+
+- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again.
+- **A scheduled job.** It keeps running on the old machine. `wf-pull` names the ones it finds. Do not start one on both.
+- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them, a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
+- **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
+- **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
+
+To see what it would do, add `--dry-run`.
+
 ## Upgrades
 
 Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.

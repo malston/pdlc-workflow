@@ -405,6 +405,16 @@ class WfStartTest(WfStartBase):
         self.assert_ok(self.start("--kit", "addy", cwd=new, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other)))
         self.assertEqual(self.calls("rex", "new")[0][2], "recipes-coordinator")
 
+    def test_a_copied_project_is_told_about_the_other_machine_before_a_new_setup(self):
+        copied = self.tmp / "code" / "recipes"
+        notes = copied / ".claude/advisor/handoff.md"
+        notes.parent.mkdir(parents=True)
+        notes.write_text("# Handoff\n")
+        result = self.start(cwd=copied)
+        self.assert_refused(result, "not set up on this machine", str(notes), "`wf-pull recipes --from HOST`", "Your kits: main, addy.")
+        self.assertLess(result.stderr.index("wf-pull"), result.stderr.index("wf-start --kit"))
+        self.assert_ok(self.start("--kit", "addy", cwd=copied))
+
     def test_works_with_no_registry_at_all(self):
         self.registry.unlink()
         self.assert_ok(self.start("code/coderay", "--kit", "addy"))

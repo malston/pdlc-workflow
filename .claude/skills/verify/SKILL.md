@@ -65,6 +65,7 @@ Each part gets a good case, and a refusal or failure where it has one.
 | `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |
 | `wf-names` | A clean file, a file with a name, no key, and the wrong key. The first two use a copy with a made-up list |
 | `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, works from a shell that has `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, and cannot tell whether it is open. The commands it shows turn agent view off |
+| `wf-pull` | Refusals only: a machine that ssh cannot reach, and a name that ssh would read as an option |
 | `wf-session` | Sends a message, reads the screen, waits for a done file, refuses to type a message into a shell. Types the command that starts a role there, and refuses it with another variable |
 | `wf-inbox` | Reports an issue from a real task list and a waiting item from a handoff, and says what it could not read |
 
@@ -76,4 +77,5 @@ No Claude session starts here, and nothing plays Claude, Rex, beads or `claude-k
 - A conversation that is really resumed, and `wf-start --resume` refusing one that is open.
 - A real start by `wf-start`, with `--window`, `--split` and `--here` too, and the switch to the session in the Rex app.
 - Whether Claude Code itself runs the hooks and loads the agents. The hooks run here by the commands in `hooks.json`, but Claude Code does not start them.
+- A project that `wf-pull` really moves, since that needs a second machine. To try it, run it with `HOME`, `PDLC_HOME` and `PDLC_REGISTRY` set to a temp folder that has a copy of `~/.claude/kits`.
 - The agent files in `agents/`, and `wf-names` with the real list of names.
