@@ -93,6 +93,25 @@ For [the expert](#ask-an-expert), run `wf-start coderay --expert --resume --here
 
 The advisor and the builders are the coordinator's to restart, so ask it.
 
+## Move a project to another computer
+
+Copying the project's folder isn't enough. The rules, the decisions and the conversation are kept somewhere else. `wf-pull` brings everything.
+
+The new computer needs pdlc, and it must be able to reach the old one over the network. [Setup](setup.md#moving-a-project-to-another-machine) has the details, so ask whoever set up pdlc for you, and ask for the old computer's name too. Then:
+
+1. On the **new** computer, run this in any terminal, with your own project's name and the old computer's name:
+
+   ```sh
+   wf-pull coderay --from old-laptop
+   ```
+
+2. If the project is still open on the old computer, nothing is copied yet. You get a message to paste into the coordinator there. It writes everything down, and tells you which sessions to close. Close each with `/exit`.
+3. Run the same command again. When it's done, it shows the command that starts the coordinator on the new computer.
+
+From then on, use the project on the new computer only. The old copy stays where it was, and two coordinators on one project get in each other's way.
+
+If `wf-pull` stops, it says why and what to do. If the project was already on the new computer, it keeps that copy next to the new one, with `.before-pull` at the end of its name. To see what it would do without copying anything, add `--dry-run`.
+
 ## Get a task done
 
 1. **Tell the coordinator to begin.** For example, `Start task 12.` It gets the instructions from the advisor, then starts a builder and passes them on.

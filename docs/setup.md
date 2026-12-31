@@ -55,7 +55,7 @@ pdlc brings no skills of its own. Install the set that the builder and the advis
 
 `claude plugin details` should list five agents (advisor, builder, coordinator, expert, inbox) and two hooks (PreToolUse, SessionStart). A marketplace added from a local path loads its relative-path plugins in place (code.claude.com/docs/en/plugins/loading.md), and `claude plugin list`, run with the same `CLAUDE_CONFIG_DIR`, shows the plugin "Read from" `<pdlc>`. So an edit there takes effect at the next session start or `/reload-plugins`, with no reinstall.
 
-You run some of the scripts from a terminal: `wf-start` starts a project's coordinator, its expert, or the inbox, and the steps below use `wf-init` and `wf-check`. Link them all into `~/bin` with one command, once per computer:
+You run some of the scripts from a terminal: `wf-start` starts a project's coordinator, its expert, or the inbox, `wf-pull` [moves a project here from another machine](#moving-a-project-to-another-machine), and the steps below use `wf-init` and `wf-check`. Link them all into `~/bin` with one command, once per computer:
 
 ```sh
 mkdir -p ~/bin && ln -sf <pdlc>/bin/wf-* ~/bin/
