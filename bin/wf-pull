@@ -46,9 +46,10 @@ SHOWN = 10
 DESCRIPTION = """\
 Move one project from another machine to this one, over ssh."""
 EPILOG = """\
-First it looks for open sessions of the project on the other machine. If there are
-any, it copies nothing, and prints a message to paste into the coordinator there,
-so that everything is written down. Close the sessions, then run it again.
+First it stops if the other machine is this one. Then it looks for open sessions of
+the project there, in all its worktrees. If there are any, it copies nothing, and
+prints a message to paste into the coordinator there, so that everything is written
+down. Close the sessions, then run it again.
 
 It copies, into the same place under your home folder here:
   - each folder of the project with its git worktrees, work that is not committed,
@@ -302,6 +303,19 @@ class Pull:
     def correct(self, path):
         """The path with the other machine's home folder replaced by this one's."""
         return replace_start(path, self.homes)
+
+    def check_two_machines(self):
+        """Refuse to move a project onto itself. Two machines can have the same names, so this looks for a new file of ours there."""
+        with tempfile.NamedTemporaryFile(prefix=".wf-pull-", dir=self.here.home) as mark:
+            same = self.there.run('[ ! -e "$HOME/$1" ] || echo yes', Path(mark.name).name)
+            self.stops.held = True  # so that a signal does not stop it from deleting the file
+        self.stops.held = False
+        self.stops.check()
+        if same:
+            raise PullError(
+                f"{self.there.name} is this machine: both have the same home folder. Nothing was changed. Run wf-pull on the machine "
+                "that the project moves to, and give --from the name of the one it is on now."
+            )
 
     # What to move
 
@@ -914,6 +928,7 @@ class Pull:
         return "\n".join([*lines, "4. Tell me when everything is written down and which sessions I can close. Then stop."])
 
     def move(self, wanted, dry_run):
+        self.check_two_machines()
         project = self.find_project(wanted)
         folders, every = self.find_folders(project)
         self.check_place(project, folders)

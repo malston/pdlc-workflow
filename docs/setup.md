@@ -299,7 +299,7 @@ To go on with a project on another machine, run `wf-pull` there. It copies the r
 
 The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt. Both machines need `claude-kit` with that kit. Its folder can differ. A command over `ssh` gets a short `PATH`, so `wf-pull` also looks for `claude-kit` in `~/bin`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. While the project is open there, it copies nothing and prints a message. A session in any of the project's worktrees counts, also in one outside the home folder.
+1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. If you run it on the old machine by mistake, it says so and changes nothing. While the project is open there, it copies nothing and prints a message. A session in any of the project's worktrees counts, also in one outside the home folder.
 2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
 3. Run the same command again. It copies the project, compares every file and prints the `wf-start` command to go on with.
 

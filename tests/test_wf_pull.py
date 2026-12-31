@@ -1241,6 +1241,31 @@ other = os.environ""", 1))
         self.write(self.here / ".config/pdlc/inbox.toml", 'kit = "main"\ntasks = "~/code/acme"\n')
         self.assert_refused(self.pull(), "task list")
 
+    def test_stops_when_both_are_the_same_computer(self):
+        """As when someone runs it on the old computer by mistake, and that one can reach itself with ssh."""
+        self.here = self.there
+        self.env["HOME"] = str(self.there)
+        for args in (["acme"], ["acme", "--dry-run"], ["no-such-project"]):
+            with self.subTest(args):
+                before = self.snapshot(self.there)
+                self.assert_refused(self.pull(*args, "--from", "other-mac"), "other-mac is this machine", "Nothing was changed")
+                self.assertEqual(self.snapshot(self.there), before)
+
+    def test_a_signal_never_leaves_the_file_it_looked_for_behind(self):
+        """The signal comes right before wf-pull deletes the file."""
+        self.write(self.tmp / "hook/sitecustomize.py", """\
+import os, signal, sys
+def hook(event, args):
+    if event == "os.remove" and ".wf-pull-" in str(args[0]):
+        os.kill(os.getpid(), signal.SIGINT)
+if sys.orig_argv[1].endswith("wf-pull"):
+    sys.addaudithook(hook)
+""")
+        before = self.snapshot(self.here)
+        result = self.pull(PYTHONPATH=str(self.tmp / "hook"))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", "wf-pull: stopped\n"))
+        self.assertEqual(self.snapshot(self.here), before)
+
     def test_refuses_what_it_cannot_move_safely(self):
         def workflow(old, new):
             path = self.profile / "workflow.toml"
