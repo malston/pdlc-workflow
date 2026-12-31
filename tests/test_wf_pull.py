@@ -305,13 +305,15 @@ class WfPullTest(unittest.TestCase):
             "plain": "{}/git/acme.git", "file": "file://{}/git/acme.git", "command": "!{}/bin/tool --root={}/code", "quoted": "sh -c 'cat \"{}/a\"'",
             "list": "/opt/lib:{}/lib:{}/lib64", "listquoted": "/opt/lib:\"{}/lib\"", "gitdirquoted": "gitdir:\"{}/x\" gitdir:'{}/x'",
             "json": '{"root":"{}/x","all":{"{}/a":1,"{}/b":2}}', "jsonescaped": '{\\"root\\":\\"{}/x\\"}', "braces": "cp {{}/a,{}/b} /opt",
-            "afterhost": "scp 'host:/a' '{}/a' \"{}/b\"", "aftercomma": "host:'/a',{}/b host:{/a,/b},{}/c host:{/a, {}/d",
+            "afterhost": "scp 'host:/a' '{}/a' \"{}/b\"", "aftercomma": "host:'/a',{}/b host:{/a,/b},{}/c host:{/a, b,{}/d",
+            "option": "cc -I\"{}/include\"", "inbraces": "env:{HOME={}/x}",
         }
         other = {
             "scp": "git@server:{}/git/acme.git", "scp6": "[::1]:{}/git/acme.git", "ssh": "ssh://other-mac{}/git/acme.git",
             "port": "ssh://sam@other-mac:22{}/git/acme.git", "noport": "ssh://other-mac:{}/git/acme.git", "ssh6": "ssh://[::1]{}/git/acme.git",
             "one": "rsync other-mac:'{}/x' .", "two": 'rsync sam@other-mac:"{}/x" .', "escaped": 'other-mac:\\"{}/x\\"', "variable": "${HOST}:'{}/x'",
             "some": "other-mac:{{}/a,{}/b,/opt,{}/c}", "somequoted": "other-mac:{'{}/a',\"{}/b\"}", "sshquoted": 'ssh://other-mac:"{}/x"',
+            "quotedlist": "other-mac:'{{}/a,{}/b}'", "escapedlist": "other-mac:\\{{}/a,{}/b\\}", "nohost": '"root":{}/x',
             "neighbor": "{}-2/git/acme.git", **{f"disk{n}": f"/Volumes/B{end}{{}}/git/acme.git" for n, end in enumerate("1_.@+~%$)}]-")},
         }
         self.git(self.repo, "worktree", "add", "-q", "-b", "plus", str(there / "code/acme+fix"))
@@ -321,7 +323,7 @@ class WfPullTest(unittest.TestCase):
             out.write(f'[commands]\ntest = "rsync other-mac:\\"{there}/x\\" {there}/y"\n')
         for kind in ("gitdir", "gitdir/i"):
             self.git(self.repo, "config", f"includeIf.{kind}:{there}/code/.path", f"{there}/more.conf")
-        rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d. This one too:\n{}/e\n"
+        rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d. This one too:\n{}/e\nother-mac:{a,\n{}/f\n"
         self.write(self.profile / "workflow-rules.md", rules.replace("{}", str(there)) + f"Run scp other-mac:{there}/a .\n")
         self.link(self.repo / "backup", f"/Volumes/B{there}/x")
         self.link(self.repo / "spaced", f"/Volumes/My {there}/x")
@@ -448,11 +450,13 @@ class WfPullTest(unittest.TestCase):
         self.assertEqual(self.snapshot(self.here), before)
 
     def test_the_compare_sees_a_branch_with_such_a_name_that_did_not_arrive(self):
-        self.git(self.repo, "branch", "chore/node_modules")
-        self.after_rsync(f"rm -f {self.new}.wf-pull-partial/.git/refs/heads/chore/node_modules")
-        result = self.pull()
-        self.assertIn("  ./.git/refs/heads/chore/node_modules\n", result.stderr)
-        self.assertFalse(self.new.exists())
+        for name in ("chore/node_modules", "fix/fsmonitor--daemon"):
+            with self.subTest(name):
+                self.git(self.repo, "branch", name)
+                self.after_rsync(f"rm -f {self.new}.wf-pull-partial/.git/refs/heads/{name}")
+                result = self.pull()
+                self.assertIn(f"  ./.git/refs/heads/{name}\n", result.stderr)
+                self.assertFalse(self.new.exists())
 
     def test_a_saved_run_arrives_whole_when_its_folder_is_a_link_there(self):
         disk, archive = self.there / "disk/archive", self.there / "code/archive"
@@ -589,6 +593,7 @@ class WfPullTest(unittest.TestCase):
             "commit in a repo in a folder that is left out": (commit_in_left_out_folder, "the branch or tag main"),
             "folder of a tool in a repo inside": (lambda: tool("node_modules/a.js"), "node_modules/a.js"),
             "folder of a tool in a repo that is there too": (lambda: tool("runs/one/.venv/a.py"), "runs/one/.venv/a.py"),
+            "folder of a tool where only the other one has a repo": (lambda: self.write(self.new / "runs/one/.venv/a.py", "mine\n"), "runs/one/.venv/a.py"),
             "broken git": (lambda: (self.new / ".git/index").write_text("broken"), "git cannot read"),
             "commit on no branch": (detach, "the commit it is on"),
             "worktree": (lambda: self.git(self.new, "worktree", "add", "-q", "--detach", str(self.here / "code/mine")), "code/mine"),
@@ -615,6 +620,14 @@ class WfPullTest(unittest.TestCase):
                     self.assertEqual((self.new / ".claude/advisor" / name).read_text(), (REPO / "templates" / name).read_text())
                 self.assert_moved(self.pull())
 
+    def test_a_note_that_wf_init_made_through_a_link_does_not_stop_the_next_pull(self):
+        (self.repo / ".claude/advisor/rulings.md").unlink()
+        (self.repo / ".claude/advisor").rename(self.repo / "notes")
+        self.link(self.repo / ".claude/advisor", "../notes")
+        self.assert_moved(self.pull())
+        self.assertTrue((self.new / "notes/rulings.md").exists())
+        self.assert_moved(self.pull())
+
     def test_a_note_that_wf_init_made_before_it_failed_does_not_stop_the_next_pull(self):
         (self.repo / ".claude/advisor/rulings.md").unlink()
         registry = self.here / "registry"  # it can be read and locked, but not written
@@ -638,6 +651,7 @@ class WfPullTest(unittest.TestCase):
             ".claude/advisor/rulings.md": template + "One more line.\n",
             ".claude/advisor/carry-forward.md": template,
             ".claude/advisor/plan.md": template,
+            ".claude/advisor/decisions.md": (REPO / "templates/decisions.md").read_text(),
             ".claude/advisor/old/rulings.md": template,
             "rulings.md": template,
         }
@@ -999,6 +1013,17 @@ other = os.environ""", 1))
     open("{beside}/tool-results/one.txt", "a").write("later")
 other = os.environ""", 1))
         self.assert_changed_there(self.files_here(), beside, "  ./tool-results/one.txt")
+
+    def test_changes_nothing_when_it_cannot_read_everything_there_again(self):
+        ssh, copied = self.tmp / "tools/ssh", self.tmp / "copied"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "status --porcelain" in " ".join(args) and os.path.exists("{self.new}.wf-pull-partial"):
+    open("{copied}", "w")
+if "cksum {{}} +" in " ".join(args) and os.path.exists("{copied}"):
+    sys.exit("ssh: connection lost")
+other = os.environ""", 1))
+        before = self.files_here()
+        self.assertIn("a command on other-mac failed: ssh: connection lost", self.pull().stderr)
+        self.assertEqual(self.files_here(), before)
 
     def test_looks_for_open_sessions_after_it_has_read_everything_there_again(self):
         ssh = self.tmp / "tools/ssh"
@@ -1563,6 +1588,7 @@ if sys.orig_argv[1].endswith("wf-pull"):
             "host with a command": (lambda: None, ["acme", "--from", "other-mac;ls"], "not the name of a machine"),
             "host like an option": (lambda: None, ["acme", "--from=-oProxyCommand=x"], "not the name of a machine"),
             "kit that is not here": (lambda: workflow('"addy"', '"other"'), [], "no kit called other"),
+            "no state folder": (lambda: workflow('state_dir = ".claude/advisor"\n', ""), [], "workflow.toml has no state_dir yet"),
             "bad profile": (lambda: workflow('"addy"', '"addy"\nbogus = 1'), [], "unknown key 'bogus'"),
             "root outside home": (lambda: self.register(self.there, (self.profile, self.tmp / "acme")), [], "outside the home folder there, so it has no place"),
             "part of a repo": (lambda: self.register(self.there, (self.profile, self.repo, self.repo / ".claude")), [], "only a part of a git repo"),
