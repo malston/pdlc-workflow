@@ -18,6 +18,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tests"))
+from shell_terminal import ASKS, ShellTerminal  # noqa: E402
+
 WF_SESSION = REPO / "bin" / "wf-session"
 
 FAKE_REX = f"""#!{sys.executable}
@@ -794,7 +797,7 @@ class ShellInFrontTest(WfSessionTest):
         return [call[-1] for call in self.calls_except_ls() if call[0] == "send"]
 
     def test_a_command_that_starts_claude_is_typed(self):
-        # The coordinators start every role this way, so Rex is not even asked what runs there.
+        # The coordinators start every role this way, so it is typed when Rex cannot say what runs there, too.
         for process in ({"foreground": ZSH}, None):
             self.set_blocks(block("only", None, process=process))
             for command in STARTS_CLAUDE:
@@ -804,7 +807,25 @@ class ShellInFrontTest(WfSessionTest):
                         result = self.run_session("send", "build", text)
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
                         self.assertEqual(self.typed(), [text, "\r"])
-                        self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+                        self.assertEqual([call[1] for call in self.block_calls()], ["ls", "call"])
+
+    def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
+        folder = self.tmp / "shell"
+        folder.mkdir()
+        shell = ShellTerminal(folder, startup=ASKS["bash"])
+        self.addCleanup(shell.close)
+        shell.read_until("Source it? ")
+        self.set_blocks(block("only", shell.process["foreground"]))
+        start = "claude-kit addy --agent pdlc:builder"
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        result = self.run_session("send", "advisor", start)
+        self.assertEqual((result.returncode, self.typed()), (1, []))
+        self.assertIn("not at its prompt, so nothing was typed", result.stderr)
+        shell.type("n")
+        self.env["PDLC_PROMPT_SECONDS"] = "20"
+        result = self.run_session("send", "advisor", start)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.typed()[0], start)
 
     def test_the_start_commands_in_the_docs_are_typed(self):
         # The coordinator types what these files say, so the rule here must take each of them.

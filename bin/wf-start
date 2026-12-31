@@ -27,6 +27,7 @@ from pathlib import Path  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 import pdlc_inbox  # noqa: E402
 import pdlc_profile  # noqa: E402
+import pdlc_rex  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
 INBOX_MESSAGE = "What needs me?"
@@ -38,6 +39,7 @@ NO_SUBJECT = object()  # --expert with nothing after it, which only --resume all
 NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
+PROMPT_SECONDS = 120  # how long to wait for the shell, someone's answer to a question included
 # Moved to the background, a role would lose its agent: its limits at once, its instructions after a /clear.
 NO_AGENT_VIEW = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
 AGENT_VIEW_OFF = ["env", f"{NO_AGENT_VIEW}=1"]
@@ -408,6 +410,27 @@ def go_to(session, label):
     print(f"Go to {label} in Rex.")
 
 
+def wait_for_prompt(session, block, show, again):
+    """Wait until the shell in the block can take a command. A startup file may ask something first, and would read it as the answer."""
+    at = ["-s", session, "-b", block]
+
+    def process():
+        try:
+            return json.loads(rex("block", "call", *at, "process"))
+        except (StartError, ValueError):
+            return None
+
+    seconds = float(os.environ.get("PDLC_PROMPT_SECONDS", PROMPT_SECONDS))
+    if pdlc_rex.wait_for_prompt(process, seconds / 12) is not False:
+        return
+    screen = [line.rstrip() for line in rex("capture", *at).splitlines() if line.strip()]
+    print("The shell is not at its prompt yet. If it asks something, answer it there, and wf-start goes on. Its screen ends with:")
+    print("".join(f"  {line}\n" for line in screen[-3:]), end="", flush=True)
+    show()
+    if pdlc_rex.wait_for_prompt(process, seconds * 11 / 12) is False:
+        raise StartError(f"the shell did not get to its prompt, so nothing was typed. Once it is there, run this in it:\n  {shlex.join(again)}")
+
+
 def check_typed(option, text):
     """Refuse text that a terminal or Claude Code would not take as one plain line."""
     if text.startswith("-"):
@@ -579,6 +602,7 @@ def start(args):
     else:
         new = rex_json("new", label, "-c", folder)
         session, opened = new["session_id"], new["initial_windows"][0]["block_ids"][0]
+    wait_for_prompt(session, opened, lambda: session == own or go_to(session, label), again)
     try:
         rex("send", "-s", session, "-b", opened, "--", typed + "\r")
     except StartError as exc:
@@ -624,6 +648,8 @@ def main():
         start(args)
     except (StartError, pdlc_profile.ProfileError) as exc:
         sys.exit(f"wf-start: {exc}")
+    except KeyboardInterrupt:
+        sys.exit("wf-start: stopped.")
 
 
 if __name__ == "__main__":

@@ -50,6 +50,8 @@ It opens the coordinator in Rex, takes you there, and types the first message fo
 
 If you opened the coordinator that way and it's still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
+If the new session asks you something first, such as whether to load a file, answer it there. `wf-start` waits for up to 2 minutes, then goes on by itself.
+
 Inside Rex, you can add one of these to open it somewhere else:
 
 | Add | Where it opens |

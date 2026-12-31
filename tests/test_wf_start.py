@@ -12,9 +12,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tests"))
+from shell_terminal import ASKS, ShellTerminal  # noqa: E402
+
 WF_START = REPO / "bin" / "wf-start"
 
 FAKE_REX = f"""#!{sys.executable}
@@ -40,6 +44,10 @@ elif args[:2] == ["window", "new"]:
     print(json.dumps({{"window_id": "window:2", "block_ids": ["block:window"]}}))
 elif args[0] == "split":
     print(json.dumps({{"anchor_id": "block:mine", "block_ids": ["block:split"]}}))
+elif args[:2] == ["block", "call"]:
+    print(os.environ.get("FAKE_REX_PROCESS", "{{}}"))
+elif args[0] == "capture":
+    print("Last login: today\\n\\nSource it? ")
 """
 
 FAKE_KIT = f"""#!{sys.executable}
@@ -70,6 +78,8 @@ FAKE_PS = f"""#!{sys.executable}
 import json, os, sys
 if os.environ.get("FAKE_PS_FAIL"):
     sys.exit("ps: fake failure")
+if sys.argv[1:3] == ["-o", "tty="]:
+    os.execv("/bin/ps", ["ps", *sys.argv[1:]])
 assert sys.argv[1:4] == ["-o", "comm=", "-p"], sys.argv
 found = json.loads(os.environ["FAKE_PS"]).get(sys.argv[4])
 print(found) if found else sys.exit(1)
@@ -152,7 +162,7 @@ class WfStartBase(unittest.TestCase):
 
     def changes(self):
         """The calls that open, type into, rename or switch anything."""
-        reads = (["rex", "session", "ls"], ["rex", "client", "ls"], ["rex", "whoami"], ["claude"])
+        reads = (["rex", "session", "ls"], ["rex", "client", "ls"], ["rex", "whoami"], ["rex", "block", "call"], ["rex", "capture"], ["claude"])
         return [c for c in self.calls() if not any(c[: len(r)] == r for r in reads)]
 
     def assert_ok(self, result):
@@ -192,6 +202,50 @@ class WfStartTest(WfStartBase):
         )
         self.assertEqual(self.changes(), self.calls("rex", "new") + self.calls("rex", "send") + self.calls("rex", "-C"))
         self.assertEqual(result.stdout, "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n")
+
+    def open_shell(self, startup=""):
+        folder = self.tmp / "shell"
+        folder.mkdir(exist_ok=True)
+        terminal = ShellTerminal(folder, startup=startup)
+        self.addCleanup(terminal.close)
+        return terminal
+
+    def test_types_when_the_shell_is_at_its_prompt(self):
+        shell = self.open_shell("sleep 1")
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json())
+        self.assert_ok(result)
+        self.assert_typed("session:new", "block:new", self.command())
+        self.assertEqual(self.calls("rex", "block", "call")[0], ["rex", "block", "call", "-s", "session:new", "-b", "block:new", "process"])
+        self.assertEqual(result.stdout, "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n")
+
+    def test_shows_a_shell_that_asks_something_and_types_after_the_answer(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        threading.Timer(3, shell.type, ["n"]).start()
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="24")
+        self.assert_ok(result)
+        self.assertIn("  Source it?", result.stdout)
+        self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
+        self.assert_typed("session:new", "block:new", self.command())
+
+    def test_types_nothing_when_the_answer_does_not_come(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        for place in ([], ["--window"], ["--split", "left"]):
+            with self.subTest(place):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", *place, "--kit", "main", in_rex=True, FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="1")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("nothing was typed", result.stderr)
+                self.assertIn("\n  wf-start coderay --here --kit main\n", result.stderr)
+                self.assertEqual(self.calls("rex", "send"), [])
+                self.assertEqual(len(self.calls("rex", "-C")), 0 if place else 1)  # a tab or pane beside this one shows already
+
+    def test_the_command_to_go_on_with_keeps_what_was_asked(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        result = self.start("--expert", "color contrast", "-p", "Why?", cwd=self.tmp / "code/coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="1")
+        self.assertIn("\n  wf-start coderay --expert 'color contrast' --here --prompt 'Why?'\n", result.stderr)
 
     def test_with_no_project_uses_the_one_the_current_folder_is_in(self):
         inside = self.tmp / "code" / "coderay" / "src" / "deep"
