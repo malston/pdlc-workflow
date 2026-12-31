@@ -49,7 +49,9 @@ cancel": put that text in a file and send its path.
 
 A command that starts Claude is typed once the shell is at its prompt. If it is not
 there after 20 seconds, send types nothing and exits 1: a startup file may be asking
-something. PDLC_PROMPT_SECONDS sets another number of seconds.
+something, or another program is in front. If Rex could not say what is in front even
+once in that time, send types it. PDLC_PROMPT_SECONDS sets another number of seconds,
+above 0. With -b, send does not wait: it types at once, whatever runs there.
 
 Use wait-for with a session told to create FILE as its last step whenever it
 stops, done or needing an answer: a working session's screen can read as idle,

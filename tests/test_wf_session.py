@@ -950,6 +950,7 @@ class ShellInFrontTest(WfSessionTest):
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
         self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 may stand in front of all that, as in every command that starts a role, and no other variable may. -b skips this check.", text)
+        self.assertIn("With -b, send does not wait: it types at once, whatever runs there.", text)
 
 
 class StateTest(WfSessionTest):

@@ -35,7 +35,9 @@ def at_prompt(process):
 
     At the prompt a shell edits the line itself, so it has turned off the
     terminal's own line input and echo. While it still starts, or a startup file
-    asks something, at least the echo is on.
+    asks something, the echo is usually on. A question that reads its answer with
+    the shell's line editor, or key by key without echo, looks like the prompt:
+    SPEC.md, "Waiting for the prompt", names the ones seen.
     """
     try:
         pid = process["foreground"]["pid"]
