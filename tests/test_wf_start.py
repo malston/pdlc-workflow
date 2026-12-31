@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -1444,6 +1445,78 @@ class ResumeTest(WfStartBase):
 
     def test_a_dry_run_that_finds_none_fails_too(self):
         self.assert_none_found("coderay", "--dry-run")
+
+    # None found under this kit, but one under another
+
+    def test_a_conversation_under_another_kit_is_named_with_both_ways_to_go_on(self):
+        self.record(ONE, kit=".claude")
+        result = self.assert_none_found("coderay")
+        when = f"{datetime.fromisoformat('2026-12-28T10:00:00+01:00').astimezone():%Y-%m-%d at %H:%M}"
+        self.assertIn(
+            "\nIf the coordinator is still open in a tab, use it there. Any command below could open a second one.\n"
+            f"The kit main has the conversation of coderay-coordinator logged in /work/coderay on {when}.\n"
+            "To go on with it under main, run:\n  wf-start coderay --resume --kit main\n"
+            "To go on with a copy under addy, quit it and run this. The copy's history goes to the Claude account of addy.\n"
+            f"  env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit move addy {ONE} --agent pdlc:coordinator --effort high "
+            "--system-prompt-snapshot off -n coderay-coordinator 'Run your restart procedure.'\n"
+            "For a fresh start, run:\n  wf-start coderay\n",
+            result.stderr,
+        )
+
+    def test_the_commands_for_another_kit_work_when_pasted(self):
+        self.record(ONE, kit=".claude")
+        self.record(TWO, kit=".claude", role="expert")
+        ask = "it's `x`"
+        for role, flags, session, prompt, sent in (
+            ("coordinator", [], ONE, [], [FIRST_MESSAGE]), ("coordinator", [], ONE, ["--prompt", ask], [ask]),
+            ("coordinator", [], ONE, ["--prompt", ""], []), ("expert", ["--expert"], TWO, [], []),
+        ):
+            with self.subTest(role=role, prompt=prompt):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", *flags, "--resume", "--here", *prompt, in_rex=True)
+                self.assert_refused(result)
+                there, copy = [line.strip() for line in result.stderr.splitlines() if line.startswith("  ")][:2]
+                self.log.unlink()
+                self.assert_ok(self.start(*shlex.split(there)[1:], in_rex=True))
+                (call,) = self.calls("claude-kit")
+                self.assertEqual(call[2:5], ["main", "--resume", session])
+                self.assertEqual(call[call.index("-n") + 2:], sent)
+                self.log.unlink()
+                subprocess.run(["/bin/sh", "-c", copy], check=True, env=self.env, cwd=self.tmp, timeout=60)
+                (call,) = self.calls("claude-kit")
+                self.assertEqual(call[2:7], ["move", "addy", session, "--agent", f"pdlc:{role}"])
+                self.assertEqual(call[call.index("-n") + 1:], [f"coderay-{role}", *sent])
+
+    def test_the_newest_conversation_of_the_other_kits_is_the_one_named(self):
+        self.write_tool("claude-kit", FAKE_KIT.replace("\\tcadd", "\\tcadd\\nthird\\t{home}/.claude-third\\t\\t"))
+        self.record(TWO, time="2026-12-29T10:00:00+0100", kit=".claude")
+        self.record(ONE, time="2026-12-28T10:00:00+0100", kit=".claude-third")
+        result = self.assert_none_found("coderay")
+        self.assertIn(f"claude-kit move addy {TWO} ", result.stderr)
+        self.assertNotIn(ONE, result.stderr)
+
+    def test_a_kit_with_the_same_config_folder_is_not_another_one(self):
+        # Its log is the one just searched, so a match there would be a bug, and `move` would refuse.
+        self.write_tool("claude-kit", FAKE_KIT.replace("{home}/.claude\\t\\tc", "{home}/.claude-addy\\t\\tc"))
+        self.record(ONE, role="expert")
+        self.assertNotIn("claude-kit move", self.assert_none_found("coderay").stderr)
+
+    def test_only_this_role_counts_under_another_kit(self):
+        self.record(ONE, kit=".claude", role="expert")
+        self.record(TWO, kit=".claude", title="holocron-coordinator")
+        self.assertNotIn("claude-kit move", self.assert_none_found("coderay").stderr)
+
+    def test_one_under_this_kit_is_taken_even_if_another_kit_has_a_newer_one(self):
+        self.record(ONE)
+        self.record(TWO, time="2026-12-29T10:00:00+0100", kit=".claude")
+        self.assertNotIn("claude-kit move", self.assert_resumes(ONE, "coderay").stderr)
+
+    def test_another_kits_log_that_it_may_not_read_does_not_hide_the_rest(self):
+        self.record(ONE, kit=".claude")
+        log = self.tmp / ".claude/plugins/data/pdlc-pdlc-local/session-start.log"
+        log.chmod(0o000)
+        self.addCleanup(log.chmod, 0o644)
+        self.assertIn("\n  wf-start coderay\n", self.assert_none_found("coderay").stderr)
 
     # Still open
 

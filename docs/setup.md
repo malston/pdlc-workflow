@@ -29,7 +29,7 @@ Most of this page is done for you:
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
-- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. `wf-start`, the advisor and the builders use one.
+- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. `wf-start`, the advisor and the builders use one. To copy a conversation from one kit to another, you need a version that has `claude-kit move`, and `jq`.
 
 The steps use `<pdlc>` for your clone of this repo, `~/code/pdlc-workflow` if you follow step 1. Step 1 also links the scripts in `<pdlc>/bin/` into `~/bin`, so that you can run them by name in a terminal. Inside a Claude Code session with the plugin enabled, they are on the Bash tool's PATH without that.
 
