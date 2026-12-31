@@ -105,7 +105,9 @@ for folder do
   git -C "$folder" rev-parse -q --verify 'HEAD^{commit}' || git -C "$folder" symbolic-ref HEAD || exit 1
   git -C "$folder" status --porcelain --untracked-files=no || exit 1
 done"""
-TRACKED = 'for folder do [ ! -e "$folder/.git" ] || git -C "$folder" ls-files -z || exit 1; done'
+# Each folder, then the names that git tracks in it. Git's names are relative, so none starts with a slash.
+TRACKED = 'for folder do printf "%s\\0" "$folder"; [ ! -e "$folder/.git" ] || git -C "$folder" ls-files -z || exit 1; done'
+REPOS = 'find "$1" -name .git -prune -print0'
 INODES = 'for folder do ls -di "$folder/." || exit 1; done'  # the /. goes through a link
 LINK = 'for link do printf "link\\t%s\\t%s\\n" "$link" "$(readlink "$link")"; done'
 MANIFEST = """
@@ -158,10 +160,14 @@ def say(text):
     print(text, flush=True)
 
 
+def listed(names):
+    return "\n".join(f"  {name}" for name in names)
+
+
 def some(names):
     names = list(names)
     more = [f"and {len(names) - SHOWN} more"] if len(names) > SHOWN else []
-    return "\n".join(f"  {name}" for name in names[:SHOWN] + more)
+    return listed(names[:SHOWN] + more)
 
 
 def is_in(path, folder):
@@ -174,6 +180,11 @@ def replace_all(text, pairs):
     return text
 
 
+def escaped(path):
+    """The path as a pattern that matches only itself, for rsync and for find."""
+    return re.sub(r"([\\*?[])", r"\\\1", path)
+
+
 def check_plain(path):
     if not SAFE_PATH.fullmatch(path):
         raise PullError(f"wf-pull cannot copy {path}: it takes only letters, digits and _ . @ + - in a path.")
@@ -184,7 +195,9 @@ class Pull:
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
         self.partials = []  # what was copied and is not in place yet
-        self.names = {}  # for each folder there, the names in it that are not copied
+        self.rules = {}  # for each folder there, what is not copied: see left_out
+        self.tracked_there = {}  # for each repo and worktree there, the names that git tracks
+        self.not_copied = []  # other repos in a folder that is left out
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -279,11 +292,41 @@ class Pull:
                 raise PullError(f"{seen[number]} and {folder} are one folder on {self.there.name}. Correct the roots there, in ~/{REGISTRY}.")
             seen[number] = folder
         outer = [f for f in folders if not any(f != other and is_in(f, other) for other in folders)]
+        self.tracked_there = self.tracked(self.there, folders)
         for folder in outer:
-            tracked = self.there.run(TRACKED, *(f for f in folders if is_in(f, folder))).split("\0")
-            in_git = {part for name in tracked for part in name.split("/")}
-            self.names[folder] = [name for name in REBUILT if name not in in_git] + [GIT_OWN]
+            in_git = {part for f in folders if is_in(f, folder) for name in self.tracked_there[f] for part in name.split("/")}
+            names = [name for name in REBUILT if name not in in_git]
+            repos, not_copied = self.other_repos(self.there, folder, folders, names)
+            self.rules[folder] = names, repos
+            self.not_copied += not_copied
         return outer, folders
+
+    def tracked(self, machine, folders):
+        """The names that git tracks in each folder."""
+        found = {}
+        for name in machine.run(TRACKED, *folders).split("\0")[:-1]:
+            if name.startswith("/"):
+                names = found.setdefault(name, set())
+            else:
+                names.add(name)
+        return found
+
+    def other_repos(self, machine, path, own, names):
+        """The repos under a path that are not the project's own, such as saved runs, relative to it: all in them is copied.
+
+        Then the full paths of those in a folder with one of the names, which is not copied.
+        """
+        copied, not_copied = [], []
+        found = {os.path.dirname(git) for git in machine.run(REPOS, path).split("\0")[:-1]}
+        for repo in sorted(found - set(map(str, own)), key=lambda repo: (repo.count("/"), repo)):  # the outer ones first
+            inside = os.path.relpath(repo, path)
+            if any(is_in(inside, other) for other in copied):
+                continue
+            if set(inside.split("/")) & set(names):
+                not_copied.append(repo)
+            else:
+                copied.append(inside)
+        return copied, not_copied
 
     def status(self, machine, folders):
         """The commit each folder is on, and what git says has changed there."""
@@ -353,14 +396,24 @@ class Pull:
         A file counts as there when the same file is there, or when the repo there has its content in some commit.
         """
         place = self.local(folder)
-        theirs, ours = (self.manifest(machine, path, folder) for machine, path in ((self.there, folder), (self.here, place)))
-        theirs = {name: (kind, self.correct(value)) for name, (kind, value) in theirs.items()}  # as an earlier pull left links
+        names, others = self.rules[folder]
+        others = {*others, *self.other_repos(self.here, place, expected, names)[0]}
+        theirs, ours = (self.manifest(machine, path, names, others) for machine, path in ((self.there, folder), (self.here, place)))
+
+        def is_there(name):
+            kind, value = theirs.get(name, ("", ""))
+            return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
+
+        # A saved run can have a .git that leads nowhere, so git is not asked about one with nothing changed.
+        changed = {name for name in {*ours, *theirs} if ours.get(name) != theirs.get(name)}
+        same = [place / repo for repo in others if not any(is_in(name[2:], repo) for name in changed)]
         # Worktrees, submodules and other repos inside it too, the innermost first.
         repos = sorted((git.parent for git in place.rglob(".git")), key=lambda path: -len(path.parts))
+        repos = [repo for repo in repos if not any(is_in(repo, other) for other in same)]
         inside = {repo: [] for repo in repos}
         found = []
         for name in ours:
-            if ".git" in Path(name).parts or ours[name] == theirs.get(name):
+            if ".git" in Path(name).parts or is_there(name):
                 continue
             repo = next((repo for repo in repos if (place / name).is_relative_to(repo)), None)
             if repo:
@@ -427,11 +480,17 @@ class Pull:
 
     # Copying
 
-    def manifest(self, machine, path, folder):
-        """Each file under the path with its checksum and size, and each link with its target. Without the names left out of folder."""
-        names = [word for name in self.names.get(folder, [GIT_OWN]) for word in ("-o", "-name", name)][1:]
+    def manifest(self, machine, path, names=(), repos=()):
+        """Each file under the path with its checksum and size, and each link with its target.
+
+        Without the names that are not copied, except in the repos, where they are.
+        """
+        skip = ["-name", GIT_OWN]
+        if names:
+            any_name = [word for name in names for word in ("-o", "-name", name)][1:]
+            skip += ["-o", "(", *any_name, ")", *(word for repo in repos for word in ("!", "-path", f"./{escaped(repo)}/*"))]
         found = {}
-        for line in machine.run(MANIFEST, path, *names).split("\n"):
+        for line in machine.run(MANIFEST, path, *skip).split("\n"):
             if line.startswith("link\t"):
                 _, name, target = line.split("\t", 2)
                 found[name] = ("link", target)
@@ -444,9 +503,10 @@ class Pull:
         """Copy a folder of the other machine, and check that every file is the same."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         self.partials.append(dest)
-        rules = [word for name in self.names.get(source, [GIT_OWN]) for word in ("--exclude", name)]
+        names, repos = self.rules.get(source, ((), ()))
+        rules = [f"--exclude={GIT_OWN}", *(f"--include=/{escaped(repo)}/***" for repo in repos), *(f"--exclude={name}" for name in names)]
         self.rsync("--delete", "--checksum", *rules, f"{self.there.host}:{source}/", f"{dest}/")
-        theirs, ours = self.manifest(self.there, source, source), self.manifest(self.here, dest, source)
+        theirs, ours = self.manifest(self.there, source, names, repos), self.manifest(self.here, dest, names, repos)
         wrong = sorted(name for name in theirs.keys() | ours.keys() if theirs.get(name) != ours.get(name))
         if wrong:
             raise PullError(f"{source} changed while it was copied, or the copy failed. Run wf-pull again. These differ:\n{some(wrong)}")
@@ -457,24 +517,34 @@ class Pull:
         if result.returncode != 0:
             raise PullError(f"rsync failed, and nothing was put in place: {' '.join(result.stderr.split())}")
 
-    def correct_links(self, folder, pairs, place, every):
-        """Replace each (old, new) folder in links, and in git's own files, under a folder that belongs at the place.
+    def correct_links(self, folder, pairs, source, tracked):
+        """Replace each (old, new) folder in links, and in git's own files, in a folder that was copied from the source or is kept.
 
-        Only for the project's own repos and worktrees. Another repo inside, such as a saved run, stays as it is.
+        `tracked` has the project's own repos and worktrees, as they are named in the source, with the names that git
+        tracks. A link that git tracks stays, or git would show a change. Returns those with an old folder in them.
+        Another repo inside, such as a saved run, stays as it is.
         """
-        own = {folder / path.relative_to(place) for path in map(self.local, every) if path.is_relative_to(place)}
+        own = {folder / Path(repo).relative_to(source): names for repo, names in tracked.items() if is_in(repo, source)}
+        repos, stay = {}, []  # for each folder, the one of `own` it is in, or None
         for parent, folders, files in os.walk(folder):
-            parts = Path(parent).relative_to(folder).parts
-            in_git = ".git" in parts
-            repo = folder.joinpath(*parts[:parts.index(".git")]) if in_git else Path(parent)
-            for path in (Path(parent, name) for name in folders + files):
+            parent = Path(parent)
+            repo = repos[parent] = parent if parent in own else None if ".git" in folders + files else repos[parent.parent]
+            if repo is None:
+                continue
+            in_git = ".git" in parent.relative_to(repo).parts
+            for path in (parent / name for name in folders + files):
                 if path.is_symlink():
                     target = os.readlink(path)
-                    if replace_all(target, pairs) != target:
+                    if replace_all(target, pairs) == target:
+                        continue
+                    if str(path.relative_to(repo)) in own[repo]:
+                        stay.append(path.relative_to(folder))
+                    else:
                         path.unlink()
                         path.symlink_to(replace_all(target, pairs))
-                elif repo in own and path.is_file() and (path.name == ".git" or in_git and path.name in GIT_FILES):
+                elif path.is_file() and (path.name == ".git" or in_git and path.name in GIT_FILES):
                     self.correct_file(path, pairs)
+        return stay
 
     def correct_file(self, path, pairs):
         old = path.read_bytes().decode("utf-8", "surrogateescape")
@@ -485,6 +555,7 @@ class Pull:
         """Put the copies in place and keep what was there, or leave everything as it was."""
         done, kept, pairs = [], [], []
         partials = [(self.partial(self.local(folder)), self.local(folder)) for folder in folders]
+        tracked = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
         try:
             for folder, (_, place) in zip(folders, partials):
                 if place.exists():
@@ -496,7 +567,7 @@ class Pull:
                     kept.append((place, aside))
             # A kept worktree must go on with its kept repo, not with the new one.
             for place, aside in kept:
-                self.correct_links(aside, pairs, place, every)
+                self.correct_links(aside, pairs, place, tracked)
             for partial, place in partials:
                 done.append((partial, place))
                 partial.rename(place)
@@ -509,7 +580,7 @@ class Pull:
                 if new.exists() and not old.exists():
                     new.rename(old)
             for place, _ in kept:
-                self.correct_links(place, [(new, old) for old, new in pairs], place, every)
+                self.correct_links(place, [(new, old) for old, new in pairs], place, tracked)
             if isinstance(exc, (PullError, OSError)):
                 raise PullError(f"the folders were put back as they were, since this went wrong: {exc}") from exc
             raise
@@ -659,14 +730,15 @@ class Pull:
             return True
 
         profile, protects = self.copy_profile(project)
-        secrets = []
+        secrets, stay = [], []
         for folder in folders:
             place = self.local(folder)
             say(f"Copying {place}")
             files = self.copy(folder, self.partial(place))
             secrets += [f"{place.name}/{name[2:]}" for name in files if re.fullmatch(r"\.env(\.(?!example|sample|template).*)?", Path(name).name)]
-        for place in map(self.local, folders):
-            self.correct_links(self.partial(place), self.homes, place, every)
+        for folder in folders:
+            place = self.local(folder)
+            stay += [place / link for link in self.correct_links(self.partial(place), self.homes, folder, self.tracked_there)]
         transcript = self.fetch_conversation(project, config, conversation) if conversation else None
         # The copy can take minutes, so look again just before anything here changes.
         self.check_closed(project, config, every, schedules)
@@ -678,6 +750,11 @@ class Pull:
         self.register(project)
 
         say(f"Not copied, since tools make them again: {', '.join(REBUILT)}.")
+        if self.not_copied:
+            say(f"Not copied, since they are in such a folder on {self.there.name}, these repos:\n{listed(self.not_copied)}")
+        if stay:
+            say(f"These links are in git, so they were left as they are. They point into {self.there.home}, the home folder on "
+                f"{self.there.name}. Correct them in git:\n{listed(stay)}")
         if secrets:
             say(f"Copied these files, which may hold passwords or keys:\n{some(secrets)}")
         if schedules:

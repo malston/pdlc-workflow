@@ -262,21 +262,73 @@ class WfPullTest(unittest.TestCase):
         self.assert_moved(self.pull())
         self.assertEqual(self.git(self.new, "config", "core.hooksPath"), f"{self.new}/hooks")
 
-    def test_never_changes_another_repo_that_the_project_keeps_inside_it(self):
-        saved = self.repo / "runs/one/product"
-        self.write(saved / "a.txt", "saved\n")
-        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Saved"], ["remote", "add", "origin", f"{self.there}/code/x"]):
-            subprocess.run(["git", "-C", str(saved), *args], check=True, env=self.env)
+    def link(self, path, target):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def test_a_link_in_git_stays_as_it_is_and_is_named(self):
+        self.link(self.repo / "docs/plan", self.there / "code/other/plan")
+        self.link(self.repo / "main.py", self.new / "app.py")  # it already names the folder on this machine
+        self.git(self.repo, "add", "docs", "main.py")
+        self.git(self.repo, "commit", "-qm", "Links")
+        self.link(self.build / "shared", "plan")
+        self.git(self.build, "add", "shared")
+        (self.build / "shared").unlink()
+        self.link(self.build / "shared", self.there / "shared")  # a change that is not committed
+        self.link(self.repo / "loose", self.there / "code/other")
+        for _ in range(2):  # the second pull keeps the first as .before-pull
+            result = self.pull()
+            self.assert_moved(result)
+            self.assertRegex(result.stdout, f"(?s)These links are in git.*{self.new}/docs/plan\n.*{self.new_build}/shared\n")
+            self.assertNotIn("main.py", result.stdout)
+            self.assertNotIn(f"{self.new}/loose", result.stdout)
+        for suffix in ("", ".before-pull"):
+            repo, build = (self.here / f"code/{name}{suffix}" for name in ("acme", "acme-build-logo"))
+            self.assertEqual(os.readlink(repo / "docs/plan"), f"{self.there}/code/other/plan")
+            self.assertEqual(os.readlink(build / "shared"), f"{self.there}/shared")
+            self.assertEqual(os.readlink(repo / "loose"), f"{self.here}/code/other")
+            self.assertEqual(os.readlink(build / ".claude/advisor"), f"{repo}/.claude/advisor")
+            self.assertEqual(self.git(repo, "status", "--porcelain", "-uno"), "")
+            self.assertEqual(self.git(build, "status", "--porcelain", "-uno"), self.git(self.build, "status", "--porcelain", "-uno"))
+
+    def save_run(self, saved):
+        """Another repo, with everything in it that wf-pull changes or leaves out in the project's own."""
+        self.write(saved / "node_modules/x.js", "x\n")
+        self.link(saved / "input", self.there / "code/input")
+        for args in (["init", "-q"], ["add", "-f", "."], ["commit", "-qm", "Saved"], ["remote", "add", "origin", f"{self.there}/code/x"]):
+            self.git(saved, *args)
+        self.link(saved / "output", self.there / "code/output")
+        self.link(saved / ".git/hooks/pre-push", self.there / "hooks/pre-push")
+        self.write(saved / ".venv/pyvenv.cfg", f"home = {self.there}/python\n")
+        self.write(saved / ".venv/src/tool/.git", f"gitdir: {self.there}/code/tool/.git/worktrees/tool\n")
+
+    def test_another_repo_inside_the_project_arrives_exactly_as_it_was(self):
+        runs = ("runs/one/product", "runs/a [b]*c \\d")
+        for run in runs:
+            self.save_run(self.repo / run)
+        self.write(self.repo / "runs/abc d/node_modules/x.js", "in no other repo\n")
         for _ in range(2):  # the second pull keeps the first as .before-pull
             self.assert_moved(self.pull())
         for place in (self.new, self.here / "code/acme.before-pull"):
-            self.assertEqual((place / "runs/one/product/.git/config").read_bytes(), (saved / ".git/config").read_bytes())
+            for run in runs:
+                with self.subTest(place=place.name, run=run):
+                    self.assertEqual(self.snapshot(place / run), self.snapshot(self.repo / run))
+            self.assertFalse((place / "runs/abc d/node_modules").exists())
 
     def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
         saved = "runs/one/plugin/.git"
         self.write(self.repo / saved, f"gitdir: {self.there}/code/x/.git/worktrees/plugin\n")
-        self.assert_moved(self.pull())
-        self.assertEqual((self.new / saved).read_bytes(), (self.repo / saved).read_bytes())
+        for _ in range(2):
+            self.assert_moved(self.pull())
+            self.assertEqual((self.new / saved).read_bytes(), (self.repo / saved).read_bytes())
+
+    def test_names_a_repo_in_a_folder_that_it_leaves_out(self):
+        self.write(self.repo / ".venv/src/tool/a.py", "a\n")
+        self.git(self.repo / ".venv/src/tool", "init", "-q")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertFalse((self.new / ".venv").exists())
+        self.assertRegex(result.stdout, f"(?s)Not copied.*{self.repo}/.venv/src/tool\n")
 
     def test_names_a_schedule_that_still_runs_there(self):
         self.write(self.there / "Library/LaunchAgents/com.acme.check.plist", f"<string>{self.repo}/run.sh</string>\n")
@@ -344,6 +396,12 @@ class WfPullTest(unittest.TestCase):
             for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Inner"]):
                 subprocess.run(["git", "-C", str(self.new / "inner"), *args], check=True, env=self.env)
 
+        def tool(name):
+            repo = "runs/one" if name.startswith("runs") else "other"
+            self.git(self.new, "init", "-q", repo)
+            self.write(self.new / (name if name.startswith("runs") else f"other/{name}"), "mine\n")
+
+        self.save_run(self.repo / "runs/one")
         cases = {
             "commits": (commit, "the branch or tag main"),
             "changes": (lambda: self.write(self.new / "app.py", "print('here')\n"), "app.py"),
@@ -356,6 +414,8 @@ class WfPullTest(unittest.TestCase):
             "staged only": (stage, "the staged file app.py"),
             "link": (lambda: (self.new / "link").symlink_to("somewhere"), "the link ./link"),
             "repo inside": (inner, "inner"),
+            "folder of a tool in a repo inside": (lambda: tool("node_modules/a.js"), "node_modules/a.js"),
+            "folder of a tool in a repo that is there too": (lambda: tool("runs/one/.venv/a.py"), "runs/one/.venv/a.py"),
             "broken git": (lambda: (self.new / ".git/index").write_text("broken"), "git cannot read"),
             "commit on no branch": (detach, "the commit it is on"),
             "worktree": (lambda: self.git(self.new, "worktree", "add", "-q", "--detach", str(self.here / "code/mine")), "code/mine"),
