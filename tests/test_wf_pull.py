@@ -695,6 +695,18 @@ other = os.environ""", 1))
         self.assertIn("Still missing: the profile", result.stderr)
         self.assertNotIn("Nothing protects", result.stderr)
 
+    def test_says_that_nothing_protects_a_new_root_that_is_not_registered(self):
+        self.assert_moved(self.pull())
+        second = self.there / "code/acme-notes"
+        self.write(second / "a.txt", "a\n")
+        self.register(self.there, (self.profile, self.repo, second))
+        lock = self.here / ".config/pdlc/profiles.toml.lock"
+        lock.unlink()
+        lock.mkdir()
+        result = self.pull()
+        self.assertIn("Still missing: the entry in the registry", result.stderr)
+        self.assertIn("Nothing protects the project on this machine until it is registered", result.stderr)
+
     def test_a_closed_output_does_not_leave_the_project_half_done(self):
         self.clone_here()  # so that it has a kept folder to name before the last steps
         self.send("SIGWINCH", 1, before=CLOSED_WINDOW)  # a signal that does nothing
