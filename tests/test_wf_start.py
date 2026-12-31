@@ -238,10 +238,10 @@ class WfStartTest(WfStartBase):
     def test_shows_a_shell_that_asks_something_and_types_after_the_answer(self):
         shell = self.open_shell(ASKS["bash"])
         shell.read_until("Source it? ")
-        threading.Timer(3, shell.type, ["n"]).start()
-        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="24")
+        threading.Timer(4, shell.type, ["n"]).start()  # it shows the screen after 1 of the 12 seconds
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="12")
         self.assert_ok(result)
-        self.assertIn("  Source it?", result.stdout)
+        self.assertIn("and wf-start goes on. Its screen ends with:\n  Last login: today\n  Source it?\n", result.stdout)
         self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
         self.assert_typed("session:new", "block:new", self.command())
 
