@@ -297,6 +297,42 @@ class WfPullTest(unittest.TestCase):
         self.assert_moved(self.pull())
         self.assertEqual(self.git(self.new, "config", "core.hooksPath"), f"{self.new}/hooks")
 
+    def test_changes_only_a_path_that_starts_with_the_home_folder(self):
+        """An address on another computer, or a folder on another disk, can hold the same words."""
+        there, here = self.there, self.here
+        local = {
+            "plain": "{}/git/acme.git", "file": "file://{}/git/acme.git", "command": "!{}/bin/tool --root={}/code", "quoted": "sh -c 'cat \"{}/a\"'",
+            "list": "/opt/lib:{}/lib:{}/lib64",
+        }
+        other = {
+            "scp": "git@server:{}/git/acme.git", "scp6": "[::1]:{}/git/acme.git", "ssh": "ssh://other-mac{}/git/acme.git",
+            "port": "ssh://sam@other-mac:22{}/git/acme.git", "noport": "ssh://other-mac:{}/git/acme.git", "ssh6": "ssh://[::1]{}/git/acme.git",
+            "disk": "/Volumes/B{}/git/acme.git",
+        }
+        for name, value in {**local, **other}.items():
+            self.git(self.repo, "config", f"remote.{name}.url", value.replace("{}", str(there)))
+        for kind in ("gitdir", "gitdir/i"):
+            self.git(self.repo, "config", f"includeIf.{kind}:{there}/code/.path", f"{there}/more.conf")
+        rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d.\n"
+        self.write(self.profile / "workflow-rules.md", rules.replace("{}", str(there)) + f"Run scp other-mac:{there}/a .\n")
+        self.link(self.repo / "backup", f"/Volumes/B{there}/x")
+        self.link(self.repo / "spaced", f"/Volumes/My {there}/x")
+        for _ in range(2):  # the second pull keeps the first as .before-pull, and corrects its links to itself
+            self.assert_moved(self.pull())
+            for name, value in {**local, **other}.items():
+                with self.subTest(name):
+                    home = here if name in local else there
+                    self.assertEqual(self.git(self.new, "config", f"remote.{name}.url"), value.replace("{}", str(home)))
+            for kind in ("gitdir", "gitdir/i"):
+                self.assertEqual(self.git(self.new, "config", f"includeIf.{kind}:{here}/code/.path"), f"{here}/more.conf")
+            self.assertEqual(
+                (self.new_profile / "workflow-rules.md").read_text(), rules.replace("{}", str(here)) + f"Run scp other-mac:{there}/a .\n"
+            )
+            self.assertEqual(os.readlink(self.new / "backup"), f"/Volumes/B{there}/x")
+            self.assertEqual(os.readlink(self.new / "spaced"), f"/Volumes/My {there}/x")
+            self.git(self.new, "config", "remote.mirror.url", f"server:{self.new}/x")
+        self.assertEqual(self.git(self.here / "code/acme.before-pull", "config", "remote.mirror.url"), f"server:{self.new}/x")
+
     def link(self, path, target):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.symlink_to(target)
