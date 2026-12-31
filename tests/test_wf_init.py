@@ -694,10 +694,10 @@ class HomeFolderEntryTest(WfInitTest):
         [hook] = self.settings_entry(result)["hooks"]
         return hook
 
-    def call(self, command, call, env):
+    def call(self, command, call, env, cwd=None, shell="/bin/sh"):
         """Run a guard entry's command the way Claude Code does."""
         return subprocess.run(
-            ["/bin/sh", "-c", command], input=bash_call(call), capture_output=True, text=True, env=env, timeout=60
+            [shell, "-c", command], input=bash_call(call), capture_output=True, text=True, env=env, cwd=cwd, timeout=60
         )
 
     def assert_guards(self, command, env):
@@ -818,6 +818,27 @@ class HomeFolderEntryTest(WfInitTest):
                 result = self.call(hook["command"], "ls vault-x", self.env() | changes)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn(said, result.stderr)
+
+    def test_with_no_home_set_only_a_folder_named_tilde_gets_a_call_through_and_only_if_the_shell_leaves_the_tilde(self):
+        # The gap that SPEC.md names under "It still fails closed". Shells differ when HOME is not set: dash leaves
+        # ~/ as it is, and others take the home folder of the account, which has nothing at this temp folder's name.
+        name = self.tmp.name
+        command = self.printed_hook(self.python_at(self.home / name / "python3"), self.env())["command"]
+        self.assertEqual(command, f"~/{name}/python3 {GUARD_WORD}")
+        plain, hostile = self.tmp / "plain", self.tmp / "hostile"
+        plain.mkdir()
+        fake = hostile / "~" / name / "python3"
+        fake.parent.mkdir(parents=True)
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.chmod(0o755)
+        not_set = {key: value for key, value in self.env().items() if key != "HOME"}
+        for shell in filter(os.path.exists, ("/bin/sh", "/bin/dash")):
+            with self.subTest(shell=shell):
+                left = self.call("printf %s ~/x", "", not_set, plain, shell).stdout == "~/x"
+                self.assertNotEqual(self.call(command, "ls vault-x", not_set, plain, shell).returncode, 0)
+                self.assertEqual(self.call(command, "ls vault-x", not_set, hostile, shell).returncode == 0, left)
+                # An empty HOME is a value, so every shell takes it.
+                self.assertNotEqual(self.call(command, "ls vault-x", {**not_set, "HOME": ""}, hostile, shell).returncode, 0)
 
 
 class SettingsLookupTest(WfInitTest):
