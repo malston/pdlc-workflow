@@ -299,11 +299,21 @@ To go on with a project on another machine, run `wf-pull` there. It copies the r
 
 The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt.
 
-1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. While the project is open there, it copies nothing and prints a message.
+Run this on the new machine, in a terminal, with the name `ssh` knows the old machine by:
+
+```sh
+wf-pull <project> --from <old machine> --start
+```
+
+It has the coordinator there write everything down, shows you the open sessions, and asks once before it closes them. Then it copies the project, compares every file and starts it here. If your beads task list has issues of the project, it also runs `bd dolt pull` and `bd dolt push` there and `bd dolt pull` here, which sends your other projects' changes too. If a session there asks something, it shows you the question: answer it on the old machine. This needs Rex on both machines.
+
+To do the steps yourself, leave out `--start`:
+
+1. Run `wf-pull <project> --from <old machine>`. While the project is open there, it copies nothing and prints a message.
 2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
 3. Run the same command again. It copies the project, compares every file and prints the `wf-start` command to go on with.
 
-Go on with the project on the new machine only. `wf-pull` changes nothing on the old one, so the old copy stays until you delete it.
+Go on with the project on the new machine only. The old copy stays until you delete it.
 
 - **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again.
 - **A scheduled job.** It keeps running on the old machine. `wf-pull` names the ones it finds. Do not start one on both.

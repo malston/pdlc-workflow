@@ -1,0 +1,283 @@
+"""Tests for `wf-pull --start`: preparing and closing the sessions there, the task list, and the start here.
+
+Nothing here opens the real Rex. The fake one plays the project's sessions on the other
+machine, which it reaches as `REX_SERVER=ssh://other-mac`, and logs what is typed on both.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_wf_pull import REPO, WfPullTest as Moving  # noqa: E402
+
+FAKE_REX = f"""#!{sys.executable}
+import json, os, re, sys
+from pathlib import Path
+args, state = sys.argv[1:], Path(os.environ["FAKE_STATE"])
+there = os.environ.get("REX_SERVER") == "ssh://other-mac"
+running = Path(os.environ["OTHER_HOME"], ".claude-addy/running.json")
+with (state / "rex.log").open("a") as log:
+    log.write(json.dumps(["there" if there else "here", *args]) + "\\n")
+sessions = json.loads((state / "rex.json").read_text()) if there else {{}}
+name = args[args.index("-s") + 1].removeprefix("id-") if "-s" in args else ""
+if args[:2] == ["session", "ls"]:
+    print(json.dumps({{"sessions": [{{"label": n, "session_id": "id-" + n}} for n in sessions]}}))
+elif args[:2] == ["block", "ls"]:
+    print(json.dumps({{"blocks": [{{"block_id": "b", "flavor": "com.superlogical.terminal.shell"}}]}}))
+elif args[:2] == ["block", "call"]:
+    print(json.dumps({{"foreground": {{"name": "claude", "argv0": "claude"}}}} if there else {{}}))
+elif args[0] == "capture":
+    screens = sessions[name]
+    print(screens[0])
+    if len(screens) > 1:
+        sessions[name] = screens[1:]
+        (state / "rex.json").write_text(json.dumps(sessions))
+elif args[0] == "send" and there:
+    text = args[-1]
+    done = re.search(r"create the file (\\S+\\.done)", text)
+    if done and (state / "answer").exists():
+        Path(done[1]).parent.mkdir(parents=True, exist_ok=True)
+        Path(done[1]).write_text((state / "answer").read_text())
+    if text == "/exit" and name not in os.environ.get("FAKE_STAYS_OPEN", "").split():
+        running.write_text(json.dumps([s for s in json.loads(running.read_text()) if s["name"] != name]))
+elif args[0] == "new":
+    print(json.dumps({{"session_id": "new", "initial_windows": [{{"block_ids": ["b"]}}]}}))
+elif args[:2] == ["client", "ls"]:
+    print('{{"clients": []}}')
+"""
+
+FAKE_BD = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+where = "there" if os.environ.get("ON_OTHER") else "here"
+args = sys.argv[1:]
+assert args[0] == "-C" and Path(args[1]).is_dir(), args
+with Path(os.environ["FAKE_STATE"], "bd.log").open("a") as log:
+    log.write(" ".join([where, *args[2:]]) + "\\n")
+if args[2] == "list":
+    print("Warning: the list is a day old", file=sys.stderr)
+    print(os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1"}}]'))
+elif " ".join([where, *args[2:]]) == os.environ.get("FAKE_BD_FAILS"):
+    sys.exit("Error: merge conflict in issues")
+else:
+    print("Push complete." if args[-1] == "push" else "Pull complete.")
+"""
+
+IDLE, BUSY, PROMPT = "> \n", "* Working... (esc to interrupt)\n", " Do you want to proceed?\n 1. Yes\n esc to cancel\n"
+
+
+class StartTest(Moving):
+    def setUp(self):
+        super().setUp()
+        tools = self.tmp / "tools"
+        for name, text in (("rex", FAKE_REX), ("bd", FAKE_BD), ("python3", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')):
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        self.state = self.tmp / "state"
+        self.state.mkdir()
+        self.env |= {"FAKE_STATE": str(self.state), "WF_PULL_POLL_SECONDS": "0.05"}
+        (self.state / "answer").write_text("ready\n")
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+        for home in (self.here, self.there):
+            (home / "code/tasks").mkdir(parents=True)
+            self.write(home / ".config/pdlc/inbox.toml", 'kit = "main"\ntasks = "~/code/tasks"\n')
+
+        # A guard that works on this machine, so that wf-check passes.
+        printed = subprocess.run([sys.executable, str(REPO / "bin/wf-init"), "--install-guard", "--python", sys.executable],
+                                 env=self.env, check=True, capture_output=True, text=True).stdout
+        command = json.loads(printed[printed.index("\n{") + 1:])["hooks"][0]["command"]
+        guard = {"matcher": "Bash|Monitor", "hooks": [{"type": "command", "command": command, "onFailure": "block"}]}
+        for config in (".claude", ".claude-addy"):
+            self.write(self.here / config / "settings.json", json.dumps({"hooks": {"PreToolUse": [guard]}}))
+
+    def open_there(self, **sessions):
+        self.write(self.there / ".claude-addy/running.json", json.dumps([
+            {"name": name, "cwd": str(self.repo), "status": "idle", "pid": 7} for name in sessions]))
+        (self.state / "rex.json").write_text(json.dumps(sessions))
+
+    def start(self, *more, answer="y\n", **env):
+        """Run it in a terminal where the owner types the answer."""
+        owner, terminal = os.openpty()
+        try:
+            os.write(owner, answer.encode())
+            return subprocess.run(
+                [sys.executable, str(REPO / "bin/wf-pull"), "acme", "--from", "other-mac", "--start", *more],
+                env={**self.env, **env}, cwd=self.here, stdin=terminal, capture_output=True, text=True, timeout=120)
+        finally:
+            os.close(owner)
+            os.close(terminal)
+
+    def typed(self, where="there"):
+        log = self.state / "rex.log"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [(call[call.index("-s") + 1], call[-1]) for call in calls if call[0] == where and call[1] == "send" and call[-1] != "\r"]
+
+    def closed(self):
+        return [name for name, text in self.typed() if text == "/exit"]
+
+    def beads(self):
+        log = self.state / "bd.log"
+        return [line for line in log.read_text().splitlines() if " list " not in line] if log.exists() else []
+
+    def assert_stopped(self, result, *texts):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        for text in texts:
+            self.assertIn(text, result.stdout + result.stderr)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.typed("here"), [])
+
+    def test_does_the_whole_move(self):
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        first, *rest = self.typed()
+        self.assertEqual(first[0], "id-acme-coordinator")
+        self.assertIn("Prepare for the transfer", first[1])
+        self.assertNotIn("\n", first[1])
+        self.assertIn(str(self.new), first[1])
+        self.assertEqual(rest, [("id-acme-advisor", "/exit"), ("id-acme-coordinator", "/exit")])  # the coordinator last
+        self.assertEqual(self.beads(), ["there dolt pull", "there dolt push", "here dolt pull"])
+        self.assertTrue((self.new / ".claude/advisor/handoff.md").exists())
+        (_, started), = self.typed("here")
+        self.assertIn("claude-kit addy --resume", started)
+        self.assertIn("Started" if "Started" in result.stdout else "Resumed", result.stdout)
+        self.assertNotIn("Start it with", result.stdout)
+
+    def test_with_nothing_open_it_sends_nothing_and_asks_nothing(self):
+        self.open_there()
+        result = self.start(answer="")
+        self.assertEqual((result.returncode, self.typed()), (0, []), result.stderr)
+        self.assertEqual(len(self.typed("here")), 1)
+
+    def test_closes_nothing_without_a_yes(self):
+        for answer in ("n\n", "\n", "\x04"):
+            with self.subTest(answer):
+                result = self.start(answer=answer)
+                self.assert_stopped(result, "acme-advisor", "Nothing was closed")
+                self.assertEqual(self.closed(), [])
+
+    def test_shows_what_the_coordinator_still_needs(self):
+        (self.state / "answer").write_text("Shall I commit the logo?\n")
+        self.assert_stopped(self.start(), "Shall I commit the logo?", "Nothing was closed")
+        self.assertEqual(self.closed(), [])
+
+    def test_shows_an_open_question_and_goes_on_after_the_answer(self):
+        self.open_there(**{"acme-coordinator": [IDLE, IDLE, PROMPT, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
+        result = self.start()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("acme-coordinator asks something"), 1, result.stdout)
+        self.assertIn("Do you want to proceed?", result.stdout)
+
+    def test_waits_while_a_session_works(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [BUSY] * 4 + [IDLE]})
+        result = self.start()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("acme-advisor is still working", result.stdout)
+
+    def test_stops_when_it_takes_too_long(self):
+        (self.state / "answer").unlink()
+        self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-coordinator has not said that it is ready", "Nothing was closed")
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [BUSY]})
+        (self.state / "answer").write_text("ready\n")
+        self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-advisor is still working", "Nothing was closed")
+        self.assertEqual(self.closed(), [])
+
+    def test_types_nothing_into_a_coordinator_that_asks_something(self):
+        self.open_there(**{"acme-coordinator": [PROMPT]})
+        self.assert_stopped(self.start(), "a prompt is open in acme-coordinator")
+        self.assertEqual(self.typed(), [])
+
+    def test_a_session_that_goes_back_to_work_is_not_closed(self):
+        # Idle for the two looks, and busy once the owner has said yes.
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, IDLE, BUSY]})
+        self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more")
+        self.assertEqual(self.closed(), [])
+
+    def test_stops_when_a_session_does_not_close(self):
+        self.assert_stopped(self.start(FAKE_STAYS_OPEN="acme-advisor", WF_PULL_CLOSE_SECONDS="0.5"), "did not close", "acme-advisor")
+        self.assertEqual(self.closed(), ["id-acme-advisor"])  # and leaves the coordinator open
+        self.assertEqual(self.beads(), [])
+
+    def test_a_session_it_cannot_reach_through_rex_is_left_to_the_owner(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE]}))
+        self.assert_stopped(self.start(), "acme-advisor", "close it there with /exit")
+        self.assertEqual(self.typed(), [])
+
+    def test_without_a_coordinator_there_is_nobody_to_prepare(self):
+        self.open_there(**{"acme-advisor": [IDLE]})
+        self.assert_stopped(self.start(), "acme-coordinator is not open", "acme-advisor")
+        self.assertEqual(self.typed(), [])
+
+    def test_a_move_it_would_refuse_closes_nothing(self):
+        self.write(self.new / "mine.txt", "only here\n")
+        result = self.start()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("work that is only on this machine", result.stderr)
+        self.assertEqual(self.typed(), [])
+
+    def test_needs_a_terminal_only_when_it_has_to_ask(self):
+        result = self.pull("acme", "--from", "other-mac", "--start")
+        self.assert_stopped(result, "needs a terminal")
+        self.assertEqual(self.typed(), [])
+
+    def test_stops_when_the_task_list_does_not_sync(self):
+        for step in ("there dolt pull", "there dolt push", "here dolt pull"):
+            with self.subTest(step):
+                self.open_there()
+                (self.state / "bd.log").unlink(missing_ok=True)
+                self.assert_stopped(self.start(FAKE_BD_FAILS=step), "merge conflict in issues", "Run wf-pull again")
+                self.assertEqual(self.beads()[-1], step)
+
+    def test_stops_when_beads_prints_something_else(self):
+        self.open_there()
+        self.assert_stopped(self.start(FAKE_ISSUES="No issues"), "cannot read what bd prints on other-mac", "nothing was copied")
+
+    def test_stops_when_inbox_toml_there_cannot_be_read(self):
+        self.open_there()
+        self.write(self.there / ".config/pdlc/inbox.toml", "tasks = \n")
+        self.assert_stopped(self.start(), "other-mac:~/.config/pdlc/inbox.toml cannot be read")
+
+    def test_leaves_the_task_list_alone_when_it_has_no_issue_of_the_project(self):
+        self.open_there()
+        self.assertEqual(self.start(FAKE_ISSUES="[]").returncode, 0)
+        self.assertEqual(self.beads(), [])
+        self.assertIn("there list --label acme --all --limit 1 --json", (self.state / "bd.log").read_text())
+
+    def test_no_task_list_on_a_machine_is_no_problem(self):
+        for home in (self.there, self.here):
+            with self.subTest(home.name):
+                (home / ".config/pdlc/inbox.toml").rename(home / "inbox.kept")
+                self.open_there()
+                result = self.start("--dry-run")
+                self.assertEqual((result.returncode, self.beads()), (0, []), result.stderr)
+                (home / "inbox.kept").rename(home / ".config/pdlc/inbox.toml")
+
+    def test_a_dry_run_says_what_it_would_do_and_does_none_of_it(self):
+        result = self.start("--dry-run", answer="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("acme-advisor", "acme-coordinator", "task list", "Would copy"):
+            self.assertIn(text, result.stdout)
+        self.assertEqual((self.typed(), self.beads(), self.typed("here")), ([], [], []))
+        self.assertFalse(self.new.exists())
+
+    def test_does_not_start_a_project_that_wf_check_finds_wrong(self):
+        self.open_there()
+        (self.here / ".claude/settings.json").unlink()
+        result = self.start()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("wf-check found a problem", result.stdout)
+        self.assertEqual(self.typed("here"), [])
+
+
+# The moves themselves are tested in test_wf_pull.
+for name in [name for name in dir(Moving) if name.startswith("test_")]:
+    setattr(StartTest, name, None)
+del Moving
+
+if __name__ == "__main__":
+    unittest.main()

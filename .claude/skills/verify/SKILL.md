@@ -77,5 +77,5 @@ No Claude session starts here, and nothing plays Claude, Rex, beads or `claude-k
 - A conversation that is really resumed, and `wf-start --resume` refusing one that is open.
 - A real start by `wf-start`, with `--window`, `--split` and `--here` too, and the switch to the session in the Rex app.
 - Whether Claude Code itself runs the hooks and loads the agents. The hooks run here by the commands in `hooks.json`, but Claude Code does not start them.
-- A project that `wf-pull` really moves, since that needs a second machine. To try it, run it with `HOME`, `PDLC_HOME` and `PDLC_REGISTRY` set to a temp folder that has a copy of `~/.claude/kits`.
+- A project that `wf-pull` really moves, since that needs a second machine, and with `--start` the sessions it closes there. To try it, run it with `HOME`, `PDLC_HOME` and `PDLC_REGISTRY` set to a temp folder that has a copy of `~/.claude/kits`.
 - The agent files in `agents/`, and `wf-names` with the real list of names.
