@@ -163,6 +163,7 @@ folder=$1; shift
 cd "$folder" || exit 1
 LC_ALL=C; export LC_ALL
 find . \\( "$@" \\) -prune -o -type f -exec cksum {} + -o -type l -exec sh -c '""" + LINK + """' sh {} +"""
+REAL = """for path do (cd "$path" && pwd -P) || printf '%s\\n' "$path"; printf '\\0'; done"""
 SCHEDULES = """
 for folder do
   grep -lF -- "$folder" "$HOME"/Library/LaunchAgents/*.plist "$HOME"/.config/systemd/user/*.service 2>/dev/null
@@ -182,9 +183,11 @@ class Machine:
         self.home = self.run('cd "$HOME" && pwd -P').strip()
         self.kits = []  # the config folder of each kit it has: see kit_folder
 
-    def real(self, path):
-        """The path with no link in it, if it is on this machine."""
-        return path if self.host else os.path.realpath(path)
+    def real(self, *paths):
+        """Each path with no link in it. One that is gone on the other machine stays as it is."""
+        if not self.host:
+            return [os.path.realpath(path) for path in paths]
+        return [path.removesuffix("\n") for path in self.run(REAL, *paths).split("\0")[:-1]]
 
     def run(self, script, *args, stdin=""):
         command = ["sh", "-c", GIT_ONLY_READS + script, "sh", *map(str, args)]
@@ -263,6 +266,7 @@ class Pull:
         self.rules = {}  # for each folder there, the names that are not copied, and the repos in it where they are
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
+        self.outside = []  # the worktrees outside the home folder there, which stay
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -340,11 +344,11 @@ class Pull:
                 say(f"Passed over {folder}: it is not on {self.there.name}.")
                 project.roots.remove(folder)
         folders = [folder for kind, folder in lines if kind == "folder"]
-        outside = [f for f in folders if not is_in(f, self.there.home) and f not in project.roots]
-        for folder, (_, *changes) in self.status(self.there, outside).items():
+        self.outside = [f for f in folders if not is_in(f, self.there.home) and f not in project.roots]
+        for folder, (_, *changes) in self.status(self.there, self.outside).items():
             lost = ", and has changes that are not committed" if changes else ""
             say(f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
-        folders = [f for f in folders if f not in outside]
+        folders = [f for f in folders if f not in self.outside]
         for folder in folders:
             self.local(folder)
         self.local(project.profile)
@@ -471,11 +475,13 @@ class Pull:
             # One that waits for an answer and has no process does nothing until someone opens it again.
             running = [session for sessions in lists for session in sessions
                        if session.get("kind") != "background" or session.get("state") != "blocked" or session.get("pid")]
+            # Claude Code can name a folder with or without the links above it, and so can the registry.
+            folders = {*map(str, folders), *machine.real(*folders)}
+            places = machine.real(*(str(session.get("cwd") or "/") for session in running))
             return list(dict.fromkeys(
                 f"{session.get('name') or 'a session with no name'}, in {session.get('cwd')}"
-                for session in running
-                if str(session.get("name") or "").startswith(f"{name}-")
-                or any(is_in(machine.real(str(session.get("cwd") or "/")), folder) for folder in folders)
+                for session, place in zip(running, places, strict=True)
+                if str(session.get("name") or "").startswith(f"{name}-") or any(is_in(place, folder) for folder in folders)
             ))
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was copied: {exc}") from exc
@@ -553,7 +559,7 @@ class Pull:
                 missing = self.there.run(MISSING_OBJECTS, there, stdin="\n".join(objects) + "\n").splitlines()
                 found += [objects[number] for number in missing]
             trees = self.git_here(repo, "worktree", "list", "--porcelain").splitlines()
-            trees = [Path(self.here.real(line.removeprefix("worktree "))) for line in trees if line.startswith("worktree ")]
+            trees = [Path(os.path.realpath(line.removeprefix("worktree "))) for line in trees if line.startswith("worktree ")]
             found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in every_repo]
         return found
 
@@ -573,7 +579,7 @@ class Pull:
         self.tracked_here = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
 
     def check_closed(self, project, every, schedules):
-        there = self.open_sessions(self.there, project.name, every)
+        there = self.open_sessions(self.there, project.name, [*every, *self.outside])  # a session there changes the same repo
         if there:
             raise PullError(
                 f"{project.name} is still open on {self.there.name}, so it was not moved:\n{some(there)}\n\n"

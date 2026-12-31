@@ -1053,6 +1053,25 @@ other = os.environ""", 1))
                     self.assert_refused(self.pull(), name, "Prepare for the transfer", str(self.new), "handoff.md")
                     (self.there / config / "running.json").unlink()
 
+    def test_finds_a_session_in_a_worktree_outside_the_home_folder_there(self):
+        scratch = self.tmp / "scratch"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "fix", str(scratch))
+        self.open_session(self.there, "fix-login", scratch)
+        self.assert_refused(self.pull(), "still open on other-mac", f"fix-login, in {scratch}")
+
+    def test_finds_a_session_there_in_a_folder_that_is_reached_through_a_link(self):
+        disk, archive = self.there / "disk/archive", self.there / "code/archive"
+        self.write(disk / "a.txt", "a\n")
+        self.link(archive, disk)
+        self.link(self.there / "shortcut", disk)
+        self.register(self.there, (self.profile, self.repo, archive))
+        for cwd in (disk, archive, self.there / "shortcut", disk / "deleted", archive / "deleted"):
+            with self.subTest(cwd=cwd.relative_to(self.there)):
+                self.open_session(self.there, "logo-notes", cwd)
+                self.assert_refused(self.pull(), "still open on other-mac", f"logo-notes, in {cwd}")
+        self.open_session(self.there, "logo-notes", self.there / "disk/archive-2")
+        self.assert_moved(self.pull())
+
     def test_a_session_of_another_project_does_not_stop_it(self):
         self.open_session(self.there, "acmeville-advisor", self.there / "code/acme-other")
         self.assert_moved(self.pull())
