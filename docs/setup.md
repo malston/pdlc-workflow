@@ -356,7 +356,7 @@ Go on with the project on the new machine only. `wf-pull` changes nothing on the
 - **A git remote.** Its address stays as it is. Only a remote that is a folder in the old home folder gets the new home folder.
 - **A link that git holds.** `wf-pull` leaves it as it is. It names each one that points into the old home folder, so that you can correct it in git.
 - **A scheduled job.** It keeps running on the old machine. `wf-pull` names the ones it finds. Do not start one on both.
-- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them. Nothing inside a `.git` folder is left out, apart from the files of git's file monitor. Another repo inside the project, such as a saved run, is copied whole, those folders included. Also not copied: a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
+- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them. No git data is left out, in a `.git` folder or in a bare repo, apart from the files of git's file monitor. Another repo inside the project, such as a saved run, is copied whole, those folders included. Also not copied: a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 

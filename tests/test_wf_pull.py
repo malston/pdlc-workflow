@@ -458,6 +458,81 @@ class WfPullTest(unittest.TestCase):
                 self.assertIn(f"  ./.git/refs/heads/{name}\n", result.stderr)
                 self.assertFalse(self.new.exists())
 
+    def branch_like_a_left_out_folder(self, repo):
+        self.git(repo, "branch", "chore/node_modules", self.git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Only on it"))
+
+    def bare_repo(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.git(self.repo, "clone", "-q", "--bare", str(self.repo), str(path))
+        self.branch_like_a_left_out_folder(path)
+        return path
+
+    def test_every_branch_of_a_bare_repo_arrives(self):
+        repo, new = self.bare_repo(self.repo / "runs/x.git"), self.new / "runs/x.git"
+        for _ in range(2):
+            self.assert_moved(self.pull())
+            self.assertEqual(self.snapshot(new), self.snapshot(repo))
+            self.assertEqual(self.git(new, "log", "-1", "--format=%s", "chore/node_modules"), "Only on it")
+
+    def test_every_branch_of_a_bare_repo_that_is_a_root_arrives(self):
+        repo, new = self.bare_repo(self.there / "code/acme-mirror.git"), self.here / "code/acme-mirror.git"
+        self.register(self.there, (self.profile, self.repo, repo))
+        self.assert_moved(self.pull())
+        self.assertEqual(self.git(new, "for-each-ref"), self.git(repo, "for-each-ref"))
+        self.assertEqual(self.git(new, "log", "-1", "--format=%s", "chore/node_modules"), "Only on it")
+
+    def test_every_branch_arrives_when_the_git_data_is_in_another_folder(self):
+        """As git init --separate-git-dir makes it: .git is a file that names the folder."""
+        self.git(self.repo, "worktree", "remove", "--force", str(self.build))
+        data = self.repo / ".bare"
+        (self.repo / ".git").rename(data)
+        self.branch_like_a_left_out_folder(data)
+        self.write(self.repo / "node_modules/x.js", "x\n")
+        for path in ("./.bare", data):
+            with self.subTest(path):
+                shutil.rmtree(self.here / "code", ignore_errors=True)
+                self.write(self.repo / ".git", f"gitdir: {path}\n")
+                for _ in range(2):
+                    self.assert_moved(self.pull())
+                    self.assertEqual(self.git(self.new, "for-each-ref"), self.git(self.repo, "for-each-ref"))
+                    self.assertEqual(self.git(self.new, "log", "-1", "--format=%s", "chore/node_modules"), "Only on it")
+                    self.assertFalse((self.new / "node_modules").exists())
+
+    def test_the_compare_and_the_look_for_own_work_see_such_a_branch_in_a_bare_repo(self):
+        self.bare_repo(self.repo / "runs/x.git")
+        branch = "runs/x.git/refs/heads/chore/node_modules"
+        self.after_rsync(f"rm -f {self.new}.wf-pull-partial/{branch}")
+        self.assertIn(f"  ./{branch}\n", self.pull().stderr)
+        self.after_rsync(":")
+        self.assert_moved(self.pull())
+        self.write(self.new / f"{branch}-2/node_modules", (self.new / branch).read_text())
+        before = self.snapshot(self.here)
+        self.assert_refused(self.pull(), "only on this machine", f"the file ./{branch}-2/node_modules")
+        self.assertEqual(self.snapshot(self.here), before)
+        shutil.rmtree(self.new / f"{branch}-2")
+        self.bare_repo(self.new / "runs/mine.git")  # one that is only here
+        self.assert_refused(self.pull(), "only on this machine", "the file ./runs/mine.git/")
+
+    def test_a_folder_that_only_looks_like_a_bare_repo_is_none(self):
+        for name in ("HEAD", "refs/x", "objects/x", "node_modules/x.js"):
+            self.write(self.repo / "docs/like.git" / name, "no commit\n")
+        self.assert_moved(self.pull())
+        self.assertTrue((self.new / "docs/like.git/HEAD").exists())
+        self.assertFalse((self.new / "docs/like.git/node_modules").exists())
+
+    def test_a_repo_that_git_cannot_read_is_copied_whole(self):
+        """Such as one of a newer git. It is not sure then that nothing in it is a branch."""
+        bare = self.bare_repo(self.repo / "runs/x.git")
+        self.write(bare / "config", "[core]\n\trepositoryformatversion = 99\n")
+        self.assert_moved(self.pull())
+        self.assertEqual(self.snapshot(self.new / "runs/x.git"), self.snapshot(bare))
+
+    def test_names_a_bare_repo_in_a_folder_that_it_leaves_out(self):
+        self.bare_repo(self.repo / ".venv/x.git")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertRegex(result.stdout, f"(?s)Not copied, since they are in such a folder.*{self.repo}/.venv/x.git\n")
+
     def test_a_saved_run_arrives_whole_when_its_folder_is_a_link_there(self):
         disk, archive = self.there / "disk/archive", self.there / "code/archive"
         self.save_run(disk / "one")
