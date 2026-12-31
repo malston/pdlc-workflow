@@ -844,7 +844,10 @@ class HomeFolderEntryTest(WfInitTest):
 class SettingsLookupTest(WfInitTest):
     """What --install-guard says about the settings files wf-check checks by default."""
 
-    FULL_PATHS = 'The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.\n'
+    FULL_PATHS = (
+        'The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.\n'
+        'Set PDLC_REGISTRY in that "env" too, to the full path of your registry. Without it, the guard looks for the registry under that HOME.\n\n'
+    )
 
     def setUp(self):
         super().setUp()
@@ -1404,15 +1407,39 @@ class SettingsLookupTest(WfInitTest):
                 with self.subTest(home=home, verb=verb):
                     self.write_settings(self.user_settings, *groups, env={"HOME": str(home)})
                     result = self.install()
-                    [(text, entry)] = self.printed_entries(result)
+                    (text, entry), (kits_text, kits_entry) = self.printed_entries(result)
                     self.assertEqual(entry, full)
                     self.assertIn("\n\n" + self.FULL_PATHS, text)
                     self.assertEqual(self.told_to(verb, result), ["user"], text)
                     self.assertEqual(text.count("Add this entry") + text.count("Fix the guard entry"), 1, text)
-                    self.assertEqual(text.count("A kit that no project uses yet is not listed. Copy this entry into"), 1, text)
                     self.assertNotIn("Nothing needs adding", text)
+                    # Any other kit needs the entry that can be shared.
+                    self.assertNotIn("not listed", text)
+                    self.assertEqual(
+                        kits_text,
+                        '\n\nAdd this entry to the "PreToolUse" list under "hooks" in '
+                        "the settings.json of any kit that is not listed, before you use it:\n",
+                    )
+                    self.assertEqual(kits_entry, self.group())
                     self.write_settings(self.user_settings, entry, env={"HOME": str(home)})
                     self.assert_nothing_to_add(self.install())
+
+    def test_a_file_that_sets_another_home_works_once_it_names_the_registry_too(self):
+        # As for most people, only the home folder says where the registry is.
+        env = {key: value for key, value in self.env().items() if key != "PDLC_REGISTRY"}
+        registry = self.home / ".config" / "pdlc" / "profiles.toml"
+        registry.parent.mkdir(parents=True)
+        self.registry.rename(registry)
+        changes = {"HOME": str(self.tmp / "home-2")}
+        self.write_settings(self.user_settings, env=changes)
+        (text, entry), _ = self.printed_entries(self.run_init("--install-guard", env=env))
+        self.assertIn("\n\n" + self.FULL_PATHS, text)
+        self.write_settings(self.user_settings, entry, env=changes)
+        result = self.run_init("--install-guard", env=env)
+        self.assertIn("NOT BLOCKED ls vault-x", result.stdout)
+        self.assertIn("\n\n" + self.FULL_PATHS, result.stdout)
+        self.write_settings(self.user_settings, entry, env={**changes, "PDLC_REGISTRY": str(registry)})
+        self.assert_nothing_to_add(self.run_init("--install-guard", env=env))
 
     def test_files_with_and_without_another_home_get_an_entry_each(self):
         full = self.group(guard=self.installed()[0])

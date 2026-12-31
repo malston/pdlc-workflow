@@ -35,6 +35,7 @@ STATE_TEMPLATES = ["handoff.md", "carry-forward.md", "rulings.md"]
 MIN_PYTHON = (3, 11)
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
+ANY_OTHER_KIT = "any kit that is not listed, before you use it"
 NEW_PROJECT = "To set up a new project, run `wf-start --kit <kit>` in its folder."
 
 HELP = f"""\
@@ -476,8 +477,7 @@ def report_settings(paths, python):
     say()
     if full_add or full_fix:
         say('The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.')
-        if not add and not fix and not kits:
-            say("A kit that no project uses yet is not listed. Copy this entry into its settings.json before you use it.")
+        say('Set PDLC_REGISTRY in that "env" too, to the full path of your registry. Without it, the guard looks for the registry under that HOME.')
         say()
         if full_fix:
             say_fix(full_fix)
@@ -485,9 +485,8 @@ def report_settings(paths, python):
         if full_add:
             say_add(full_add)
         say(guard_entry([shlex.quote(str(path)) for path in paths]))
-        if not add and not fix and not kits and not holds_home:
-            return
         say()
+        kits = kits or ANY_OTHER_KIT  # so that the ~/ entry comes with what it is for
     elif not add and not fix and not kits:
         say("Nothing needs adding to these files.")
         say("A kit that no project uses yet is not listed. Copy the entry into its settings.json before you use it.")
@@ -509,7 +508,7 @@ def report_settings(paths, python):
         say("A new settings.json needs more than this entry. Step 2 of docs/setup.md shows the whole file.")
         say()
     if add or kits:
-        add.append(f"the settings.json of {kits or 'any kit that is not listed, before you use it'}")
+        add.append(f"the settings.json of {kits or ANY_OTHER_KIT}")
         say_add(add)
     say(guard_entry([pdlc_settings.shell_word(path, {}) for path in paths]))
 

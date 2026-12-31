@@ -304,13 +304,15 @@ If Claude Code refuses every Bash call with one of these messages, the entry nam
 A Claude session cannot run the scripts then, so do this in a plain terminal:
 
 1. Run `<pdlc>/bin/wf-init --install-guard`.
-2. A file marked `has the guard entry` needs no change: the missing files are back. In each file that it says to fix, replace the guard entry with the one it printed. Do not add a second entry.
+2. A file marked `has the guard entry` needs no change: the missing files are back. In each file that it says to fix, replace the guard entry with the one it printed. Do not add a second entry. If the message was about the Python, first read [Keep Python at the same place](#keep-python-at-the-same-place): the printed entry calls this computer's own Python, and in a shared file it blocks every Bash call on a computer that lacks it.
 3. It does not check the file of a kit that no profile on this computer uses yet. With no profile at all, it checks no kit, and says to add the entry to each kit you will use. Look in the file of each kit that you start Claude Code under: if its guard entry is the same as the printed one, leave it. If not, replace it.
 4. Run `<pdlc>/bin/wf-check`. On a computer with no profile yet it still fails, and says that there is no registry.
 
 ### Keep Python at the same place
 
 The entry names one Python, so that Python must be at the same place on each computer, or at the same place under each home folder. If it is not, run `wf-init --install-guard --python <path>` with a path that all of them have, and use that entry. On a computer where that Python is missing, the entry blocks every Bash call.
+
+If no path fits them all, such as on a Mac and a Linux computer, make a link at the same place under each home folder: `mkdir -p ~/pdlc-python && ln -s <that computer's Python 3.11 or later> ~/pdlc-python/python3`. Then run `wf-init --install-guard --python ~/pdlc-python/python3`. The entry keeps the path of the link.
 
 ### The path of the plugin
 
