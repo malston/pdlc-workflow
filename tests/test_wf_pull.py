@@ -718,10 +718,15 @@ other = os.environ""", 1))
         entry = f'[[profile]]\npath = "{other}"\nroots = ["{self.new}"]\n'
         sealed = '[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n'
         self.write(self.here / "entry", entry)
+        self.write(self.here / "wine", f'[[profile]]\npath = "{self.new_profile}"\nroots = ["{self.here}/code/wine"]\n')
         self.write(self.here / "sealed", sealed)
         cases = {
             "work of its own": (f"echo mine > {self.new}/mine.txt", "mine.txt"),
             "a registered root": (f"cp {self.here}/entry {self.here}/.config/pdlc/profiles.toml", "already belongs to another profile"),
+            "the profile of another project": (
+                f"mkdir -p {self.new_profile}; touch {self.new_profile}/workflow.toml; cp {self.here}/wine {self.here}/.config/pdlc/profiles.toml",
+                "may be the profile of another project",
+            ),
             "a protected folder": (f"mkdir -p {self.new_profile}; cp {self.here}/sealed {self.new_profile}/workflow.toml", "protects a folder"),
         }
         for name, (script, shown) in cases.items():
@@ -733,8 +738,20 @@ other = os.environ""", 1))
                 self.after_rsync(f'case "$*" in *.jsonl*) {script};; esac')
                 result = self.pull()
                 self.assertIn(shown, result.stderr)
+                self.assertNotIn("othing was copied", result.stderr)
                 self.assertIn(f"Copying {self.new}", result.stdout)
                 self.assertFalse(Path(f"{self.new}.before-pull").exists())
+
+    def test_says_what_is_true_when_the_last_look_for_sessions_fails(self):
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "agents --json" in " ".join(args) and os.path.exists("{self.new}.wf-pull-partial/app.py"):
+    sys.exit("ssh: connection lost")
+other = os.environ""", 1))
+        before = self.snapshot(self.here / "code")
+        result = self.pull()
+        self.assertIn("cannot tell which sessions are open on other-mac, so nothing was put in place", result.stderr)
+        self.assertIn("ssh: connection lost", result.stderr)
+        self.assertEqual(self.without_partials(self.here / "code"), before)
 
     def test_puts_everything_back_when_git_does_not_work_in_the_copy(self):
         self.assert_moved(self.pull())

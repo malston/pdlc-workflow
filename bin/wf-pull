@@ -470,7 +470,7 @@ class Pull:
                     if not any(same_folder(root, own) for own in roots):
                         raise PullError(
                             f"{profile} is registered on this machine with the folder {root}, which is not a folder of {project.name} on "
-                            f"{self.there.name}. So it may be the profile of another project, and nothing was copied. If you do not need "
+                            f"{self.there.name}. So it may be the profile of another project, and nothing was put in place. If you do not need "
                             f"that entry, run `wf-init --remove {profile}` from a plain terminal. Then run wf-pull again."
                         )
             else:
@@ -478,7 +478,7 @@ class Pull:
                     if any(same_folder(root, self.local(own)) for own in project.roots):
                         raise PullError(
                             f"{root} already belongs to another profile on this machine, {other.path}, and its rules would stay in "
-                            f"force. So nothing was copied. If you do not need that profile, run `wf-init --remove {other.path}` from a "
+                            f"force. So nothing was put in place. If you do not need that profile, run `wf-init --remove {other.path}` from a "
                             "plain terminal. Then run wf-pull again."
                         )
 
@@ -517,7 +517,7 @@ class Pull:
                 if str(session.get("name") or "").startswith(f"{name}-") or any(is_in(place, folder) for folder in folders)
             ))
         except (PullError, ValueError, TypeError, AttributeError) as exc:
-            raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was copied: {exc}") from exc
+            raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
 
     def git_here(self, folder, *args, stdin=""):
         result = subprocess.run(["git", "-C", str(folder), *args], input=stdin, capture_output=True, text=True, errors="surrogateescape")
