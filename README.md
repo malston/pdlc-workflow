@@ -37,7 +37,7 @@ It's a good fit when:
 - your project is on GitHub
 - you want every change reviewed, and want to approve it yourself
 
-It's more than you need for a quick script or a one-time fix. It isn't made for a team where several people approve changes.
+It's more than you need for a quick script or a one-time fix. One person runs it and gives the final yes. If your team also approves changes, you can set GitHub to require their approvals before a merge.
 
 ## What is it like to use?
 
