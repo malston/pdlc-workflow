@@ -402,6 +402,51 @@ class WfPullTest(unittest.TestCase):
         self.git(saved, "commit", "-q", "--allow-empty", "-m", "More")
         self.assert_moved(self.pull())
 
+    def test_a_branch_with_the_name_of_a_left_out_folder_arrives(self):
+        """Git keeps a file with the name of the branch, and the compare must not pass over it either."""
+        inner = self.repo / "tools/lib"  # a root inside another one
+        self.git(self.repo, "init", "-q", str(inner))
+        self.git(inner, "commit", "-q", "--allow-empty", "-m", "Lib")
+        self.register(self.there, (self.profile, self.repo, inner))
+        names = ("chore/node_modules", "__pycache__", "node_modules/fix", "fix/fsmonitor--daemon", "fsmonitor--daemon.ipc")
+        for repo in (self.repo, inner):
+            for name in names:
+                commit = self.git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", f"Only on {name}")
+                self.git(repo, "branch", name, commit)
+                self.git(repo, "tag", name, commit)
+        self.write(self.repo / "node_modules/x.js", "x\n")
+        self.write(self.repo / ".git/fsmonitor--daemon/cookies/1", "")
+        self.assert_moved(self.pull())
+        for repo in (self.repo, inner):
+            new = self.here / repo.relative_to(self.there)
+            refs = self.git(repo, "for-each-ref")
+            self.assertEqual(self.git(new, "for-each-ref"), refs)
+        self.assertFalse((self.new / "node_modules").exists())
+        self.assertFalse((self.new / ".git/fsmonitor--daemon").exists())
+
+    def test_a_worktree_on_a_branch_with_the_name_of_a_left_out_folder_moves_too(self):
+        tree = self.there / "code/acme-chore"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "chore/node_modules", str(tree))
+        self.git(tree, "commit", "-q", "--allow-empty", "-m", "Chore")
+        self.assert_moved(self.pull())
+        new = self.here / "code/acme-chore"
+        self.assertEqual(self.git(new, "log", "-1", "--format=%s", "chore/node_modules"), "Chore")
+        self.assertEqual(self.git(new, "status", "--porcelain"), "")
+
+    def test_a_branch_with_such_a_name_that_is_only_here_is_work_of_its_own(self):
+        self.assert_moved(self.pull())
+        self.git(self.new, "branch", "chore/node_modules", self.git(self.new, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Only here"))
+        before = self.snapshot(self.here)
+        self.assert_refused(self.pull(), "only on this machine", "the branch or tag chore/node_modules")
+        self.assertEqual(self.snapshot(self.here), before)
+
+    def test_the_compare_sees_a_branch_with_such_a_name_that_did_not_arrive(self):
+        self.git(self.repo, "branch", "chore/node_modules")
+        self.after_rsync(f"rm -f {self.new}.wf-pull-partial/.git/refs/heads/chore/node_modules")
+        result = self.pull()
+        self.assertIn("  ./.git/refs/heads/chore/node_modules\n", result.stderr)
+        self.assertFalse(self.new.exists())
+
     def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
         saved = "runs/one/plugin/.git"
         self.write(self.repo / saved, f"gitdir: {self.there}/code/x/.git/worktrees/plugin\n")

@@ -36,7 +36,8 @@ REGISTRY = ".config/pdlc/profiles.toml"
 PARTIAL = ".wf-pull-partial"
 # Tools make these again, and most hold paths or programs of the machine they are on.
 REBUILT = (".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".tox", ".DS_Store")
-GIT_OWN = "fsmonitor--daemon*"  # a running git's own, inside .git
+GIT_OWN = "fsmonitor--daemon*"  # the files of git's file monitor, inside .git
+REFS = "refs"  # git keeps a file here with the name of each branch and tag, and any name can be a branch
 GIT_FILES = ("config", "config.worktree", "gitdir", "alternates")  # these can hold full paths
 CORRECTED = ("workflow.toml", "workflow-rules.md")  # decisions.md is history, so it stays as written
 HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
@@ -57,11 +58,11 @@ It copies, into the same place under your home folder here:
   - the profile, with the home folder corrected in workflow.toml and
     workflow-rules.md
   - the coordinator's last conversation, for wf-start --resume
-It leaves out what tools make again, such as .venv and node_modules. Another repo
-inside the project, such as a saved run, is copied whole and not changed. A link
-that git tracks stays as it is, and is named if it points into the other home
-folder. It compares every file it copied, registers the project last, and runs
-wf-check.
+It leaves out what tools make again, such as .venv and node_modules, but nothing
+inside a .git folder. Another repo inside the project, such as a saved run, is
+copied whole and not changed. A link that git tracks stays as it is, and is named if
+it points into the other home folder. It compares every file it copied, registers
+the project last, and runs wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
 other machine does not have, wf-pull names it and stops. A kept folder may hold a
@@ -283,7 +284,7 @@ class Pull:
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
         self.partials = []  # what was copied and is not in place yet
-        self.rules = {}  # for each folder there, the names that are not copied, and the repos in it where they are
+        self.rules = {}  # for each folder there, the names that are not copied, and the folders in it where they are
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
         self.outside = []  # the worktrees outside the home folder there, which stay
@@ -399,7 +400,8 @@ class Pull:
             in_git = {part for f in folders if is_in(f, folder) for name in self.tracked_there[f] for part in name.split("/")}
             names = [name for name in REBUILT if name not in in_git]
             repos, not_copied = self.other_repos(self.there, folder, folders, names)
-            self.rules[folder] = names, repos
+            git = [os.path.normpath(f"{os.path.relpath(f, folder)}/.git") for f in folders if is_in(f, folder)]
+            self.rules[folder] = names, [*repos, *git]
             self.not_copied += not_copied
         return outer, folders
 
@@ -534,9 +536,9 @@ class Pull:
         A file counts as there when the same file is there, or when the repo there has its content in some commit.
         """
         place = self.local(folder)
-        names, others = self.rules[folder]
-        others = {*others, *self.other_repos(self.here, place, expected, names)[0]}
-        theirs, ours = (self.manifest(machine, path, names, others) for machine, path in ((self.there, folder), (self.here, place)))
+        names, whole = self.rules[folder]
+        whole = {*whole, *self.other_repos(self.here, place, expected, names)[0]}
+        theirs, ours = (self.manifest(machine, path, names, whole) for machine, path in ((self.there, folder), (self.here, place)))
 
         def is_there(name):
             kind, value = theirs.get(name, ("", ""))
@@ -547,7 +549,7 @@ class Pull:
 
         def is_same(repo):
             path = repo.relative_to(place)
-            return path not in changed and any(is_in(path, other) for other in others)
+            return path not in changed and any(is_in(path, other) for other in whole)
 
         # Worktrees, submodules and other repos inside it too, the innermost first. A saved run can have
         # a .git that leads nowhere, so git is not asked about one that is the same there.
@@ -630,15 +632,15 @@ class Pull:
 
     # Copying
 
-    def manifest(self, machine, path, names=(), repos=()):
+    def manifest(self, machine, path, names=(), whole=()):
         """Each file under the path with its checksum and size, and each link with its target.
 
-        Without the names that are not copied, except in the repos, where they are.
+        Without the names that are not copied, except in the folders that are copied whole. This and copy() keep one rule.
         """
-        skip = ["-name", GIT_OWN]
+        skip = ["-name", GIT_OWN, "!", "-path", f"*/{REFS}/*"]
         if names:
             any_name = [word for name in names for word in ("-o", "-name", name)][1:]
-            skip += ["-o", "(", *any_name, ")", *(word for repo in repos for word in ("!", "-path", f"./{escaped(repo)}/*"))]
+            skip += ["-o", "(", *any_name, ")", *(word for folder in whole for word in ("!", "-path", f"./{escaped(folder)}/*"))]
         found = {}
         for line in machine.run(MANIFEST, path, *skip).split("\n"):
             if line.startswith("link\t"):
@@ -653,10 +655,11 @@ class Pull:
         """Copy a folder of the other machine, and check that every file is the same."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         self.partials.append(dest)
-        names, repos = self.rules.get(source, ((), ()))
-        rules = [f"--exclude={GIT_OWN}", *(f"--include=/{escaped(repo)}/***" for repo in repos), *(f"--exclude={name}" for name in names)]
+        names, whole = self.rules.get(source, ((), ()))
+        rules = [f"--include=**/{REFS}/**{GIT_OWN}", f"--exclude={GIT_OWN}"]
+        rules += [*(f"--include=/{escaped(folder)}/***" for folder in whole), *(f"--exclude={name}" for name in names)]
         self.rsync("--delete", "--checksum", *rules, f"{self.there.host}:{source}/", f"{dest}/")
-        theirs, ours = self.manifest(self.there, source, names, repos), self.manifest(self.here, dest, names, repos)
+        theirs, ours = self.manifest(self.there, source, names, whole), self.manifest(self.here, dest, names, whole)
         wrong = sorted(name for name in theirs.keys() | ours.keys() if theirs.get(name) != ours.get(name))
         if wrong:
             raise PullError(f"{source} changed while it was copied, or the copy failed. Run wf-pull again. These differ:\n{some(wrong)}")
