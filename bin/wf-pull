@@ -20,6 +20,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
@@ -70,6 +71,28 @@ task list.
 
 class PullError(Exception):
     """Something the user can fix. The message says what."""
+
+
+class Stops:
+    """Ctrl+C, SIGTERM and SIGHUP, which a closed window sends. The first one raises KeyboardInterrupt.
+
+    While `held` is set it does not, so that no step is cut short. Then check() raises it between two steps.
+    """
+
+    def __init__(self):
+        self.came = self.held = False
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(number) != signal.SIG_IGN:  # as nohup sets it
+                signal.signal(number, self.stop)
+
+    def stop(self, number, frame):
+        first, self.came = not self.came, True
+        if first and not self.held:
+            raise KeyboardInterrupt
+
+    def check(self):
+        if self.came:
+            raise KeyboardInterrupt
 
 
 # Each script runs under sh, on either machine. They only read.
@@ -168,7 +191,14 @@ class Project:
 
 
 def say(text):
-    print(text, flush=True)
+    try:
+        print(text, flush=True)
+    except OSError:  # the window was closed, and the folders must still be put in order
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def content(path):
+    return os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
 
 
 def listed(names):
@@ -209,12 +239,13 @@ def check_plain(path):
 
 
 class Pull:
-    def __init__(self, host):
+    def __init__(self, host, stops):
+        self.stops = stops
         self.there, self.here = Machine(host), Machine()
         self.homes = [(self.there.home, self.here.home)]
         self.partials = []  # what was copied and is not in place yet
         self.rules = {}  # for each folder there, what is not copied: see left_out
-        self.tracked_there = {}  # for each repo and worktree there, the names that git tracks
+        self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
 
     def written(self, path):
@@ -517,6 +548,7 @@ class Pull:
                     f"{place} has work that is only on this machine:\n{some(found)}\nNo project was changed. Push it or copy it "
                     f"to {self.there.name}. If you do not need it, rename the folder. Then run wf-pull again."
                 )
+        self.tracked_here = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
 
     def check_closed(self, project, every, schedules):
         there = self.open_sessions(self.there, project.name, every)
@@ -569,12 +601,12 @@ class Pull:
         if result.returncode != 0:
             raise PullError(f"rsync failed, and nothing was put in place: {' '.join(result.stderr.split())}")
 
-    def correct_links(self, folder, pairs, source, tracked):
+    def correct_links(self, folder, pairs, source, tracked, undo):
         """Replace each (old, new) folder in links, and in git's own files, in a folder that was copied from the source or is kept.
 
         `tracked` has the project's own repos and worktrees, as they are named in the source, with the names that git
         tracks. A link that git tracks stays, or git would show a change. Returns those with an old folder in them.
-        Another repo inside, such as a saved run, stays as it is.
+        Another repo inside, such as a saved run, stays as it is. `undo` gets each path that changes, with what it was.
         """
         own = {folder / Path(repo).relative_to(source): names for repo, names in tracked.items() if is_in(repo, source)}
         repos, stay = {}, []  # for each folder, the one of `own` it is in, or None
@@ -592,52 +624,82 @@ class Pull:
                     if str(path.relative_to(repo)) in own[repo]:
                         stay.append(path.relative_to(folder))
                     else:
+                        undo.append((path, target))
                         path.unlink()
                         path.symlink_to(replace_all(target, pairs))
                 elif path.is_file() and (path.name == ".git" or in_git and path.name in GIT_FILES):
-                    self.correct_file(path, pairs)
+                    self.correct_file(path, pairs, undo)
         return stay
 
-    def correct_file(self, path, pairs):
-        old = path.read_bytes().decode("utf-8", "surrogateescape")
-        if replace_all(old, pairs) != old:
-            path.write_bytes(replace_all(old, pairs).encode("utf-8", "surrogateescape"))
+    def correct_file(self, path, pairs, undo):
+        old = path.read_bytes()
+        new = replace_all(old.decode("utf-8", "surrogateescape"), pairs).encode("utf-8", "surrogateescape")
+        if new != old:
+            undo.append((path, old))
+            path.write_bytes(new)
 
-    def swap(self, folders, every):
-        """Put the copies in place and keep what was there, or leave everything as it was."""
-        done, kept, pairs = [], [], []
-        partials = [(self.partial(self.local(folder)), self.local(folder)) for folder in folders]
-        tracked = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
+    def swap(self, folders, every, theirs):
+        """Put the copies in place and keep what was there, or leave everything as it was. Returns the kept folders.
+
+        No signal is raised from here on. `theirs` is what git said there: nothing may wait for the network now.
+        """
+        kept, copied, pairs, undo = [], [], [], []
+        for folder in folders:
+            place = self.local(folder)
+            copied.append((self.partial(place), place))
+            if place.exists():
+                aside = self.free_name(place)
+                kept.append((place, aside))
+                # Git writes the real path, and an earlier pull wrote the one through a link above it.
+                pairs += {place: aside, self.written(folder): self.written(folder).with_name(aside.name)}.items()
+        self.stops.held = True
         try:
-            for folder, (_, place) in zip(folders, partials):
-                if place.exists():
-                    aside = self.free_name(place)
-                    # Git writes the real path, and an earlier pull wrote the one through a link above it.
-                    pairs += {place: aside, self.written(folder): self.written(folder).with_name(aside.name)}.items()
-                    done.append((place, aside))
-                    place.rename(aside)
-                    kept.append((place, aside))
+            for old, new in kept:
+                self.stops.check()
+                old.rename(new)
             # A kept worktree must go on with its kept repo, not with the new one.
             for place, aside in kept:
-                self.correct_links(aside, pairs, place, tracked)
-            for partial, place in partials:
-                done.append((partial, place))
-                partial.rename(place)
-            theirs, ours = self.status(self.there, every), self.status(self.here, map(self.local, every))
+                self.stops.check()
+                self.correct_links(aside, pairs, place, self.tracked_here, undo)
+            for old, new in copied:
+                self.stops.check()
+                old.rename(new)
+            ours = self.status(self.here, map(self.local, every))
             wrong = [self.local(folder) for folder in every if theirs[folder] != ours[str(self.local(folder))]]
             if wrong:
                 raise PullError(f"git shows other changes here than on {self.there.name} in:\n{some(wrong)}")
-        except BaseException as exc:  # Ctrl+C included
-            for old, new in reversed(done):
-                if new.exists() and not old.exists():
-                    new.rename(old)
-            for place, _ in kept:
-                self.correct_links(place, [(new, old) for old, new in pairs], place, tracked)
-            if isinstance(exc, (PullError, OSError)):
-                raise PullError(f"the folders were put back as they were, since this went wrong: {exc}") from exc
-            raise
-        for _, aside in kept:
-            say(f"Kept the folder that was here as {aside}.")
+            self.stops.check()
+        except (Exception, KeyboardInterrupt) as exc:
+            failed = self.put_back(kept, copied, undo)
+            if failed:
+                raise PullError(f"this went wrong: {self.reason(exc)}. And these could not be put back:\n{listed(failed)}") from exc
+            raise PullError(f"the folders were put back as they were, since this went wrong: {self.reason(exc)}") from exc
+        return [aside for _, aside in kept]
+
+    def put_back(self, kept, copied, undo):
+        """Undo the part of a swap that was done, whatever it was. Returns what could not be undone."""
+        failed = []
+
+        def rename_back(moves):
+            for old, new in reversed(moves):
+                try:
+                    if os.path.lexists(new) and not os.path.lexists(old):
+                        new.rename(old)
+                except OSError as exc:
+                    failed.append(f"{new} belongs at {old}: {exc}")
+
+        rename_back(copied)
+        for path, was in reversed(undo):
+            try:
+                if isinstance(was, bytes):
+                    path.write_bytes(was)
+                else:
+                    path.unlink(missing_ok=True)
+                    path.symlink_to(was)
+            except OSError as exc:
+                failed.append(f"{path} is changed: {exc}")
+        rename_back(kept)
+        return failed
 
     def copy_profile(self, project):
         """Copy the profile beside its place, correct it and check it."""
@@ -648,7 +710,11 @@ class Pull:
             if (partial / name).is_symlink():
                 raise PullError(f"{project.profile}/{name} on {self.there.name} is a link. Put the file itself there, then run wf-pull again.")
             if (partial / name).is_file():
-                self.correct_file(partial / name, self.homes)
+                self.correct_file(partial / name, self.homes, [])
+        return partial, self.check_profile(project, partial, place)
+
+    def check_profile(self, project, partial, place):
+        """Refuse a profile that cannot replace the one here. Returns whether it protects a folder."""
 
         def protected(folder):
             return {(e.needle, e.variable) for e in pdlc_profile.protected_entries([pdlc_profile.Profile(folder, ())])}
@@ -660,14 +726,26 @@ class Pull:
                 f"{place}/workflow.toml protects a folder that the profile on {self.there.name} does not, so it was not "
                 "replaced. Add that [[protected]] entry to the profile there, or remove it here, from a plain terminal."
             )
-        return partial, bool(incoming)
+        for path in partial.rglob("*"):
+            dest = place / path.relative_to(partial)
+            is_folder = path.is_dir() and not path.is_symlink()
+            above = [parent for parent in dest.parents if parent != place and is_in(parent, place)]
+            link = next((parent for parent in above if parent.is_symlink()), None)
+            if link and not is_folder:
+                raise PullError(
+                    f"{link} is a link on this machine, and the profile on {self.there.name} has files for that folder. wf-pull does not "
+                    f"write through a link, so no project was changed. Put a folder in its place, then run wf-pull again."
+                )
+            if is_folder and os.path.lexists(dest) and not dest.is_dir() or not is_folder and dest.is_dir() and not dest.is_symlink():
+                raise PullError(
+                    f"{dest} is a {'file' if is_folder else 'folder'} on this machine, and a {'folder' if is_folder else 'file'} on "
+                    f"{self.there.name}, so no project was changed. Rename it, then run wf-pull again."
+                )
+        return bool(incoming)
 
     def place_profile(self, partial, place):
         # The guard blocks every command while a registered profile folder is
         # missing, so the folder stays, and each file is replaced in one step.
-        def content(path):
-            return os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
-
         if place.exists() and any(content(path) != content(place / path.relative_to(partial)) for path in partial.rglob("*")):
             kept = self.free_name(place)
             shutil.copytree(place, kept, symlinks=True)
@@ -713,7 +791,10 @@ class Pull:
         return None
 
     def fetch_conversation(self, project, config, found):
-        """Copy the transcript beside its place, and check it against one that is here. Returns both."""
+        """Copy the transcript and the files beside it, each beside its place, and check it against one that is here.
+
+        Returns the copy, its place and the copy of the files, or None if it has none.
+        """
         conversation, source, _, _ = found
         folder = config / "projects" / re.sub("[^A-Za-z0-9]", "-", str(self.local(project.repo)))
         place = folder / f"{conversation.session}.jsonl"
@@ -727,17 +808,22 @@ class Pull:
             partial.unlink()
             raise PullError(f"the coordinator's conversation {conversation.session} went on in both places, so nothing was moved. "
                             f"To take the one from {self.there.name}, rename {place}. Then run wf-pull again.")
-        return partial, place
+        beside = source.removesuffix(".jsonl")
+        if not self.there.run('[ ! -d "$1" ] || echo yes', beside):
+            return partial, place, None
+        files = self.partial(place.with_suffix(""))
+        self.copy(beside, files)
+        return partial, place, files
 
-    def place_conversation(self, found, config, partial, place):
-        _, source, log, line = found
-        if place.exists() and place.stat().st_size > partial.stat().st_size:  # it went on here after an earlier pull
+    def place_conversation(self, found, config, partial, place, files):
+        _, _, log, line = found
+        longer_here = place.exists() and place.stat().st_size > partial.stat().st_size  # it went on here after an earlier pull
+        if longer_here:
             partial.unlink()
         else:
             os.replace(partial, place)
-        beside = source.removesuffix(".jsonl")
-        if self.there.run('[ -d "$1" ] && echo yes; true', beside).strip():
-            self.rsync(f"{self.there.host}:{beside}/", f"{place.with_suffix('')}/")
+        if files:
+            self.place_files(files, place.with_suffix(""), longer_here)
         entry = json.loads(line)
         entry.update(transcript_path=str(place), cwd=self.correct(f"{entry['cwd']}/").rstrip("/"))
         here = config / "plugins/data" / Path(log).parent.name / Path(log).name
@@ -746,6 +832,22 @@ class Pull:
         if not here.exists() or text not in here.read_text(encoding="utf-8", errors="replace"):
             with here.open("a", encoding="utf-8") as out:
                 out.write(text)
+
+    def place_files(self, partial, place, keep_ours):
+        """Add the files beside a conversation to those here. One that is replaced by another content is kept."""
+        for path in sorted(partial.rglob("*")):
+            dest = place / path.relative_to(partial)
+            if path.is_dir() and not path.is_symlink():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(dest):
+                if keep_ours or content(path) == content(dest):
+                    continue
+                kept = self.free_name(dest)
+                dest.rename(kept)
+                say(f"Kept the file that was here as {kept}.")
+            os.replace(path, dest)
+        shutil.rmtree(partial)
 
     # All of it
 
@@ -793,17 +895,61 @@ class Pull:
             secrets += [f"{place.name}/{name[2:]}" for name in files if re.fullmatch(r"\.env(\.(?!example|sample|template).*)?", Path(name).name)]
         for folder in folders:
             place = self.local(folder)
-            stay += [place / link for link in self.correct_links(self.partial(place), self.homes, folder, self.tracked_there)]
+            stay += [place / link for link in self.correct_links(self.partial(place), self.homes, folder, self.tracked_there, [])]
         transcript = self.fetch_conversation(project, config, conversation) if conversation else None
-        # The copy can take minutes, so look again just before anything here changes.
-        self.check_closed(project, every, schedules)
+        # The copy can take minutes, so look again just before anything here changes, and for open sessions last.
+        self.check_place(project, folders)
+        self.check_profile(project, profile, self.local(project.profile))
         self.check_here(folders, every)
-        self.swap(folders, every)
-        if conversation:
-            self.place_conversation(conversation, config, *transcript)
-        self.place_profile(profile, self.local(project.profile))
-        self.register(project)
+        status = self.status(self.there, every)
+        self.check_closed(project, every, schedules)
+        kept = self.swap(folders, every, status)
 
+        ready = []
+
+        def check():
+            self.report(project, conversation, secrets, stay, schedules, protects)
+            ready.append(self.check_setup())
+
+        steps = {
+            "the profile": lambda: self.place_profile(profile, self.local(project.profile)),
+            "the entry in the registry": lambda: self.register(project),
+            "a run of wf-check": check,
+        }
+        if conversation:
+            steps = {"the conversation": lambda: self.place_conversation(conversation, config, *transcript), **steps}
+        self.finish(project, folders, kept, protects, steps)
+        say(f"\n{project.name} is here, and every file matches. Start it with:\n  wf-start {project.name}{' --resume' if conversation else ''}\n"
+            f"Go on with it only here. The copy on {self.there.name} is still there.")
+        return ready[0]
+
+    def finish(self, project, folders, kept, protects, steps):
+        """Do each step that comes after the swap. If one fails, say what is in place and what is not."""
+        missing = list(steps)
+        try:
+            for aside in kept:
+                say(f"Kept the folder that was here as {aside}.")
+            if kept and protects:
+                say("The profile protects a folder, and a kept folder may hold a copy of it. A Read deny rule names the old place, so it "
+                    "does not cover a kept folder. For each of these, add a rule (docs/setup.md, step 4), or delete the folder from a "
+                    f"plain terminal:\n{listed(kept)}")
+            for name, step in steps.items():
+                self.stops.check()
+                step()
+                missing.remove(name)
+        except (Exception, KeyboardInterrupt) as exc:
+            lines = [f"{self.reason(exc)}.", "The project's folders are in place:", listed(map(self.local, folders))]
+            if kept:
+                lines += ["The ones that were here before are kept:", listed(kept)]
+            lines.append(f"Still missing: {', '.join(missing)}.")
+            if not self.is_registered(project):
+                lines.append("Nothing protects the project on this machine until it is registered, so start no session in it.")
+            raise PullError("\n".join([*lines, "Run wf-pull again to finish it."])) from exc
+
+    def reason(self, exc):
+        return "it was stopped" if self.stops.came else str(exc).rstrip(".")
+
+    def report(self, project, conversation, secrets, stay, schedules, protects):
         say(f"Not copied, since tools make them again: {', '.join(REBUILT)}.")
         if self.not_copied:
             say(f"Not copied, since they are in such a folder on {self.there.name}, these repos:\n{listed(self.not_copied)}")
@@ -819,10 +965,6 @@ class Pull:
         say(f"Read {self.local(project.profile)}/workflow-rules.md: a rule about the other machine may not be true here.")
         if not conversation:
             say("No coordinator conversation was found there, so it starts fresh, from its notes.")
-        ready = self.check_setup()
-        say(f"\n{project.name} is here, and every file matches. Start it with:\n  wf-start {project.name}{' --resume' if conversation else ''}\n"
-            f"Go on with it only here. The copy on {self.there.name} is still there.")
-        return ready
 
     def register(self, project):
         """wf-init checks the profile before it registers it, and leaves the other projects alone."""
@@ -830,11 +972,20 @@ class Pull:
         command = [sys.executable, str(PLUGIN / "bin/wf-init"), "--profile", str(self.local(project.profile)), *roots]
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
-            raise PullError(f"the files were copied, but the project was not registered: {result.stderr.strip()}")
+            raise PullError(f"wf-init did not register the project: {result.stderr.strip()}")
+
+    def is_registered(self, project):
+        """Whether the profile here is in the registry with every folder of the project."""
+        try:
+            profiles = [p for p in pdlc_profile.load_registry() if same_folder(p.path, self.local(project.profile))]
+        except pdlc_profile.ProfileError:
+            return False
+        return bool(profiles) and all(any(same_folder(self.local(root), r) for r in profiles[0].roots) for root in project.roots)
 
     def check_setup(self):
         """Whether wf-check passes. Says what it found if not."""
         result = subprocess.run([sys.executable, str(PLUGIN / "bin/wf-check")], capture_output=True, text=True)
+        self.stops.check()  # Ctrl+C stops wf-check too, and then it has found nothing
         if result.returncode != 0:
             problems = [line for line in (result.stdout + result.stderr).splitlines() if not line.startswith("ok ")]
             say("\nwf-check found a problem here. Fix it before you start:\n" + some(problems))
@@ -851,14 +1002,14 @@ def main():
     args = parser.parse_args()
     for name in [name for name in os.environ if name.startswith("GIT_") and not name.startswith("GIT_CONFIG")]:
         del os.environ[name]  # GIT_DIR and friends would make git describe some other repo
-    pull = None
+    pull, stops = None, Stops()
     try:
         if not HOST.fullmatch(args.host):
             raise PullError(f"{args.host} is not the name of a machine that ssh knows.")
         for tool in ("ssh", "rsync", "git"):
             if not shutil.which(tool):
                 raise PullError(f"cannot find {tool} on PATH.")
-        pull = Pull(args.host)
+        pull = Pull(args.host, stops)
         return 0 if pull.move(args.project, args.dry_run) else 1
     except (PullError, pdlc_profile.ProfileError, OSError, shutil.Error, KeyboardInterrupt) as exc:
         sys.stderr.write(f"wf-pull: {'stopped' if isinstance(exc, KeyboardInterrupt) else exc}\n")

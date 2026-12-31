@@ -7,6 +7,7 @@ claude-kit lists the kits, and the fake claude prints the sessions of a config f
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,22 @@ running = Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ["HOME"] + "/.cl
 print(running.read_text() if running.exists() else "[]")
 """
 
+# Python loads this in wf-pull itself. It sends wf-pull a real signal right after it moved something, so nothing depends on timing.
+SIGNALS = """\
+import os, signal, sys
+if sys.orig_argv[1].endswith("wf-pull"):
+    done, count = os.{call}, 0
+    def call(*args, **options):
+        global count
+        done(*args, **options)
+        count += 1
+        if count in {moments}:
+            {before}
+            os.kill(os.getpid(), signal.{name})
+    os.{call} = call
+"""
+CLOSED_WINDOW = "ends = os.pipe(); os.close(ends[0]); os.dup2(ends[1], 1); os.dup2(ends[1], 2)"
+
 
 class WfPullTest(unittest.TestCase):
     def setUp(self):
@@ -80,6 +97,7 @@ class WfPullTest(unittest.TestCase):
             "PATH": f"{tools}:/usr/bin:/bin", "HOME": str(self.here), "OTHER_HOME": str(self.there),
             "TMPDIR": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1",
         }
+        self.hangup = signal.SIG_DFL
         self.repo, self.build = self.there / "code/acme", self.there / "code/acme-build-logo"
         self.new, self.new_build = self.here / "code/acme", self.here / "code/acme-build-logo"
         self.profile, self.new_profile = self.there / ".config/pdlc/acme", self.here / ".config/pdlc/acme"
@@ -151,7 +169,15 @@ class WfPullTest(unittest.TestCase):
     def pull(self, *args, plugin=REPO, **env):
         command = [sys.executable, str(plugin / "bin/wf-pull"), *(args or ("acme", "--from", "other-mac"))]
         before = self.snapshot(self.there)
-        result = subprocess.run(command, env={**self.env, **env}, cwd=self.here, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+        def signals():  # a test run in the background ignores some of them, and wf-pull would inherit that
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGHUP, self.hangup)
+
+        result = subprocess.run(
+            command, env={**self.env, **env}, cwd=self.here, capture_output=True, text=True, stdin=subprocess.DEVNULL, preexec_fn=signals
+        )
         self.other_is_the_same = self.snapshot(self.there) == before
         return result
 
@@ -182,8 +208,10 @@ class WfPullTest(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         for text in (*texts, "What was copied so far"):
             self.assertIn(text, result.stderr)
-        now = self.snapshot(self.here)
-        self.assertEqual({name: now[name] for name in now if "wf-pull-partial" not in name}, before)
+        self.assertEqual(self.without_partials(self.here), before)
+
+    def without_partials(self, folder):
+        return {name: content for name, content in self.snapshot(folder).items() if "wf-pull-partial" not in name}
 
     # Moving
 
@@ -498,6 +526,154 @@ class WfPullTest(unittest.TestCase):
         self.assert_moved(self.pull())
         self.assert_kept_worktree_has_its_kept_repo()
 
+    # A stop while the folders change place
+
+    def clone_with_worktree(self):
+        """A repo and a worktree here, so that wf-pull renames four folders: two out of the way, and two in place."""
+        self.clone_here()
+        self.git(self.new, "worktree", "add", "-q", str(self.new_build), "logo")
+        self.link(self.new_build / ".claude/advisor", self.new / ".claude/advisor")
+        self.write(self.repo / ".git/info/exclude", "/.claude/advisor\n")
+        self.link(self.build / "own", self.new / "app.py")
+        self.link(self.new_build / "own", self.new / "app.py")
+
+    def send(self, name, *moments, call="rename", before="pass"):
+        """Send wf-pull this signal right after each of these calls that move something, counted from 1."""
+        self.write(self.tmp / "hook/sitecustomize.py", SIGNALS.format(name=name, moments=moments, call=call, before=before))
+        self.env["PYTHONPATH"] = str(self.tmp / "hook")
+
+    def test_puts_everything_back_after_a_signal_in_the_middle(self):
+        self.clone_with_worktree()
+        before = self.snapshot(self.here / "code")
+        cases = [("SIGINT", 1), ("SIGTERM", 2), ("SIGHUP", 3), ("SIGTERM", 4), ("SIGINT", 3, 4, 5)]
+        for name, *moments in cases:
+            with self.subTest(name, moments=moments):  # a second signal comes on the way back
+                self.send(name, *moments)
+                result = self.pull()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("the folders were put back as they were, since this went wrong: it was stopped", result.stderr)
+                self.assertEqual(self.without_partials(self.here / "code"), before)
+                self.assertFalse((self.here / ".config/pdlc/profiles.toml").exists())
+
+    def test_puts_everything_back_when_the_window_is_closed(self):
+        self.clone_with_worktree()
+        before = self.snapshot(self.here / "code")
+        self.send("SIGHUP", 3, before=CLOSED_WINDOW)
+        self.assertNotEqual(self.pull().returncode, 0)
+        self.assertEqual(self.without_partials(self.here / "code"), before)
+
+    def test_goes_on_after_a_closed_window_when_nohup_started_it(self):
+        self.hangup = signal.SIG_IGN
+        self.send("SIGHUP", 1)
+        self.assert_moved(self.pull())
+
+    def test_reads_the_other_machine_before_the_first_folder_changes_place(self):
+        self.clone_here()
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if os.path.exists("{self.new}.before-pull"):
+    sys.exit("ssh: it runs while the folders are half done")
+other = os.environ""", 1))
+        self.assert_moved(self.pull())
+
+    # A failure after the folders are in place
+
+    def assert_half_done(self, result, *missing):
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("Start it with", result.stdout)
+        self.assertIn(
+            f"The project's folders are in place:\n  {self.new}\n  {self.new_build}\n"
+            f"The ones that were here before are kept:\n  {self.new}.before-pull\n"
+            f"Still missing: {', '.join(missing)}.\n", result.stderr
+        )
+        self.assertIn("Nothing protects the project on this machine until it is registered", result.stderr)
+        self.assertIn("Run wf-pull again to finish it.", result.stderr)
+
+    def test_says_what_is_true_when_the_project_cannot_be_registered(self):
+        self.clone_here()
+        lock = self.here / ".config/pdlc/profiles.toml.lock"
+        lock.mkdir(parents=True)
+        result = self.pull()
+        self.assert_half_done(result, "the entry in the registry", "a run of wf-check")
+        self.assertIn("cannot lock", result.stderr)
+        self.assertNotIn("nothing was put in place", result.stderr)
+        lock.rmdir()
+        self.assert_moved(self.pull())
+        self.assertTrue((self.new_profile / "workflow.toml").exists())
+        self.assertIn(str(self.new_profile), (self.here / ".config/pdlc/profiles.toml").read_text())
+
+    def test_says_what_is_true_after_a_signal_when_the_folders_are_in_place(self):
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            with self.subTest(name):
+                shutil.rmtree(self.here / "code", ignore_errors=True)
+                self.clone_here()
+                self.send(name, 1, 2, call="replace")  # the first is the transcript
+                result = self.pull()
+                self.assert_half_done(result, "the profile", "the entry in the registry", "a run of wf-check")
+                self.assertIn("wf-pull: it was stopped.", result.stderr)
+
+    def test_does_not_say_that_nothing_protects_a_project_that_is_registered(self):
+        self.assert_moved(self.pull())
+        self.send("SIGTERM", 1, call="replace")
+        result = self.pull()
+        self.assertIn("Still missing: the profile", result.stderr)
+        self.assertNotIn("Nothing protects", result.stderr)
+
+    def test_a_closed_output_does_not_leave_the_project_half_done(self):
+        self.send("SIGWINCH", 1, before=CLOSED_WINDOW)  # a signal that does nothing
+        self.pull()
+        self.assertIn(str(self.new_profile), (self.here / ".config/pdlc/profiles.toml").read_text())
+
+    def test_changes_nothing_here_when_the_files_beside_the_conversation_cannot_be_fetched(self):
+        self.assert_moved(self.pull())
+        self.write(self.repo / "new.txt", "new\n")
+        self.write(self.transcript.with_suffix("") / "tool-results/two.txt", "another result\n")
+        before = self.snapshot(self.here)
+        tool = self.tmp / "tools/rsync"
+        tool.unlink()
+        tool.write_text(f"#!/bin/sh\ncase \"$*\" in *{SESSION}/*) echo 'connection lost' >&2; exit 12;; esac\nexec {shutil.which('rsync')} \"$@\"\n")
+        tool.chmod(0o755)
+        self.assert_stopped_later(self.pull(), before, "rsync failed, and nothing was put in place: connection lost")
+
+    # What changes here while it copies
+
+    def test_looks_for_open_sessions_last(self):
+        self.clone_here()
+        self.write(self.repo / "app.py", "print('newer')\n")
+        self.git(self.repo, "commit", "-qam", "Newer")
+        before, running = self.snapshot(self.here / "code"), self.here / ".claude-addy/running.json"
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "cat-file --batch-check" in " ".join(args) and os.path.exists("{self.new}.wf-pull-partial/app.py"):
+    open("{running}", "w").write('[{{"name": "acme-coordinator", "cwd": "/"}}]')
+other = os.environ""", 1))
+        self.assertIn("open on this machine", self.pull().stderr)
+        self.assertTrue(running.exists())
+        self.assertEqual(self.without_partials(self.here / "code"), before)
+
+    def test_looks_again_for_everything_else_after_the_copy(self):
+        other = self.here / ".config/pdlc/acme-old"
+        self.make_profile(other, "acme")
+        entry = f'[[profile]]\npath = "{other}"\nroots = ["{self.new}"]\n'
+        sealed = '[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n'
+        self.write(self.here / "entry", entry)
+        self.write(self.here / "sealed", sealed)
+        cases = {
+            "work of its own": (f"echo mine > {self.new}/mine.txt", "mine.txt"),
+            "a registered root": (f"cp {self.here}/entry {self.here}/.config/pdlc/profiles.toml", "already belongs to another profile"),
+            "a protected folder": (f"mkdir -p {self.new_profile}; cp {self.here}/sealed {self.new_profile}/workflow.toml", "protects a folder"),
+        }
+        for name, (script, shown) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.here / "code", ignore_errors=True)
+                shutil.rmtree(self.new_profile, ignore_errors=True)
+                (self.here / ".config/pdlc/profiles.toml").unlink(missing_ok=True)
+                self.clone_here()
+                self.after_rsync(f'case "$*" in *.jsonl*) {script};; esac')
+                result = self.pull()
+                self.assertIn(shown, result.stderr)
+                self.assertIn(f"Copying {self.new}", result.stdout)
+                self.assertFalse(Path(f"{self.new}.before-pull").exists())
+
     def test_puts_everything_back_when_git_does_not_work_in_the_copy(self):
         self.assert_moved(self.pull())
         far = self.tmp / "far"
@@ -514,7 +690,7 @@ class WfPullTest(unittest.TestCase):
     def after_rsync(self, script):
         """Run a shell script after each copy, with the arguments of rsync."""
         tool = self.tmp / "tools/rsync"
-        tool.unlink()
+        tool.unlink(missing_ok=True)
         tool.write_text(f'#!/bin/sh\n{shutil.which("rsync")} "$@" || exit\n[ "$ON_OTHER" ] || {{ {script}\n}}\n')
         tool.chmod(0o755)
 
@@ -603,6 +779,34 @@ class WfPullTest(unittest.TestCase):
         self.assert_moved(self.pull())
         self.assertEqual((self.new_profile / "notes/a.md").read_text(), "there\n")
         self.assertEqual((self.new_profile.with_name("acme.before-pull") / "notes/a.md").read_text(), "edited here\n")
+
+    def test_never_writes_through_a_link_in_the_profile(self):
+        shared = self.here / "dotfiles/notes"
+        self.write(shared / "a.md", "mine\n")
+        self.write(self.new_profile / "workflow.toml", f'product_repo = "{self.new}"\n')
+        self.write(self.profile / "notes/a.md", "there\n")
+        self.write(self.profile / "notes/deep/b.md", "there\n")
+        for folder, target in (("notes", shared), ("notes/deep", shared)):
+            with self.subTest(folder):
+                self.link(self.new_profile / folder, target)
+                before = self.without_partials(self.here)
+                self.assert_stopped_later(self.pull(), before, f"{self.new_profile}/{folder} is a link")
+                (self.new_profile / folder).unlink()
+
+    def test_stops_when_a_file_and_a_folder_in_the_profile_have_one_name(self):
+        self.write(self.new_profile / "workflow.toml", f'product_repo = "{self.new}"\n')
+        for here, there in (("notes", "notes/a.md"), ("notes/a.md", "notes")):
+            with self.subTest(here):
+                self.write(self.profile / there, "there\n")
+                self.write(self.new_profile / here, "here\n")
+                before = self.without_partials(self.here)
+                result = self.pull()
+                for profile in (self.profile, self.new_profile):
+                    (profile / "notes").rename(self.tmp / f"{profile.parents[2].name}-{here.count('/')}")
+                self.assertIn(f"{self.new_profile}/notes is a ", result.stderr)
+                self.assertIn("no project was changed", result.stderr)
+                self.assertNotIn("Copying", result.stdout)
+                self.assertEqual(before.keys() - self.without_partials(self.here).keys(), {n for n in before if "/notes" in n})
 
     def test_refuses_a_folder_that_holds_a_registered_profile(self):
         self.clone_here()
@@ -714,6 +918,31 @@ class WfPullTest(unittest.TestCase):
         self.assertIn("more, here", moved.read_text())
         logged = (self.here / ".claude-addy/plugins/data/pdlc-pdlc-local/session-start.log").read_text().splitlines()
         self.assertEqual(len(logged), 1)
+
+    def test_keeps_a_file_beside_the_conversation_that_it_replaces(self):
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new)
+        results = moved / SESSION / "tool-results"
+        self.write(results / "one.txt", "a result from here\n")
+        self.write(results / "mine.txt", "only here\n")
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertEqual((results / "one.txt").read_text(), "a long result\n")
+        self.assertEqual((results / "one.txt.before-pull").read_text(), "a result from here\n")
+        self.assertIn(f"Kept the file that was here as {results}/one.txt.before-pull.", result.stdout)
+        self.assertEqual((results / "mine.txt").read_text(), "only here\n")
+        self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
+
+    def test_the_files_of_a_longer_conversation_here_stay(self):
+        self.assert_moved(self.pull())
+        moved = self.here / ".claude-addy/projects" / self.encoded(self.new)
+        with (moved / f"{SESSION}.jsonl").open("a") as out:
+            out.write('{"said": "more, here"}\n')
+        results = moved / SESSION / "tool-results"
+        self.write(results / "one.txt", "a result from here\n")
+        self.write(self.transcript.with_suffix("") / "tool-results/two.txt", "only there\n")
+        self.assert_moved(self.pull())
+        self.assertEqual({path.name: path.read_text() for path in results.iterdir()}, {"one.txt": "a result from here\n", "two.txt": "only there\n"})
 
     # Refusing
 
