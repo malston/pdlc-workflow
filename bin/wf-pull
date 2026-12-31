@@ -95,7 +95,12 @@ class Stops:
             raise KeyboardInterrupt
 
 
-# Each script runs under sh, on either machine. They only read.
+# Each script runs under sh, on either machine. They only read, and git must not write either: a status
+# would refresh the index and start a file monitor, and a partial clone would fetch what it does not have.
+GIT_ONLY_READS = """
+export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+git() { command git -c core.fsmonitor=false "$@"; }
+"""
 READ_FILES = 'for file do [ -f "$file" ] && cat "$file"; printf "\\0"; done'
 FOLDERS = """
 for folder do
@@ -129,7 +134,6 @@ done"""
 # The commit each repo is on, and what git says has changed. Untracked files are left
 # out: the global ignore rules can differ, and the checksums cover those files.
 STATUS = """
-export GIT_OPTIONAL_LOCKS=0
 for folder do
   echo "folder $folder"
   [ -e "$folder/.git" ] || continue
@@ -171,7 +175,7 @@ class Machine:
         return path if self.host else os.path.realpath(path)
 
     def run(self, script, *args, stdin=""):
-        command = ["sh", "-c", script, "sh", *map(str, args)]
+        command = ["sh", "-c", GIT_ONLY_READS + script, "sh", *map(str, args)]
         if self.host:
             command = ["ssh", "-o", "BatchMode=yes", self.host, shlex.join(command)]
         result = subprocess.run(command, input=stdin, capture_output=True, text=True, errors="surrogateescape")
@@ -524,7 +528,8 @@ class Pull:
                     target = os.fsencode(os.readlink(place / name))
                     objects[hashlib.sha1(b"blob %d\0" % len(target) + target).hexdigest()] = f"the link {name}"
             if files:
-                paths = "".join(f"{(place / name).relative_to(repo)}\n" for name in files)
+                paths = [str((place / name).relative_to(repo)) for name in files]
+                paths = "".join(f"./{path}\n" if path.startswith('"') else f"{path}\n" for path in paths)  # git takes a quote as its own
                 numbers = self.git_here(repo, "hash-object", "--stdin-paths", stdin=paths).splitlines()
                 objects.update({number: f"the file {name}" for number, name in zip(numbers, files, strict=True)})
             if objects:

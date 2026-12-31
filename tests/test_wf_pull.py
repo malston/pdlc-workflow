@@ -431,6 +431,10 @@ class WfPullTest(unittest.TestCase):
             for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Inner"]):
                 subprocess.run(["git", "-C", str(self.new / "inner"), *args], check=True, env=self.env)
 
+        def quoted():
+            self.write(self.new / '"a"', "mine\n")
+            self.write(self.new / "a", "print('hi')\n")  # the repo there has this content
+
         def tool(name):
             repo = "runs/one" if name.startswith("runs") else "other"
             self.git(self.new, "init", "-q", repo)
@@ -444,6 +448,7 @@ class WfPullTest(unittest.TestCase):
             "ignored file": (lambda: self.write(self.new / ".env", "TOKEN=other\n"), ".env"),
             "new file": (lambda: self.write(self.new / "notes.md", "mine\n"), "notes.md"),
             "quoted name": (lambda: self.write(self.new / 'my "notes".md', "mine\n"), 'my "notes".md'),
+            "name in quotes": (quoted, 'the file ./"a"'),
             "accented name": (lambda: self.write(self.new / "cafe\u0301.md", "mine\n"), "cafe\u0301.md"),
             "hidden change": (hide, "app.py"),
             "staged only": (stage, "the staged file app.py"),
@@ -710,6 +715,46 @@ other = os.environ""", 1))
         self.assertEqual(self.snapshot(self.new), before)
         self.assertFalse(self.new_build.exists())
 
+    def test_stops_when_git_cannot_tell_what_has_changed_there(self):
+        self.after_rsync(f'case "$*" in *.jsonl*) echo broken > {self.repo}/.git/index;; esac')
+        result = self.pull()
+        self.assertIn("a command on other-mac failed", result.stderr)
+        self.assertFalse(self.new.exists())
+
+    def test_a_signal_during_the_copy_stops_it(self):
+        for name in ("INT", "TERM", "HUP"):
+            with self.subTest(name):
+                self.after_rsync(f"kill -{name} $PPID")
+                result = self.pull()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("wf-pull: stopped\nWhat was copied so far", result.stderr)
+                self.assertFalse(self.new.exists())
+
+    # Git settings that make git write in the repo there
+
+    def test_starts_no_file_monitor_there(self):
+        monitor = self.there / "monitor"
+        self.write(monitor, f"#!/bin/sh\necho ran >> {self.there}/monitor.log\n")
+        monitor.chmod(0o755)
+        self.git(self.repo, "config", "core.fsmonitor", str(monitor))
+        self.clone_here()
+        self.assert_moved(self.pull())
+        self.assertFalse((self.there / "monitor.log").exists())
+
+    def test_fetches_nothing_into_a_partial_clone_there(self):
+        self.write(self.repo / "app.py", "print('newer')\n")
+        self.git(self.repo, "commit", "-qam", "Newer")
+        self.git(self.repo, "worktree", "remove", "--force", str(self.build))
+        whole = self.there / "code/whole"
+        self.repo.rename(whole)
+        self.git(whole, "config", "uploadpack.allowFilter", "true")
+        self.git(whole, "clone", "-q", "--filter=blob:none", f"file://{whole}", str(self.repo))
+        subprocess.run(["git", "clone", "-q", str(whole), str(self.new)], check=True, env=self.env)
+        self.git(self.new, "reset", "-q", "--hard", "HEAD~1")
+        self.assert_refused(self.pull(), "only on this machine", "app.py")  # the old content is not in the repo there
+        self.git(self.new, "reset", "-q", "--hard", "origin/main")
+        self.assert_moved(self.pull())
+
     def test_a_git_folder_in_the_environment_changes_nothing(self):
         self.clone_here()
         self.assert_moved(self.pull(GIT_DIR=str(self.tmp / "nowhere"), GIT_WORK_TREE=str(self.tmp)))
@@ -897,12 +942,40 @@ other = os.environ""", 1))
         self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
         self.assertNotIn("acme-sealed", result.stdout + result.stderr)
 
+    def protect(self, profile, needle):
+        with (profile / "workflow.toml").open("a") as out:
+            out.write(f'[[protected]]\nneedle = "{needle}"\nmessage = "ask"\n')
+
+    def test_never_drops_a_protected_folder_when_the_other_profile_has_another_one(self):
+        self.protect(self.profile, "acme-vault")
+        self.write(self.new_profile / "workflow.toml", "")
+        self.protect(self.new_profile, "acme-sealed")
+        result = self.pull()
+        self.assert_refused(result, "protects a folder")
+        self.assertNotIn("acme-sealed", result.stdout + result.stderr)
+
     def test_says_which_deny_rules_to_add_for_a_protected_folder(self):
-        with (self.profile / "workflow.toml").open("a") as out:
-            out.write('[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n')
+        self.protect(self.profile, "acme-sealed")
         result = self.pull()
         self.assert_moved(result)
         self.assertIn("Read deny rule", result.stdout)
+        self.assertNotIn("kept folder", result.stdout)
+
+    def test_says_that_a_kept_folder_may_hold_a_protected_one(self):
+        kept = "a kept folder may hold a copy of it"
+        self.clone_here()
+        result = self.pull()
+        self.assert_moved(result)
+        self.assertNotIn(kept, result.stdout)
+        self.protect(self.profile, "acme-sealed")
+        self.write(self.repo / "acme-sealed/x.txt", "sealed\n")
+        for _ in range(2):
+            result = self.pull()
+        self.assert_moved(result)
+        self.assertTrue((self.here / "code/acme.before-pull-3/acme-sealed").exists())
+        self.assertRegex(result.stdout, f"(?s){kept}.*Read deny rule names the old place.*step 4.*plain terminal:\n  {self.new}.before-pull-3\n")
+        self.assertLess(result.stdout.index(kept), result.stdout.index("Not copied"))
+        self.assertNotIn("acme-sealed", result.stdout.split("wf-check found")[0])  # wf-check names what it tried
 
     def test_a_second_pull_after_work_here_does_not_lose_the_conversation(self):
         self.assert_moved(self.pull())
@@ -1071,6 +1144,11 @@ other = os.environ""", 1))
         self.write(self.here / ".config/pdlc/inbox.toml", f'kit = "main"\ntasks = "{self.here}/disk/acme"\n')
         self.assert_refused(self.pull(), "task list")
 
+    def test_refuses_the_task_list_when_its_path_goes_through_a_link(self):
+        self.link(self.here / "lists", self.here / "code")
+        self.write(self.here / ".config/pdlc/inbox.toml", 'kit = "main"\ntasks = "~/lists/acme"\n')
+        self.assert_refused(self.pull(), "task list")
+
     def test_refuses_the_folder_with_the_task_list(self):
         self.write(self.here / ".config/pdlc/inbox.toml", 'kit = "main"\ntasks = "~/code/acme"\n')
         self.assert_refused(self.pull(), "task list")
@@ -1083,6 +1161,7 @@ other = os.environ""", 1))
         cases = {
             "unknown project": (lambda: None, ["nope", "--from", "other-mac"], "Projects there: acme, private"),
             "unknown host": (lambda: None, ["acme", "--from", "nowhere"], "Could not resolve hostname nowhere"),
+            "host with a command": (lambda: None, ["acme", "--from", "other-mac;ls"], "not the name of a machine"),
             "host like an option": (lambda: None, ["acme", "--from=-oProxyCommand=x"], "not the name of a machine"),
             "kit that is not here": (lambda: workflow('"addy"', '"other"'), [], "no kit called other"),
             "bad profile": (lambda: workflow('"addy"', '"addy"\nbogus = 1'), [], "unknown key 'bogus'"),
