@@ -330,7 +330,7 @@ class Pull:
             self.stops.held = True  # so that a signal does not stop it from deleting the file
         self.stops.held = False
         self.stops.check()
-        if same:
+        if same == "yes\n":  # and nothing else: a startup file there can print something too
             raise PullError(
                 f"{self.there.name} is this machine: both have the same home folder. Nothing was changed. Run wf-pull on the machine "
                 "that the project moves to, and give --from the name of the one it is on now."
