@@ -63,10 +63,11 @@ It copies, into the same place under your home folder here:
   - the coordinator's last conversation, for wf-start --resume
 It leaves out what tools make again, such as .venv and node_modules, but no git
 data, such as a .git folder or a bare repo. Another repo inside the project, such as
-a saved run, is copied whole and not changed. A link that git tracks stays as it is,
-and is named if it points into the other home folder. It compares every file it
-copied, and stops if something there changed since it was copied. It registers the
-project last, and runs wf-check.
+a saved run, is copied whole and not changed. Only a repo inside a folder that is
+left out, such as .venv, is not copied, and is named. A link that git tracks stays
+as it is, and is named if it points into the other home folder. It compares every
+file it copied, and stops if something there changed since it was copied. It
+registers the project last, and runs wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
 other machine does not have, wf-pull names it and stops. A kept folder may hold a
@@ -161,8 +162,9 @@ for folder do
 done"""
 # Each folder, then the names that git tracks in it. Git's names are relative, so none starts with a slash.
 TRACKED = 'for folder do printf "%s\\0" "$folder"; [ ! -e "$folder/.git" ] || git -C "$folder" ls-files -z || exit 1; done'
-# Each .git, and the HEAD of each other folder with git's data, such as a bare repo. Git says which one is: it is none only when
-# git says so, not when git cannot read it. -H goes through a link, when the folder itself is one.
+# Each .git, and the HEAD of each other folder with git's data, such as a bare repo. Git says which one is. One of a newer git or
+# with a broken config counts too. Of a damaged one, such as with an empty HEAD, git says that it is none, so it counts as a plain
+# folder. -H goes through a link, when the folder itself is one.
 REPOS = """
 find -H "$1" -name .git -prune -print0
 find -H "$1" -name .git -prune -o -name HEAD -exec sh -c '
