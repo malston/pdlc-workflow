@@ -68,7 +68,8 @@ Modes (pick one):
       ~/ for your home folder ($HOME). So it also works on a computer where that
       folder has another path, if you share settings.json with one. A working
       entry that has your home folder's path in it is good, and wf-init then
-      also prints the entry to use if you share the file.
+      also prints the entry to use if you share the file. A file whose "env"
+      sets another HOME gets an entry with full paths.
       The entry sets onFailure "block", so a guard that cannot start (its
       interpreter removed, say) blocks every call instead of letting it run.
   --remove FOLDER
@@ -324,13 +325,15 @@ def install_guard(python_arg):
     for folder, name in pdlc_profile.GUARD_FILES:
         install_copy(PLUGIN / folder / name, base / folder / name)
     guard = base / "hooks" / pdlc_settings.GUARD_NAME
-    command = " ".join(pdlc_settings.shell_word(path, {}) for path in (python, guard))
+    say()
+    report_settings([python, guard], python if python_arg is not None else None)
+
+
+def guard_entry(words):
     # onFailure "block": a hook that cannot start (its python removed, say) is otherwise a
     # non-blocking error, and every Bash call would run unguarded.
-    hook = {"type": "command", "command": command, "onFailure": "block"}
-    entry = {"matcher": "Bash|Monitor", "hooks": [hook]}
-    say()
-    report_settings(json.dumps(entry, indent=2), python if python_arg is not None else None)
+    hook = {"type": "command", "command": " ".join(words), "onFailure": "block"}
+    return json.dumps({"matcher": "Bash|Monitor", "hooks": [hook]}, indent=2)
 
 
 class Problems(list):
@@ -377,8 +380,8 @@ def judge(path, calls, python):
 
     It is good when wf-check would pass its guard entry, the entry lets a harmless
     call through when there are no canary calls to try, and, if python is given, it
-    calls that interpreter. "holds home" is good too, on this computer: the entry has
-    the path of the home folder in it.
+    calls that interpreter. "holds home" is good too, on this computer: the entry was
+    tried, and has the path of the home folder in it.
     """
     problems = Problems()
     try:
@@ -404,7 +407,8 @@ def judge(path, calls, python):
     elif not problems and python and not all(calls_python(hook["command"], settings.env, python) for hook in settings.guards):
         problems.append(f"its guard entry does not call {pdlc_settings.shell_word(python, settings.env)}")
     if not problems:
-        holds_home = any(holds_home_path(hook["command"], settings.env) for hook in settings.guards)
+        words = [word for hook in settings.guards for word in shlex.split(hook["command"])]
+        holds_home = calls is not None and any(home_word(word, settings.env) == "same" for word in words)
         return "holds home" if holds_home else "good", "has the guard entry"
     has_entry = settings.guards or settings.problems or settings.other_matchers
     return "fix" if has_entry else "add", "; ".join(p.removeprefix(f"{path}: ") for p in problems)
@@ -414,35 +418,55 @@ def calls_python(command, env, python):
     return python in [pdlc_settings.expand(word, env) for word in shlex.split(command)]
 
 
-def holds_home_path(command, env):
-    """Whether the entry wf-init prints would have ~/ where this command has a full path.
+def home_word(path, env):
+    """Where the ~/ that wf-init writes for the home folder in path leads in a hook run with env.
 
-    Not if env gives the hook another home folder: ~/ would lead there.
+    "same" for this home folder, "other" for another one, and None if path gets no ~/.
     """
-    return any(
-        all(pdlc_settings.shell_word(word, e).startswith("~/") for e in ({}, env)) for word in shlex.split(command)
-    )
+    word = pdlc_settings.shell_word(path, {})
+    if not word.startswith("~/"):
+        return None
+    return "same" if word == pdlc_settings.shell_word(path, env) else "other"
 
 
-def report_settings(entry, python):
-    """Say which settings files need the guard entry, and print it unless none does."""
+def needs_full_paths(settings_file, paths):
+    """Whether the env of this settings file sends the ~/ in an entry with these paths to another home folder."""
+    try:
+        env = pdlc_settings.load_settings(settings_file).env
+    except ValueError:
+        return False  # it is missing or broken, so there is no env to go by
+    return any(home_word(path, env) == "other" for path in paths)
+
+
+def say_fix(files):
+    say("Fix the guard entry in " + "\nand in ".join(files))
+    say("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.")
+
+
+def say_add(files):
+    say('Add this entry to the "PreToolUse" list under "hooks" in ' + "\nand in ".join(files) + ":")
+
+
+def report_settings(paths, python):
+    """Say which settings files need the guard entry, which runs paths, and print it unless none does."""
     files, calls, unchecked, kits = settings_to_check()
-    checked, add, fix, holds_home, new_file = [], [], [], [], False
+    checked, add, fix, full_add, full_fix, holds_home, new_file = [], [], [], [], [], [], False
     for path in files:
         verdict, text = judge(path, calls, python)
+        to_add, to_fix = (full_add, full_fix) if needs_full_paths(path, paths) else (add, fix)
         if verdict == "untested":
             unchecked.append(f"{path}: {text}")
-            add.append(f"{path}, if it lacks the entry")
+            to_add.append(f"{path}, if it lacks the entry")
             continue
         checked.append(f"  {path}: {text}")
         if verdict == "missing":
             new_file = True
         if verdict == "fix":
-            fix.append(str(path))
+            to_fix.append(str(path))
         elif verdict == "holds home":
             holds_home.append(str(path))
         elif verdict != "good":
-            add.append(str(path))
+            to_add.append(str(path))
     if checked:
         say("Settings files checked:")
     for line in checked:
@@ -450,7 +474,21 @@ def report_settings(entry, python):
     for what in unchecked:
         say(f"Not checked: {what}")
     say()
-    if not add and not fix and not kits:
+    if full_add or full_fix:
+        say('The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.')
+        if not add and not fix and not kits:
+            say("A kit that no project uses yet is not listed. Copy this entry into its settings.json before you use it.")
+        say()
+        if full_fix:
+            say_fix(full_fix)
+            say()
+        if full_add:
+            say_add(full_add)
+        say(guard_entry([shlex.quote(str(path)) for path in paths]))
+        if not add and not fix and not kits and not holds_home:
+            return
+        say()
+    elif not add and not fix and not kits:
         say("Nothing needs adding to these files.")
         say("A kit that no project uses yet is not listed. Copy the entry into its settings.json before you use it.")
         if not holds_home:
@@ -460,10 +498,10 @@ def report_settings(entry, python):
         say("The guard entry holds the path of this computer's home folder in " + "\nand in ".join(holds_home) + ".")
         say(f"It works here, but it blocks every Bash call on a computer whose home folder is not {os.environ['HOME']}.")
         say("If you share the file with such a computer, replace the entry with the one below. Do not add a second entry.")
+        say("If your entry calls another Python that you want to keep, run this again with --python and its path.")
         say()
     if fix:
-        say("Fix the guard entry in " + "\nand in ".join(fix))
-        say("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.")
+        say_fix(fix)
         if not add and not kits:
             say("A kit that no project uses yet is not listed. Copy this entry into its settings.json before you use it.")
         say()
@@ -472,8 +510,8 @@ def report_settings(entry, python):
         say()
     if add or kits:
         add.append(f"the settings.json of {kits or 'any kit that is not listed, before you use it'}")
-        say('Add this entry to the "PreToolUse" list under "hooks" in ' + "\nand in ".join(add) + ":")
-    say(entry)
+        say_add(add)
+    say(guard_entry([pdlc_settings.shell_word(path, {}) for path in paths]))
 
 
 def parse_args(argv):

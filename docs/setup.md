@@ -296,11 +296,16 @@ Do this in a plain terminal, before you start Claude Code there. Until it is don
 
 ### When every Bash call is refused
 
-If Claude Code refuses every Bash call with `failed; blocking because onFailure is "block"`, the entry names a file that this computer does not have. A Claude session cannot run the scripts then, so do this in a plain terminal:
+If Claude Code refuses every Bash call with one of these messages, the entry names a file that this computer does not have:
+
+- `failed; blocking because onFailure is "block"`: the Python is missing.
+- `can't open file '...protected_bash_guard.py'`: the Python is there, but the guard is not.
+
+A Claude session cannot run the scripts then, so do this in a plain terminal:
 
 1. Run `<pdlc>/bin/wf-init --install-guard`.
-2. In each file it names, replace the guard entry with the one it printed. Do not add a second entry. If it says that nothing needs adding, the missing files are back and the entries work.
-3. It does not name the file of a kit that no profile on this computer uses yet. If you start Claude Code under such a kit, replace the entry there too.
+2. A file marked `has the guard entry` needs no change: the missing files are back. In each file that it says to fix, replace the guard entry with the one it printed. Do not add a second entry.
+3. It does not check the file of a kit that no profile on this computer uses yet. With no profile at all, it checks no kit, and says to add the entry to each kit you will use. Look in the file of each kit that you start Claude Code under: if its guard entry is the same as the printed one, leave it. If not, replace it.
 4. Run `<pdlc>/bin/wf-check`. On a computer with no profile yet it still fails, and says that there is no registry.
 
 ### Keep Python at the same place

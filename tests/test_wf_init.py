@@ -24,6 +24,7 @@ GUARD_WORD = "~/.claude/hooks/pdlc/hooks/protected_bash_guard.py"
 sys.path.insert(0, str(REPO / "lib"))
 
 import pdlc_profile  # noqa: E402
+import pdlc_settings  # noqa: E402
 
 
 def git(cwd, *args):
@@ -737,7 +738,7 @@ class HomeFolderEntryTest(WfInitTest):
 
     def test_an_unusable_home_gets_full_paths(self):
         python = self.python_at(self.home / "py" / "python3")
-        for home in (None, "", "home", "/"):
+        for home in (None, "", "home", "home/sam", "/"):
             with self.subTest(home=home):
                 env = self.home_env(self.home) | ({} if home is None else {"HOME": home})
                 if home is None:
@@ -745,6 +746,11 @@ class HomeFolderEntryTest(WfInitTest):
                 command = self.printed_hook(python, env)["command"]
                 self.assertEqual(command, f"{python} {self.installed()[0]}")
                 self.assert_guards(command, env)
+
+    def test_a_home_folder_one_level_deep(self):
+        for home, word in (("/root", "~/py/python3"), ("/", "/root/py/python3"), ("/roo", "/root/py/python3")):
+            with self.subTest(home=home):
+                self.assertEqual(pdlc_settings.shell_word("/root/py/python3", {"HOME": home}), word)
 
     def test_paths_are_compared_as_they_are_written(self):
         link = self.tmp / "link"
@@ -816,6 +822,8 @@ class HomeFolderEntryTest(WfInitTest):
 
 class SettingsLookupTest(WfInitTest):
     """What --install-guard says about the settings files wf-check checks by default."""
+
+    FULL_PATHS = 'The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.\n'
 
     def setUp(self):
         super().setUp()
@@ -900,6 +908,17 @@ class SettingsLookupTest(WfInitTest):
         self.assertEqual(self.settings_entry(result), self.group(python=python))
         self.assertEqual(self.told_to("Add this entry", result), list(add), result.stdout)
         self.assertEqual(self.told_to("Fix the guard entry", result), list(fix), result.stdout)
+
+    def printed_entries(self, result):
+        """Every entry in the output, with the text before each."""
+        found, rest = [], result.stdout
+        while "\n{" in rest:
+            text, rest = rest.split("\n{", 1)
+            entry, end = json.JSONDecoder().raw_decode("{" + rest)
+            found.append((text + "\n", entry))
+            rest = rest[end - 1 :]
+        self.assertEqual(rest.strip(), "" if found else result.stdout.strip())
+        return found
 
     def test_nothing_to_add_when_every_file_has_the_entry(self):
         result = self.install()
@@ -1216,7 +1235,7 @@ class SettingsLookupTest(WfInitTest):
         self.workflow.write_text("not toml")
         self.assertIn(f"  {self.user_settings}: has the guard entry\n", self.install().stdout)
 
-    def install_from_a_deleted_folder(self):
+    def run_from_a_deleted_folder(self):
         gone = self.tmp / "gone"
         gone.mkdir()
         code = f"import os, sys; os.rmdir({str(gone)!r}); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
@@ -1229,6 +1248,10 @@ class SettingsLookupTest(WfInitTest):
             timeout=60,
         )
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        return result
+
+    def install_from_a_deleted_folder(self):
+        result = self.run_from_a_deleted_folder()
         self.assertEqual(self.settings_entry(result), self.group())
         self.assertEqual(self.told_to("Add this entry", result), ["user", "kit"])
         return result
@@ -1268,7 +1291,8 @@ class SettingsLookupTest(WfInitTest):
         self.assertEqual(self.told_to("The guard entry holds the path", result), list(names), result.stdout)
         note = (
             f"It works here, but it blocks every Bash call on a computer whose home folder is not {self.home}.\n"
-            "If you share the file with such a computer, replace the entry with the one below. Do not add a second entry.\n\n"
+            "If you share the file with such a computer, replace the entry with the one below. Do not add a second entry.\n"
+            "If your entry calls another Python that you want to keep, run this again with --python and its path.\n\n"
         )
         self.assertEqual(result.stdout.count(note), 1, result.stdout)
         self.assertEqual(self.settings_entry(result), self.group())
@@ -1296,6 +1320,11 @@ class SettingsLookupTest(WfInitTest):
 
     def test_every_guard_entry_in_a_file_is_looked_at_for_the_home_folders_path(self):
         self.write_settings(self.user_settings, self.group(), self.group(guard=self.installed()[0]))
+        self.assert_noted(self.install(), "user")
+
+    def test_the_note_is_there_with_nothing_protected_too(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0]))
         self.assert_noted(self.install(), "user")
 
     def test_the_note_and_the_other_instructions_share_one_entry(self):
@@ -1330,10 +1359,86 @@ class SettingsLookupTest(WfInitTest):
         self.assert_entry(result, fix=["user"])
         self.assertNotIn("The guard entry holds the path", result.stdout)
         # Under this env the entry's shell has another home folder, so ~/ would not find the guard wf-init installs.
-        for guard in (self.installed()[0], beside):
-            with self.subTest(guard=guard):
-                self.write_settings(self.user_settings, self.group(guard=guard), env={"HOME": str(self.tmp / "home-2")})
+        # The last one is a parent of the real home folder, so both can write the guard's path with a ~/, but not the same way.
+        for guard, home in ((self.installed()[0], "home-2"), (beside, "home-2"), (self.installed()[0], "")):
+            with self.subTest(guard=guard, home=home):
+                self.write_settings(self.user_settings, self.group(guard=guard), env={"HOME": str(self.tmp / home)})
                 self.assert_nothing_to_add(self.install())
+
+    def test_no_note_for_an_entry_that_was_not_tried(self):
+        # With a broken profile no entry is run, so nothing shows that this one, whose Python is gone, works here.
+        for path in (self.user_settings, self.kit_settings):
+            self.write_settings(path, self.group(python=self.tmp / "gone", guard=self.installed()[0]))
+        self.workflow.write_text("not toml")
+        result = self.install()
+        self.assertIn(f"  {self.user_settings}: has the guard entry\n", result.stdout)
+        self.assertNotIn("The guard entry holds the path", result.stdout)
+        self.assertNotIn("It works here", result.stdout)
+        self.assert_entry(result)
+
+    def test_a_file_that_sets_another_home_gets_an_entry_with_full_paths_that_works_there(self):
+        full = self.group(guard=self.installed()[0])
+        for home in (self.tmp / "home-2", self.tmp):  # the second one is a parent of the real home folder
+            for verb, groups in (("Add this entry", []), ("Fix the guard entry", [self.group()])):
+                with self.subTest(home=home, verb=verb):
+                    self.write_settings(self.user_settings, *groups, env={"HOME": str(home)})
+                    result = self.install()
+                    [(text, entry)] = self.printed_entries(result)
+                    self.assertEqual(entry, full)
+                    self.assertIn("\n\n" + self.FULL_PATHS, text)
+                    self.assertEqual(self.told_to(verb, result), ["user"], text)
+                    self.assertEqual(text.count("Add this entry") + text.count("Fix the guard entry"), 1, text)
+                    self.assertEqual(text.count("A kit that no project uses yet is not listed. Copy this entry into"), 1, text)
+                    self.assertNotIn("Nothing needs adding", text)
+                    self.write_settings(self.user_settings, entry, env={"HOME": str(home)})
+                    self.assert_nothing_to_add(self.install())
+
+    def test_files_with_and_without_another_home_get_an_entry_each(self):
+        full = self.group(guard=self.installed()[0])
+        self.write_settings(self.user_settings, env={"HOME": str(self.tmp / "home-2")})
+        for groups, words in (
+            ([], 'Add this entry to the "PreToolUse" list under "hooks" in '),
+            ([self.group(onFailure=None)], "Fix the guard entry in "),
+            ([full], "The guard entry holds the path of this computer's home folder in "),
+        ):
+            with self.subTest(words=words):
+                self.write_settings(self.kit_settings, *groups)
+                (first, first_entry), (second, second_entry) = self.printed_entries(self.install())
+                self.assertEqual((first_entry, second_entry), (full, self.group()))
+                self.assertTrue(first.endswith(f'"hooks" in {self.user_settings}:\n'), first)
+                self.assertTrue(second.startswith(f"\n\n{words}{self.kit_settings}"), second)
+                self.assertNotIn(str(self.user_settings), second)
+                self.assertEqual((first + second).count("not listed"), 1)
+
+    def test_a_file_that_sets_another_home_gets_full_paths_when_it_or_the_kits_cannot_be_checked(self):
+        self.write_settings(self.user_settings, self.group(), env={"HOME": str(self.tmp / "home-2")})
+        result = self.run_from_a_deleted_folder()
+        (first, first_entry), (second, second_entry) = self.printed_entries(result)
+        self.assertEqual((first_entry, second_entry), (self.group(guard=self.installed()[0]), self.group()))
+        self.assertTrue(first.endswith(f'"hooks" in {self.user_settings}, if it lacks the entry:\n'), first)
+        self.assertNotIn(str(self.user_settings), second)
+        (self.bin / "claude-kit").unlink()
+        (first, first_entry), (second, second_entry) = self.printed_entries(self.install())
+        self.assertEqual((first_entry, second_entry), (self.group(guard=self.installed()[0]), self.group()))
+        self.assertIn(f"Fix the guard entry in {self.user_settings}\n", first)
+        self.assertIn("in the settings.json of each kit not checked or not listed", second)
+
+    def test_a_file_that_sets_another_home_is_told_the_python_by_a_path_that_works_there(self):
+        (self.home / "my py").mkdir()
+        python = self.write_script(self.home / "my py" / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0]), env={"HOME": str(self.tmp / "home-2")})
+        result = self.install("--python", str(python))
+        self.assertIn(f"  {self.user_settings}: its guard entry does not call '{python}'\n", result.stdout)
+        (_, entry), _ = self.printed_entries(result)
+        self.assertEqual(entry, self.group(python=python, guard=self.installed()[0]))
+
+    def test_another_home_makes_no_difference_to_an_entry_that_has_full_paths_already(self):
+        claude = self.tmp / "claude"
+        self.write_settings(claude / "settings.json", env={"HOME": str(self.tmp / "home-2")})
+        result = self.run_init("--install-guard", env=self.env(PDLC_HOME=str(claude)))
+        [(text, entry)] = self.printed_entries(result)
+        self.assertEqual(entry, self.group(guard=self.installed(claude)[0]))
+        self.assertNotIn("full paths", text)
 
     def test_python_with_an_entry_the_shell_cannot_split(self):
         self.write_settings(self.kit_settings, self.group(command=f"{sys.executable} '{self.installed()[0]}"))

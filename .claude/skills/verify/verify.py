@@ -350,6 +350,9 @@ def check_shared_entry(box, canaries):
         f"{box.settings}: has the guard entry\n", f"The guard entry holds the path of this computer's home folder in {box.settings}.\n",
         f"on a computer whose home folder is not {box.home}.\n", f" {GUARD_WORD}\"",
     ])
+    # In a file whose env sets another home folder, ~/ would lead there, so it gets full paths.
+    write(box.settings, json.dumps({"env": {"HOME": str(homes[1])}}))
+    box.run(*install, homes[0] / "py/python3", has=["The next entry has full paths.", f'"command": "{spelled_out}"'])
     write(box.settings, first_settings)
 
 
