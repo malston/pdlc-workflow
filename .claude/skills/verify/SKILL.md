@@ -55,8 +55,8 @@ Each part gets a good case, and a refusal or failure where it has one.
 
 | Part | What is checked |
 |---|---|
-| `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project |
-| `wf-check` | Fails on placeholders, on a missing guard entry, on one that covers Bash and not Monitor, on a guard that lets a call through and on a needle written as a path. With nothing protected, fails on a guard entry whose Python is gone. Passes when all is filled in |
+| `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project. Writes the home folder in the guard entry as `~/`, and says so when a working entry spells it out |
+| `wf-check` | Fails on placeholders, on a missing guard entry, on one that covers Bash and not Monitor, on a guard that lets a call through and on a needle written as a path. With nothing protected, fails on a guard entry whose Python is gone. Passes when all is filled in, and passes the same guard entry under a second home folder, with a space in its name |
 | `hooks.json` | Runs the right hooks for each tool and each kind of session start, and blocks when a guard cannot start |
 | `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry. Logs the session's id, title and transcript path |
 | `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry and on a needle written as a path, without repeating the path |

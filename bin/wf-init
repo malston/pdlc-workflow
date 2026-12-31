@@ -61,10 +61,14 @@ Modes (pick one):
       and for Monitor, it says nothing needs adding. If not, it prints the entry and names the files to add it to, and the files
       with an entry to fix. It also prints the entry when it cannot check a file,
       such as with no registry or no claude-kit, and says why.
-      The entry calls an absolute path to a Python 3.11+ interpreter: PATH if
-      given (a bare name is looked up on PATH), else the one running wf-init. Its
-      version is checked. With --python, an entry that calls another interpreter
-      is one to fix.
+      The entry calls a Python 3.11+ interpreter: PATH if given (a bare name is
+      looked up on PATH), else the one running wf-init. Its version is checked.
+      With --python, an entry that calls another interpreter is one to fix.
+      The entry has the full path of the interpreter and of the guard, but with
+      ~/ for your home folder ($HOME). So it also works on a computer where that
+      folder has another path, if you share settings.json with one. A working
+      entry that has your home folder's path in it is good, and wf-init then
+      also prints the entry to use if you share the file.
       The entry sets onFailure "block", so a guard that cannot start (its
       interpreter removed, say) blocks every call instead of letting it run.
   --remove FOLDER
@@ -319,7 +323,8 @@ def install_guard(python_arg):
     python = find_python(python_arg)
     for folder, name in pdlc_profile.GUARD_FILES:
         install_copy(PLUGIN / folder / name, base / folder / name)
-    command = shlex.join([str(python), str(base / "hooks" / pdlc_settings.GUARD_NAME)])
+    guard = base / "hooks" / pdlc_settings.GUARD_NAME
+    command = " ".join(pdlc_settings.shell_word(path, {}) for path in (python, guard))
     # onFailure "block": a hook that cannot start (its python removed, say) is otherwise a
     # non-blocking error, and every Bash call would run unguarded.
     hook = {"type": "command", "command": command, "onFailure": "block"}
@@ -368,11 +373,12 @@ def settings_to_check():
 
 
 def judge(path, calls, python):
-    """("good", "add", "missing", "fix" or "untested", what to say about it) for the settings file at path.
+    """("good", "holds home", "add", "missing", "fix" or "untested", what to say about it) for the settings file at path.
 
     It is good when wf-check would pass its guard entry, the entry lets a harmless
     call through when there are no canary calls to try, and, if python is given, it
-    calls that interpreter.
+    calls that interpreter. "holds home" is good too, on this computer: the entry has
+    the path of the home folder in it.
     """
     problems = Problems()
     try:
@@ -396,9 +402,10 @@ def judge(path, calls, python):
         matchers = ", ".join(map(repr, settings.other_matchers))
         problems.append(f"its guard entry's matcher {matchers} does not cover Bash or Monitor")
     elif not problems and python and not all(calls_python(hook["command"], settings.env, python) for hook in settings.guards):
-        problems.append(f"its guard entry does not call {python}")
+        problems.append(f"its guard entry does not call {pdlc_settings.shell_word(python, settings.env)}")
     if not problems:
-        return "good", "has the guard entry"
+        holds_home = any(holds_home_path(hook["command"], settings.env) for hook in settings.guards)
+        return "holds home" if holds_home else "good", "has the guard entry"
     has_entry = settings.guards or settings.problems or settings.other_matchers
     return "fix" if has_entry else "add", "; ".join(p.removeprefix(f"{path}: ") for p in problems)
 
@@ -407,10 +414,20 @@ def calls_python(command, env, python):
     return python in [pdlc_settings.expand(word, env) for word in shlex.split(command)]
 
 
+def holds_home_path(command, env):
+    """Whether the entry wf-init prints would have ~/ where this command has a full path.
+
+    Not if env gives the hook another home folder: ~/ would lead there.
+    """
+    return any(
+        all(pdlc_settings.shell_word(word, e).startswith("~/") for e in ({}, env)) for word in shlex.split(command)
+    )
+
+
 def report_settings(entry, python):
     """Say which settings files need the guard entry, and print it unless none does."""
     files, calls, unchecked, kits = settings_to_check()
-    checked, add, fix, new_file = [], [], [], False
+    checked, add, fix, holds_home, new_file = [], [], [], [], False
     for path in files:
         verdict, text = judge(path, calls, python)
         if verdict == "untested":
@@ -422,6 +439,8 @@ def report_settings(entry, python):
             new_file = True
         if verdict == "fix":
             fix.append(str(path))
+        elif verdict == "holds home":
+            holds_home.append(str(path))
         elif verdict != "good":
             add.append(str(path))
     if checked:
@@ -434,7 +453,14 @@ def report_settings(entry, python):
     if not add and not fix and not kits:
         say("Nothing needs adding to these files.")
         say("A kit that no project uses yet is not listed. Copy the entry into its settings.json before you use it.")
-        return
+        if not holds_home:
+            return
+        say()
+    if holds_home:
+        say("The guard entry holds the path of this computer's home folder in " + "\nand in ".join(holds_home) + ".")
+        say(f"It works here, but it blocks every Bash call on a computer whose home folder is not {os.environ['HOME']}.")
+        say("If you share the file with such a computer, replace the entry with the one below. Do not add a second entry.")
+        say()
     if fix:
         say("Fix the guard entry in " + "\nand in ".join(fix))
         say("so that it matches this one, and fix anything else listed for that file. Do not add a second entry.")
