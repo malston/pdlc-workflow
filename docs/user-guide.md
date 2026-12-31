@@ -112,7 +112,7 @@ The new computer needs pdlc, and it must be able to reach the old one over the n
 
 From then on, use the project on the new computer only. The old copy stays where it was, and two coordinators on one project get in each other's way.
 
-If `wf-pull` stops, it says why and what to do. If the project was already on the new computer, it keeps that copy next to the new one, with `.before-pull` at the end of its name. To see what it would do without copying anything, add `--dry-run`.
+If `wf-pull` stops, it says why and what to do. You can stop it yourself with Ctrl+C. Then run the same command again to go on. If the project was already on the new computer, it keeps that copy next to the new one, with `.before-pull` at the end of its name. If a private folder may be in that copy, it tells you how to protect it. To see what it would do without copying anything, add `--dry-run`.
 
 ## Get a task done
 

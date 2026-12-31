@@ -56,16 +56,28 @@ It copies, into the same place under your home folder here:
   - the profile, with the home folder corrected in workflow.toml and
     workflow-rules.md
   - the coordinator's last conversation, for wf-start --resume
-It leaves out what tools make again, such as .venv and node_modules. It compares
-every file it copied, registers the project last, and runs wf-check.
+It leaves out what tools make again, such as .venv and node_modules. Another repo
+inside the project, such as a saved run, is copied whole and not changed. A link
+that git tracks stays as it is, and is named if it points into the other home
+folder. It compares every file it copied, registers the project last, and runs
+wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
-other machine does not have, wf-pull names it and stops. It changes nothing on the
+other machine does not have, wf-pull names it and stops. A kept folder may hold a
+copy of a protected folder, and then wf-pull says so. It changes nothing on the
 other machine, so the project is then in two places: go on in one of them only.
 
-It needs ssh to the other machine with no password prompt, and rsync, git and
-claude on both. It refuses the folder pdlc runs from and the one with your beads
-task list.
+It also stops when the profile's folder here belongs to another project, when a
+folder of the project already has another profile here, and when it would write
+through a link in the profile. It refuses the folder pdlc runs from and the one
+with your beads task list.
+
+You can stop it with Ctrl+C at any time, or close the window. Until the folders are
+in place, everything here stays as it was, or is put back. After that, it says what
+is missing. Run it again to go on.
+
+It needs ssh to the other machine with no password prompt, and rsync, git, claude
+and claude-kit on both, with the project's kit.
 """
 
 

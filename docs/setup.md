@@ -297,7 +297,7 @@ If the product repo moves, its sessions stop finding the profile, and the coordi
 
 To go on with a project on another machine, run `wf-pull` there. It copies the repo with its worktrees and notes, the profile, and the coordinator's conversation. Copying only the repo is not enough, and copying the whole `~/.config/pdlc` folder is a trap: its `profiles.toml` names projects the new machine does not have, and then the guard blocks every command.
 
-The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt.
+The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt. Both machines need `claude-kit` with that kit. Its folder can differ. A command over `ssh` gets a short `PATH`, so `wf-pull` also looks for `claude-kit` in `~/bin`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 
 1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. While the project is open there, it copies nothing and prints a message.
 2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
@@ -305,9 +305,13 @@ The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project
 
 Go on with the project on the new machine only. `wf-pull` changes nothing on the old one, so the old copy stays until you delete it.
 
-- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again.
+- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
+- **If it stops, or you stop it.** Until the project's folders are in place, everything on the new machine stays as it was, or is put back. That holds for Ctrl+C and a closed window too. After that, `wf-pull` says what is in place, which old folders it kept and what is missing. Nothing protects the project until it is registered, so start no session in it. In both cases, run the same command again.
+- **Another project on the new machine.** `wf-pull` stops when the profile's folder there belongs to another project, or when a folder of the project already has another profile. It names both, and gives the `wf-init --remove` command for an entry you do not need.
+- **A link in the profile.** If a folder in the profile on the new machine is a link, `wf-pull` does not write through it. Put a folder in its place.
+- **A link that git holds.** `wf-pull` leaves it as it is. It names each one that points into the old home folder, so that you can correct it in git.
 - **A scheduled job.** It keeps running on the old machine. `wf-pull` names the ones it finds. Do not start one on both.
-- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them, a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
+- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them. Another repo inside the project, such as a saved run, is copied whole, those folders included. Also not copied: a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 
