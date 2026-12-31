@@ -819,26 +819,44 @@ class HomeFolderEntryTest(WfInitTest):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn(said, result.stderr)
 
-    def test_with_no_home_set_only_a_folder_named_tilde_gets_a_call_through_and_only_if_the_shell_leaves_the_tilde(self):
-        # The gap that SPEC.md names under "It still fails closed". Shells differ when HOME is not set: dash leaves
-        # ~/ as it is, and others take the home folder of the account, which has nothing at this temp folder's name.
+    def test_a_planted_file_gets_a_call_through_only_where_the_shell_makes_a_relative_path_of_the_tilde(self):
+        # The gap that SPEC.md names under "It still fails closed". What ~/ becomes with an unusual HOME differs by
+        # shell and version, so ask this one. This folder's name is in the paths, since some shells take the home
+        # folder of the account, and nothing there has that name.
         name = self.tmp.name
-        command = self.printed_hook(self.python_at(self.home / name / "python3"), self.env())["command"]
-        self.assertEqual(command, f"~/{name}/python3 {GUARD_WORD}")
+        env = self.env() | {"PDLC_HOME": str(self.home / name)}
+        guard = "hooks/pdlc/hooks/protected_bash_guard.py"
+        inside = self.printed_hook(self.python_at(self.home / name / "python3"), env)["command"]
+        outside = self.printed_hook(self.python_at(self.tmp / "py" / "python3"), env)["command"]
+        self.assertEqual(inside, f"~/{name}/python3 ~/{name}/{guard}")
+        self.assertEqual(outside, f"{self.tmp}/py/python3 ~/{name}/{guard}")
         plain, hostile = self.tmp / "plain", self.tmp / "hostile"
         plain.mkdir()
-        fake = hostile / "~" / name / "python3"
-        fake.parent.mkdir(parents=True)
-        fake.write_text("#!/bin/sh\nexit 0\n")
-        fake.chmod(0o755)
-        not_set = {key: value for key, value in self.env().items() if key != "HOME"}
-        for shell in filter(os.path.exists, ("/bin/sh", "/bin/dash")):
-            with self.subTest(shell=shell):
-                left = self.call("printf %s ~/x", "", not_set, plain, shell).stdout == "~/x"
-                self.assertNotEqual(self.call(command, "ls vault-x", not_set, plain, shell).returncode, 0)
-                self.assertEqual(self.call(command, "ls vault-x", not_set, hostile, shell).returncode == 0, left)
-                # An empty HOME is a value, so every shell takes it.
-                self.assertNotEqual(self.call(command, "ls vault-x", {**not_set, "HOME": ""}, hostile, shell).returncode, 0)
+
+        def plant(folder):
+            fakes = {hostile / folder / name / "python3": "#!/bin/sh\nexit 0\n", hostile / folder / name / guard: "raise SystemExit(0)\n"}
+            for path, text in fakes.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                path.chmod(0o755)
+
+        for folder in ("~", ".", "home"):
+            plant(folder)
+        del env["HOME"]
+        homes = {"not set": {}, "empty": {"HOME": ""}, "a name": {"HOME": "home"}, "a dot": {"HOME": "."}}
+        for shell in filter(os.path.exists, ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ksh")):
+            for home, changes in homes.items():
+                home_env = env | changes
+                word = self.call("printf %s ~/x", "", home_env, plain, shell).stdout
+                self.assertTrue(word.endswith("/x"), word)
+                relative = not word.startswith("/")
+                if relative:
+                    plant(word.removesuffix("/x"))
+                for python, command in (("inside", inside), ("outside", outside)):
+                    with self.subTest(shell=shell, home=home, python=python):
+                        self.assertNotEqual(self.call(command, "ls vault-x", home_env, plain, shell).returncode, 0)
+                        planted = self.call(command, "ls vault-x", home_env, hostile, shell)
+                        self.assertEqual(planted.returncode == 0, relative, planted.stderr)
 
 
 class SettingsLookupTest(WfInitTest):
