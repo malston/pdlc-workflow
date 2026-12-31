@@ -537,6 +537,7 @@ class WfPullTest(unittest.TestCase):
         disk, archive = self.there / "disk/archive", self.there / "code/archive"
         self.save_run(disk / "one")
         self.write(disk / "one/node_modules/new.js", "not committed\n")
+        bare = self.bare_repo(disk / "x.git")
         self.link(archive, disk)
         self.register(self.there, (self.profile, self.repo, archive))
         for _ in range(2):
@@ -545,6 +546,7 @@ class WfPullTest(unittest.TestCase):
             self.assertEqual((new / "node_modules/new.js").read_text(), "not committed\n")
             self.assertTrue((new / ".venv/pyvenv.cfg").exists())
             self.assertEqual(self.snapshot(new), self.snapshot(disk / "one"))
+            self.assertEqual(self.snapshot(new.with_name("x.git")), self.snapshot(bare))
 
     def test_never_changes_the_git_file_of_a_worktree_that_is_not_the_projects(self):
         saved = "runs/one/plugin/.git"
@@ -560,6 +562,7 @@ class WfPullTest(unittest.TestCase):
         self.assert_moved(result)
         self.assertFalse((self.new / ".venv").exists())
         self.assertRegex(result.stdout, f"(?s)Not copied.*{self.repo}/.venv/src/tool\n")
+        self.assertNotIn(".venv/src/tool/", result.stdout)  # it is named once
 
     def test_names_a_schedule_that_still_runs_there(self):
         self.write(self.there / "Library/LaunchAgents/com.acme.check.plist", f"<string>{self.repo}/run.sh</string>\n")
