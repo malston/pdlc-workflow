@@ -65,7 +65,10 @@ class WfPullTest(unittest.TestCase):
         for home in (self.here, self.there):
             for config in (".claude", ".claude-addy"):
                 (home / config / "projects").mkdir(parents=True)
-            (home / ".gitconfig").write_text("[user]\n\tname = Sam\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n")
+            # After a commit, git's maintenance goes on in the background, and its lock file would come and go in a snapshot.
+            (home / ".gitconfig").write_text(
+                "[user]\n\tname = Sam\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n"
+            )
         self.env = {
             "PATH": f"{tools}:/usr/bin:/bin", "HOME": str(self.here), "OTHER_HOME": str(self.there),
             "TMPDIR": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1",
