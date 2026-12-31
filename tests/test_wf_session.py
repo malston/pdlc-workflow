@@ -700,6 +700,8 @@ STARTS_CLAUDE = (
     "mise exec -- claude --agent pdlc:advisor 'a=b'",
     # As pdlc starts a role: with agent view turned off, so that it cannot move to the background.
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy --agent pdlc:builder --effort high -n acme-build-task-3",
+    # A builder also gets the reports folder of the main checkout, whose path may have a space in it.
+    "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit addy --agent pdlc:builder --effort high --add-dir '/Users/someone/my code/acme/.claude/advisor/reports' -n acme-build-task-3",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude --agent pdlc:coordinator",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 mise exec -- claude-kit addy --agent pdlc:builder",
     "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 asdf exec claude-kit addy --agent pdlc:builder",
