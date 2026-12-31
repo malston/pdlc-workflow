@@ -50,6 +50,10 @@ It opens the coordinator in Rex, takes you there, and types the first message fo
 
 If you opened the coordinator that way and it's still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
+If the new session asks you something first, such as whether to load a file, answer it there. `wf-start` goes on by itself after your answer. If that takes you more than 2 minutes, it types nothing and shows you the command to run there.
+
+It can't spot every kind of question. If you see its command typed in as the answer, get the shell back to its prompt, then run `wf-start coderay --here` there.
+
 Inside Rex, you can add one of these to open it somewhere else:
 
 | Add | Where it opens |

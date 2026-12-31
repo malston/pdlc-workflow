@@ -75,6 +75,8 @@ wf-init --install-guard
 
 It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`). Then it checks `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names for a PreToolUse entry that runs the guard. If one lacks it, or it could not check them all, it prints the entry and says where to add it: the `"PreToolUse"` list under `"hooks"`. If an entry is there but does not work, or covers only one of the Bash and Monitor tools, it says what to fix. If every file has a working entry, it says nothing needs adding.
 
+The entry has your home folder as `~/`, so the same `settings.json` also works on a computer where that folder has another path. If a working entry spells the folder out, `wf-init` says so and prints the entry to use if you share the file. See [Sharing settings between computers](#sharing-settings-between-computers).
+
 A kit that no profile names yet is not checked, and that includes the kit for your first project. Its `settings.json` needs the entry too. If the entry was not printed, copy it from a file that has it.
 
 The file needs this shape. If `"hooks"` or `"PreToolUse"` is missing, add it next to the keys already there:
@@ -279,6 +281,48 @@ The clone in step 1 and the guard copy in step 2 are made once per machine. The 
 
 If a role for the new project starts under a config that is missing the plugin, the guard entry or the merge rule, set that config up first: install the plugin there (step 1), add the guard entry and the merge rule to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules or the merge rule, so a missed one shows up nowhere.
 
+## Sharing settings between computers
+
+You can keep a `settings.json` in git and use it on several computers, also when your home folder has another path there, such as `/Users/sam` on one and `/home/sam` on another. The file brings the guard entry along, but not the files the entry runs.
+
+### What a new computer needs
+
+Do this in a plain terminal, before you start Claude Code there. Until it is done, the entry may block every Bash call:
+
+1. Clone this repo, and run `claude plugin marketplace add` and `claude plugin install` for each kit, as in [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under).
+2. Run `<pdlc>/bin/wf-init --install-guard`. It puts the guard's files in place.
+3. Set up a profile for each project, as in [step 3](#3-set-up-each-project). **Until a project's profile is registered on that computer, nothing is protected there**, even though the guard is installed.
+4. Run `<pdlc>/bin/wf-check`.
+
+### When every Bash call is refused
+
+If Claude Code refuses every Bash call with one of these messages, the entry names a file that this computer does not have:
+
+- `failed; blocking because onFailure is "block"`: the Python is missing.
+- `can't open file '...protected_bash_guard.py'`: the Python is there, but the guard is not.
+
+A Claude session cannot run the scripts then, so do this in a plain terminal:
+
+1. Run `<pdlc>/bin/wf-init --install-guard`.
+2. A file marked `has the guard entry` needs no change: the missing files are back. In each file that it says to fix, replace the guard entry with the one it printed. Do not add a second entry. If the message was about the Python, first read [Keep Python at the same place](#keep-python-at-the-same-place): the printed entry calls this computer's own Python, and in a shared file it blocks every Bash call on a computer that lacks it.
+3. It does not check the file of a kit that no profile on this computer uses yet. With no profile at all, it checks no kit, and says to add the entry to each kit you will use. Look in the file of each kit that you start Claude Code under: if its guard entry is the same as the printed one, leave it. If not, replace it.
+4. Run `<pdlc>/bin/wf-check`. On a computer with no profile yet it still fails, and says that there is no registry.
+
+### Keep Python at the same place
+
+The entry names one Python, so that Python must be at the same place on each computer, or at the same place under each home folder. If it is not, run `wf-init --install-guard --python <path>` with a path that all of them have, and use that entry. On a computer where that Python is missing, the entry blocks every Bash call.
+
+If no path fits them all, such as on a Mac and a Linux computer, make a link at the same place under each home folder: `mkdir -p ~/pdlc-python && ln -s <that computer's Python 3.11 or later> ~/pdlc-python/python3`. Then run `wf-init --install-guard --python ~/pdlc-python/python3`. The entry keeps the path of the link.
+
+### The path of the plugin
+
+`claude plugin marketplace add` writes this computer's path of the clone, for `pdlc-local`, into `settings.json`. In a shared file, the other computers see that path too:
+
+- If the path does not exist there, it can stay. The plugin still loads from the clone that you added on that computer.
+- If the path does exist there and holds another clone, the next session switches to that one. Keep one clone per computer, or keep the clones at the same path.
+
+Both were seen with Claude Code 2.1.358.
+
 ## Removing or moving a project
 
 Unregister a profile folder before you delete or move it:
@@ -323,7 +367,7 @@ To see what it would do, add `--dry-run`.
 Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.
 
 1. Pull the new version: `git -C <pdlc> pull`.
-2. Run the link command from [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) again, in case the new version has a new script. Then run `wf-check`. If it says an installed guard copy differs from the plugin, run `wf-init --install-guard` and check again. The guard entries already point at the installed copy, so they stay as they are. If your settings files do not have the rule that asks before a merge, [add it](#have-claude-code-ask-before-a-merge).
+2. Run the link command from [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) again, in case the new version has a new script. Then run `wf-check`. If it says an installed guard copy differs from the plugin, run `wf-init --install-guard` and check again. The guard entries already point at the installed copy, so they stay as they are. An entry from an older version, with the full path of your home folder in it, keeps working too. Change it only if you share the file with a computer where that path differs: `wf-init --install-guard` prints the entry to use. If your settings files do not have the rule that asks before a merge, [add it](#have-claude-code-ask-before-a-merge).
 3. Run `wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
 4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill that runs the app, write one: [Set up each project](#3-set-up-each-project) says what it must do.
 5. Restart the running sessions so they pick up the new agent text. The coordinator and the expert can keep their conversation: quit Claude with `/exit`, then run `wf-start <prefix> --resume --here` in the same shell, or `wf-start <prefix> --expert --resume --here`. If you started it with a `--kit`, give it again. Without it, `wf-start` looks under the project's own kit, and finds no conversation or an older one. `wf-start` knows only conversations started, resumed, cleared or compacted since the version that added `--resume`. For an older one, it prints the command to pick it from Claude Code's own list. The advisor and the builders start fresh. A session started with a command after `rex new ... --` has no shell to go back to, so end it with `rex kill <label>` and start it again as in [Start each role](#6-start-each-role). The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.

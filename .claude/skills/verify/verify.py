@@ -38,6 +38,8 @@ SOCKET_PATH_LIMIT = 103  # bytes, on macOS
 FAILED, INCOMPLETE, INTERRUPTED = 1, 2, 130  # exit codes
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
+# The installed guard in the guard entry that wf-init prints.
+GUARD_WORD = "~/.claude/hooks/pdlc/hooks/protected_bash_guard.py"
 CONVERSATION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"  # a made-up session id
 AGENT_VIEW_OFF = "env CLAUDE_CODE_DISABLE_AGENT_VIEW=1"  # in front of every command that starts a role
 RULE = "Ask Sam before you change the ACME logo."
@@ -267,6 +269,7 @@ def check_wf_init(box):
     ])
     box.entry = json.loads(installed.out[installed.out.index("\n{"):])
     same("the guard entry's onFailure", box.entry["hooks"][0]["onFailure"], "block")
+    same("the guard's path in the entry", box.entry["hooks"][0]["command"].endswith(f" {GUARD_WORD}"), True)
     for name in ("hooks/protected_bash_guard.py", "lib/pdlc_profile.py"):
         same(f"a copy of {name} at {guard}", (guard / name).read_text(encoding="utf-8"), (REPO / name).read_text(encoding="utf-8"))
 
@@ -309,7 +312,7 @@ def check_wf_check(box):
     box.run("wf-check", code=1, **path_needle(box))
     # With nothing protected there is no canary, so a harmless call must show that an entry is dead.
     plain, dead_settings = nothing_protected(box), box.root / "dead.json"
-    gone = shlex.join([str(box.root / "gone/python3"), shlex.split(box.entry["hooks"][0]["command"])[1]])
+    gone = f"{shlex.quote(str(box.root / 'gone/python3'))} {GUARD_WORD}"
     write(dead_settings, json.dumps({"hooks": {"PreToolUse": [{**box.entry, "hooks": [{**box.entry["hooks"][0], "command": gone}]}]}}))
     box.run("wf-check", "--settings", dead_settings, code=1, lacks=["all checks passed"], **plain, has=[
         f"FAIL     {dead_settings}: {gone}: does not let a harmless call through (exit 127: ", "wf-check: 1 problem\n",
@@ -319,6 +322,38 @@ def check_wf_check(box):
     left_out = f"{bash_only}: no PreToolUse guard entry for Monitor ("
     box.run("wf-check", "--settings", bash_only, code=1, lacks=["all checks passed"], has=[f"FAIL     {left_out}", "wf-check: 1 problem\n"])
     box.run("wf-check", "--settings", box.settings, lacks=["FAIL"], has=["no protected entries, ", "wf-check: all checks passed\n"], **plain)
+    check_shared_entry(box, canaries)
+
+
+def check_shared_entry(box, canaries):
+    """One guard entry, with its Python in the home folder, under two home folders."""
+    homes = box.home, box.root / "second home"
+    for home in homes:
+        (home / "py").mkdir(parents=True)
+        (home / "py/python3").symlink_to(os.path.abspath(sys.executable))
+    install = ("wf-init", "--install-guard", "--python")
+    printed = box.run(*install, homes[0] / "py/python3", has=[f"{box.settings}: its guard entry does not call ~/py/python3\n"])
+    entry = json.loads(printed.out[printed.out.index("\n{"):])
+    same("the command in the entry", entry["hooks"][0]["command"], f"~/py/python3 {GUARD_WORD}")
+    second = {"HOME": str(homes[1]), "PDLC_HOME": str(homes[1] / ".claude")}
+    box.run(*install, homes[1] / "py/python3", **second)
+    shared = homes[1] / ".claude/settings.json"
+    write(shared, json.dumps({"hooks": {"PreToolUse": [entry]}}))
+    box.run("wf-check", "--settings", shared, lacks=["FAIL", "ERROR", "NOT BLOCKED"], has=[
+        f"{shared}: ~/py/python3 {GUARD_WORD}\n", *canaries, "wf-check: all checks passed\n",
+    ], **second)
+    # The same entry with the first home folder spelled out works there, blocks under the second one, and is noted.
+    spelled_out = shlex.join([str(homes[0] / "py/python3"), str(homes[0] / GUARD_WORD.removeprefix("~/"))])
+    first_settings = box.settings.read_text(encoding="utf-8")
+    write(box.settings, json.dumps({"hooks": {"PreToolUse": [{**entry, "hooks": [{**entry["hooks"][0], "command": spelled_out}]}]}}))
+    box.run("wf-init", "--install-guard", lacks=["Fix the guard entry", "Add this entry"], has=[
+        f"{box.settings}: has the guard entry\n", f"The guard entry holds the path of this computer's home folder in {box.settings}.\n",
+        f"on a computer whose home folder is not {box.home}.\n", f" {GUARD_WORD}\"",
+    ])
+    # In a file whose env sets another home folder, ~/ would lead there, so it gets full paths.
+    write(box.settings, json.dumps({"env": {"HOME": str(homes[1])}}))
+    box.run(*install, homes[0] / "py/python3", has=["The next entry has full paths.", f'"command": "{spelled_out}"'])
+    write(box.settings, first_settings)
 
 
 def path_needle(box):
