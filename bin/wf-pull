@@ -43,6 +43,8 @@ STATE_NOTES = ("handoff.md", "carry-forward.md", "rulings.md")  # wf-init makes 
 CORRECTED = ("workflow.toml", "workflow-rules.md")  # decisions.md is history, so it stays as written
 HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_.@+/-]+")  # rsync gives a path to a shell on the other machine
+# What can stand between host: and a path on it, as in host:"/path" or host:{/one,/two}. A quote can have a backslash, as in TOML.
+OPENING = re.compile(r"""(?<=:)((\\*['"{])+|(\\*['"])*\\*\{[^\s{}]*,(\\*['"])*)\Z""")
 SHOWN = 10
 
 DESCRIPTION = """\
@@ -265,7 +267,12 @@ def replace_paths(text, pairs):
 
 def starts_path(before):
     """Whether a path on this computer can come right after this text."""
+    opening = OPENING.search(before)
+    if opening:
+        before = before[:opening.start()]
     word = re.search(r"[\w.@+~%$)}\]:/-]*\Z", before)[0]
+    if opening and word == ":":  # no host, as in "root":"/path"
+        return True
     # As in git, host:/path has no slash before its colon. A list of paths has one, and so has gitdir/i:
     return word in ("", "gitdir:", "file://") or word.endswith(":") and "/" in word and "://" not in word
 

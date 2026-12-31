@@ -303,16 +303,22 @@ class WfPullTest(unittest.TestCase):
         there, here = self.there, self.here
         local = {
             "plain": "{}/git/acme.git", "file": "file://{}/git/acme.git", "command": "!{}/bin/tool --root={}/code", "quoted": "sh -c 'cat \"{}/a\"'",
-            "list": "/opt/lib:{}/lib:{}/lib64",
+            "list": "/opt/lib:{}/lib:{}/lib64", "listquoted": "/opt/lib:\"{}/lib\"", "gitdirquoted": "gitdir:\"{}/x\" gitdir:'{}/x'",
+            "json": '{"root":"{}/x","all":{"{}/a":1,"{}/b":2}}', "jsonescaped": '{\\"root\\":\\"{}/x\\"}', "braces": "cp {{}/a,{}/b} /opt",
+            "afterhost": "scp 'host:/a' '{}/a' \"{}/b\"", "aftercomma": "host:'/a',{}/b host:{/a,/b},{}/c host:{/a, {}/d",
         }
         other = {
             "scp": "git@server:{}/git/acme.git", "scp6": "[::1]:{}/git/acme.git", "ssh": "ssh://other-mac{}/git/acme.git",
             "port": "ssh://sam@other-mac:22{}/git/acme.git", "noport": "ssh://other-mac:{}/git/acme.git", "ssh6": "ssh://[::1]{}/git/acme.git",
+            "one": "rsync other-mac:'{}/x' .", "two": 'rsync sam@other-mac:"{}/x" .', "escaped": 'other-mac:\\"{}/x\\"', "variable": "${HOST}:'{}/x'",
+            "some": "other-mac:{{}/a,{}/b,/opt,{}/c}", "somequoted": "other-mac:{'{}/a',\"{}/b\"}", "sshquoted": 'ssh://other-mac:"{}/x"',
             "neighbor": "{}-2/git/acme.git", **{f"disk{n}": f"/Volumes/B{end}{{}}/git/acme.git" for n, end in enumerate("1_.@+~%$)}]-")},
         }
         self.git(self.repo, "worktree", "add", "-q", "-b", "plus", str(there / "code/acme+fix"))
         for name, value in {**local, **other}.items():
             self.git(self.repo, "config", f"remote.{name}.url", value.replace("{}", str(there)))
+        with (self.profile / "workflow.toml").open("a") as out:
+            out.write(f'[commands]\ntest = "rsync other-mac:\\"{there}/x\\" {there}/y"\n')
         for kind in ("gitdir", "gitdir/i"):
             self.git(self.repo, "config", f"includeIf.{kind}:{there}/code/.path", f"{there}/more.conf")
         rules = "Copy {}/a, `{}/b`, **{}/c** and \u201c{}/d\u201d. This one too:\n{}/e\n"
@@ -331,6 +337,7 @@ class WfPullTest(unittest.TestCase):
             self.assertEqual(
                 (self.new_profile / "workflow-rules.md").read_text(), rules.replace("{}", str(here)) + f"Run scp other-mac:{there}/a .\n"
             )
+            self.assertIn(f'test = "rsync other-mac:\\"{there}/x\\" {here}/y"\n', (self.new_profile / "workflow.toml").read_text())
             self.assertEqual(os.readlink(self.new / "backup"), f"/Volumes/B{there}/x")
             self.assertEqual(os.readlink(self.new / "spaced"), f"/Volumes/My {there}/x")
             self.assertEqual(os.readlink(self.new / "neighbor"), f"{there}-2/x")
