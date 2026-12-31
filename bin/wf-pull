@@ -508,7 +508,7 @@ class Pull:
 
         def is_same(repo):
             path = repo.relative_to(place)
-            return repo not in expected and path not in changed and any(is_in(path, other) for other in others)
+            return path not in changed and any(is_in(path, other) for other in others)
 
         # Worktrees, submodules and other repos inside it too, the innermost first. A saved run can have
         # a .git that leads nowhere, so git is not asked about one that is the same there.

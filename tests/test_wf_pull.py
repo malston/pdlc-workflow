@@ -106,7 +106,7 @@ class WfPullTest(unittest.TestCase):
     # The project on the other machine
 
     def git(self, folder, *args):
-        env = {**self.env, "HOME": str(folder.parents[1])}
+        env = {**self.env, "HOME": str(self.there if folder.is_relative_to(self.there) else self.here)}
         return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True, capture_output=True, text=True).stdout.strip()
 
     def write(self, path, text):
@@ -445,6 +445,14 @@ class WfPullTest(unittest.TestCase):
             self.write(self.new / '"a"', "mine\n")
             self.write(self.new / "a", "print('hi')\n")  # the repo there has this content
 
+        def commit_in_saved_run():
+            shutil.copytree(self.repo / "runs/one", self.new / "runs/one", symlinks=True)
+            self.git(self.new / "runs/one", "commit", "-q", "--allow-empty", "-m", "Only here")
+
+        def commit_in_left_out_folder():
+            self.git(self.new, "init", "-q", ".venv/src/tool")
+            self.git(self.new / ".venv/src/tool", "commit", "-q", "--allow-empty", "-m", "Only here")
+
         def tool(name):
             repo = "runs/one" if name.startswith("runs") else "other"
             self.git(self.new, "init", "-q", repo)
@@ -464,6 +472,8 @@ class WfPullTest(unittest.TestCase):
             "staged only": (stage, "the staged file app.py"),
             "link": (lambda: (self.new / "link").symlink_to("somewhere"), "the link ./link"),
             "repo inside": (inner, "inner"),
+            "commit in a saved run that is there too": (commit_in_saved_run, "the branch or tag main"),
+            "commit in a repo in a folder that is left out": (commit_in_left_out_folder, "the branch or tag main"),
             "folder of a tool in a repo inside": (lambda: tool("node_modules/a.js"), "node_modules/a.js"),
             "folder of a tool in a repo that is there too": (lambda: tool("runs/one/.venv/a.py"), "runs/one/.venv/a.py"),
             "broken git": (lambda: (self.new / ".git/index").write_text("broken"), "git cannot read"),
@@ -635,6 +645,7 @@ other = os.environ""", 1))
         self.assertNotIn("Nothing protects", result.stderr)
 
     def test_a_closed_output_does_not_leave_the_project_half_done(self):
+        self.clone_here()  # so that it has a kept folder to name before the last steps
         self.send("SIGWINCH", 1, before=CLOSED_WINDOW)  # a signal that does nothing
         self.pull()
         self.assertIn(str(self.new_profile), (self.here / ".config/pdlc/profiles.toml").read_text())
@@ -741,6 +752,10 @@ other = os.environ""", 1))
                 self.assertFalse(self.new.exists())
 
     # Git settings that make git write in the repo there
+
+    def test_does_not_refresh_the_index_there(self):
+        os.utime(self.repo / "app.py", (1, 1))  # the same content with another time, which a plain git status notes
+        self.assert_moved(self.pull())
 
     def test_starts_no_file_monitor_there(self):
         monitor = self.there / "monitor"
@@ -1082,6 +1097,14 @@ other = os.environ""", 1))
                 self.open_session(home, "acme-advisor", self.repo, ".kits/other")
                 self.assert_refused(self.pull(), "acme-advisor")
                 (home / ".kits/other/running.json").unlink()
+
+    def test_finds_a_session_in_a_config_folder_that_is_no_kit(self):
+        for home in (self.here, self.there):
+            with self.subTest(home.name):
+                (home / ".claude-old/projects").mkdir(parents=True)
+                self.open_session(home, "acme-advisor", self.repo, ".claude-old")
+                self.assert_refused(self.pull(), "acme-advisor")
+                shutil.rmtree(home / ".claude-old")
 
     def test_finds_the_conversation_in_the_folder_the_kit_has_there(self):
         self.move_kit(self.there, ".kits/addy")
