@@ -29,7 +29,7 @@ with (state / "rex.log").open("a") as log:
 sessions = json.loads((state / "rex.json").read_text()) if there else {{}}
 name = args[args.index("-s") + 1].removeprefix("id-") if "-s" in args else ""
 if args[:2] == ["session", "ls"]:
-    print(json.dumps({{"sessions": [{{"label": n, "session_id": "id-" + n}} for n in sessions]}}))
+    print(json.dumps({{"sessions": [{{"label": n, "session_id": "id-" + n}} for n in [*sessions, *os.environ.get("FAKE_TWICE_IN_REX", "").split()]]}}))
 elif args[:2] == ["block", "ls"]:
     print(json.dumps({{"blocks": [{{"block_id": "b", "flavor": "com.superlogical.terminal.shell"}}]}}))
 elif args[:2] == ["block", "call"]:
@@ -134,6 +134,19 @@ class StartTest(Moving):
         self.write(self.there / ".claude-addy/running.json", json.dumps([
             {"name": name, "cwd": str(self.repo), "status": "idle", "pid": 7} for name in sessions]))
         (self.state / "rex.json").write_text(json.dumps(sessions))
+
+    def also_open(self, *more, screens=(IDLE,), during_the_wait=False):
+        """More sessions there, as pairs of a name and a folder. Rex has each one that has a name."""
+        running, rex = self.there / ".claude-addy/running.json", self.state / "rex.json"
+        entries = [*json.loads(running.read_text()), *({"name": name, "cwd": str(folder), "pid": 7} for name, folder in more)]
+        names = json.loads(rex.read_text()) | {name: list(screens) for name, _ in more if name}
+        if during_the_wait:
+            self.write(self.state / "running.later", json.dumps(entries))
+            self.write(self.state / "rex.later", json.dumps(names))
+            self.prepares(f"cp {self.state}/running.later {running}\ncp {self.state}/rex.later {rex}\n")
+        else:
+            running.write_text(json.dumps(entries))
+            rex.write_text(json.dumps(names))
 
     def start(self, *more, answer="y\n", earlier=(), **env):
         """Run it in a terminal where the owner types the answer once the question is on the screen.
@@ -359,6 +372,50 @@ class StartTest(Moving):
         (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE]}))
         self.assert_stopped(self.start(), "acme-advisor", "close it there with /exit")
         self.assertEqual(self.typed(), [])
+
+    def not_its_own(self):
+        """Sessions that count as open, and are not of the project's own roles."""
+        return {
+            "another project's": ("acme-web-coordinator", self.there / "code/acme-web"),
+            "one with its own name in the project's folder": ("review", self.repo),
+            "one with the prefix in the name, but not at its start": ("my-acme-advisor", self.build),
+            "one with the prefix and no dash": ("acmeadvisor", self.repo),
+        }
+
+    def test_a_session_that_is_not_of_the_projects_roles_is_left_to_the_owner(self):
+        for name, session in {**self.not_its_own(), "one with no name": (None, self.repo)}.items():
+            for more in ((), ("--dry-run",)):
+                with self.subTest(name, more=more):
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    self.also_open(session)
+                    result = self.start(*more)
+                    self.assert_sends_nothing(result, f":\n  {session[0] or 'a session with no name'}, in {session[1]}\n", "wf-pull does not close", "with /exit")
+
+    def test_such_a_session_that_opens_during_the_wait_closes_nothing(self):
+        for name, session in self.not_its_own().items():
+            with self.subTest(name):
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.also_open(session, during_the_wait=True)
+                self.assert_stopped(self.start(), f":\n  {session[0]}, in {session[1]}\n", "wf-pull does not close")
+                self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_name_that_is_there_twice_sends_nothing(self):
+        for name, folder in (("in one folder", self.repo), ("in two", self.build)):
+            for more in ((), ("--dry-run",)):
+                with self.subTest(name, more=more):
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    self.also_open(("acme-advisor", folder))
+                    shown = "more than one session with the same name on other-mac, and wf-pull closes a session by its name"
+                    self.assert_sends_nothing(self.start(*more), shown, f":\n  acme-advisor, in {self.repo}\n  acme-advisor, in {folder}\n")
+
+    def test_a_name_that_rex_has_twice_sends_nothing(self):
+        for more in ((), ("--dry-run",)):
+            with self.subTest(more=more):
+                result = self.start(*more, FAKE_TWICE_IN_REX="acme-advisor")
+                self.assert_sends_nothing(result, "Rex on other-mac has more than one session with the name", f":\n  acme-advisor, in {self.repo}\n")
+
+    def test_a_name_that_rex_has_twice_for_others_is_no_problem(self):
+        self.assertEqual(self.start("--dry-run", FAKE_TWICE_IN_REX="build build").returncode, 0)
 
     def test_without_a_coordinator_there_is_nobody_to_prepare(self):
         self.open_there(**{"acme-advisor": [IDLE]})
@@ -689,9 +746,15 @@ class StartTest(Moving):
     def test_finds_a_session_in_a_worktree_outside_the_home_folder(self):
         scratch = self.tmp / "scratch"
         self.git(self.repo, "worktree", "add", "-q", "--detach", str(scratch))
-        self.write(self.there / ".claude-addy/running.json", json.dumps([{"name": "evals-build", "cwd": str(scratch), "pid": 7}]))
-        self.assert_stopped(self.start(), f"evals-build, in {scratch}")
-        self.assertEqual(self.typed(), [])
+        for name, shown in (("acme-build-1", "acme-coordinator is not open"), ("evals-build", "wf-pull does not close")):
+            with self.subTest(name):
+                self.open_there()
+                self.also_open((name, scratch))
+                self.assert_sends_nothing(self.start(), shown, f"{name}, in {scratch}")
+        self.open_there(**{"acme-coordinator": [IDLE]})
+        self.also_open(("acme-build-1", scratch))
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual(self.closed(), ["id-acme-build-1", "id-acme-coordinator"])
 
     def test_finds_the_sessions_when_the_kit_has_another_folder_there(self):
         self.move_kit(self.there, ".kits/addy")
@@ -734,16 +797,24 @@ class StartTest(Moving):
         self.assertEqual(self.typed("here"), [])
 
     def test_a_session_in_a_worktree_that_was_removed_is_still_open(self):
-        """Only the folder says that it is a session of the project."""
+        """It has the project's prefix, and its folder was one of the project's when wf-pull first looked."""
         gone = self.there / "code/acme-old"
         self.git(self.repo, "worktree", "add", "-q", "--detach", str(gone))
-        self.open_there(**{"acme-coordinator": [IDLE], "evals-build": [IDLE]})
-        running = self.there / ".claude-addy/running.json"
-        running.write_text(running.read_text().replace(f'"name": "evals-build", "cwd": "{self.repo}"', f'"name": "evals-build", "cwd": "{gone}"'))
-        self.assertIn(str(gone), running.read_text())
+        self.open_there(**{"acme-coordinator": [IDLE]})
+        self.also_open(("acme-build-1", gone))
         self.prepares(f"git -C {self.repo} worktree remove {gone}\n")
         self.assertEqual(self.start().returncode, 0)
-        self.assertEqual(self.closed(), ["id-evals-build", "id-acme-coordinator"])
+        self.assertEqual(self.closed(), ["id-acme-build-1", "id-acme-coordinator"])
+
+    def test_another_session_in_a_worktree_that_was_removed_closes_nothing(self):
+        """Only the folder says that it changes the project."""
+        gone = self.there / "code/acme-old"
+        self.git(self.repo, "worktree", "add", "-q", "--detach", str(gone))
+        self.also_open(("evals-build", gone), during_the_wait=True)
+        with (self.state / "prepares.sh").open("a") as out:
+            out.write(f"git -C {self.repo} worktree remove {gone}\n")
+        self.assert_stopped(self.start(), f"evals-build, in {gone}", "wf-pull does not close")
+        self.assertEqual((self.closed(), self.asked), ([], 0))
 
     def test_says_that_the_project_is_in_place_when_wf_start_fails(self):
         self.open_there()

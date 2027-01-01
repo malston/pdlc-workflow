@@ -68,7 +68,11 @@ With --start it does those steps for you. First it checks all that it can before
 copies the project, and a move that it refuses then sends nothing and closes nothing.
 It sends the message to the coordinator there through Rex and waits until everything
 is written down. It shows a question that a session asks there, and never answers
-one. Then it lists the sessions and asks you once before it closes them. If your
+one. Then it lists the sessions and asks you once before it closes them. It closes
+only those of the project's own roles: the name starts with the project's prefix and
+a dash, and the folder is in the project. Any other open session that has one of the
+two stops it before the message, and so does a name that is there twice. Close those
+yourself. If one opens later, nothing is closed either. If your
 beads task list there has issues of the project, the same yes runs `bd dolt pull` and
 `bd dolt push` there, which sends the changes of your other projects too, and `bd
 dolt pull` here. Changes that are only in the list here are not sent. It stops when an
@@ -599,7 +603,8 @@ class Pull:
         machine.kits = list(kits.values())
         return kits[kit]
 
-    def open_sessions(self, machine, name, folders):
+    def find_sessions(self, machine, name, folders):
+        """Each open session that has the project's prefix or is in one of the folders, and whether both are so."""
         try:
             lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits).split("\0")[:-1]]
             # One that waits for an answer and has no process does nothing until someone opens it again.
@@ -608,18 +613,44 @@ class Pull:
             # Claude Code can name a folder with or without the links above it, and so can the registry.
             folders = {*map(str, folders), *machine.real(*folders)}
             places = machine.real(*(str(session.get("cwd") or "/") for session in running))
-            return list(dict.fromkeys(
-                (session.get("name") or "a session with no name", session.get("cwd"))
-                for session, place in zip(running, places, strict=True)
-                if str(session.get("name") or "").startswith(f"{name}-") or any(is_in(place, folder) for folder in folders)
-            ))
+            found = []
+            for session, place in zip(running, places, strict=True):
+                signs = str(session.get("name") or "").startswith(f"{name}-"), any(is_in(place, folder) for folder in folders)
+                if any(signs):
+                    found.append((str(session.get("name") or "a session with no name"), str(session.get("cwd")), all(signs)))
+            return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
 
-    def open_there(self, project, every):
-        """The open sessions there. One in a worktree outside the home folder changes the same repo."""
+    def open_sessions(self, machine, name, folders):
+        return list(dict.fromkeys(session[:2] for session in self.find_sessions(machine, name, folders)))
+
+    def search_there(self, every):
+        """The folders there to look for sessions in. One in a worktree outside the home folder changes the same repo."""
         self.searched.update(dict.fromkeys([*every, *self.outside]))
-        return self.open_sessions(self.there, project.name, list(self.searched))
+        return list(self.searched)
+
+    def open_there(self, project, every):
+        return self.open_sessions(self.there, project.name, self.search_there(every))
+
+    def sessions_to_close(self, project, every):
+        """The open sessions there, when --start may close each of them: all are of the project's own roles, and have a name of their own."""
+        found = self.find_sessions(self.there, project.name, self.search_there(every))
+        others = [session[:2] for session in found if not session[2]]
+        if others:
+            raise PullError(
+                f"{project.name} cannot move while these sessions are open on {self.there.name}, and wf-pull does not close them. It closes only "
+                f"those whose name starts with {project.name}- and whose folder is in the project:\n{sessions(others)}\nNothing was closed or "
+                "moved. Close each of these there yourself, with /exit. Then run wf-pull again."
+            )
+        names = [name for name, *_ in found]
+        twice = [session[:2] for session in found if names.count(session[0]) > 1]
+        if twice:
+            raise PullError(
+                f"there is more than one session with the same name on {self.there.name}, and wf-pull closes a session by its name:\n"
+                f"{sessions(twice)}\nNothing was closed or moved. Close these there yourself, with /exit. Then run wf-pull again."
+            )
+        return [session[:2] for session in found]
 
     def git_here(self, folder, *args, stdin=""):
         result = subprocess.run(["git", "-C", str(folder), *args], input=stdin, capture_output=True, text=True, errors="surrogateescape")
@@ -764,18 +795,24 @@ class Pull:
         return self.rex_there(str(PLUGIN / "bin/wf-session"), *args)
 
     def names_in_rex(self, open_now):
-        """The names of the open sessions, the coordinator last. Stops if one is not in Rex under its name."""
+        """The names of the open sessions, the coordinator last. Stops if one is not in Rex under its name, or if another one is too."""
         if not open_now:
             return []
         found = json.loads(self.rex_there("rex", "session", "ls", "--json"))
-        labels = {session.get("label") for session in (found["sessions"] if isinstance(found, dict) else found)}
+        labels = [session.get("label") for session in (found["sessions"] if isinstance(found, dict) else found)]
         missing = [session for session in open_now if session[0] not in labels]
         if missing:
             raise PullError(
                 f"wf-pull cannot reach these sessions on {self.there.name}, since Rex has none with that name. "
                 f"For each one, close it there with /exit, then run wf-pull again:\n{sessions(missing)}"
             )
-        return sorted(dict.fromkeys(name for name, _ in open_now), key=lambda name: name.endswith("-coordinator"))
+        twice = [session for session in open_now if labels.count(session[0]) > 1]
+        if twice:
+            raise PullError(
+                f"Rex on {self.there.name} has more than one session with the name of each of these, so wf-pull cannot tell which one it would "
+                f"close. Nothing was closed or moved. Close these there yourself, with /exit. Then run wf-pull again:\n{sessions(twice)}"
+            )
+        return sorted((name for name, _ in open_now), key=lambda name: name.endswith("-coordinator"))
 
     def close_there(self, wanted, look, dry_run):
         """Have the coordinator there write everything down. Once the owner agrees, close the project's sessions and sync the task list.
@@ -784,7 +821,7 @@ class Pull:
         """
         project, folders, every, config_there, config, schedules = look
         self.check_closed_here(project, every)
-        open_now = self.open_there(project, every)
+        open_now = self.sessions_to_close(project, every)
         names = self.names_in_rex(open_now)
         coordinator = f"{project.name}-coordinator"
         if names and coordinator not in names:
@@ -821,7 +858,7 @@ class Pull:
                     f"{exc}\nNothing was closed. The coordinator on {self.there.name} has just written everything down, so a file here can "
                     "be the older one now. Compare the two before you copy it."
                 ) from exc
-            open_now = self.open_there(project, every)
+            open_now = self.sessions_to_close(project, every)
             names = self.names_in_rex(open_now)
             tasks = self.find_tasks(project)  # it can have written down the first issue of the project
         if names:
