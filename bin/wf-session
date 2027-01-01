@@ -47,6 +47,12 @@ permission prompt: Enter would choose the highlighted answer, usually Yes. It
 also refuses TEXT that quotes the words that end a prompt, such as "esc to
 cancel": put that text in a file and send its path.
 
+A command that starts Claude is typed once the shell is at its prompt. If it is not
+there after 20 seconds, send types nothing and exits 1: a startup file may be asking
+something, or another program is in front. If Rex could not say what is in front even
+once in that time, send types it. PDLC_PROMPT_SECONDS sets another number of seconds,
+above 0. With -b, send does not wait: it types at once, whatever runs there.
+
 Use wait-for with a session told to create FILE as its last step whenever it
 stops, done or needing an answer: a working session's screen can read as idle,
 but FILE shows it stopped. Only idle readings taken once FILE exists count. A
@@ -81,7 +87,6 @@ import json, os, shlex, subprocess, sys
 script, sid, label, command, text = sys.argv[1:]
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(script)), "..", "lib"))
 import pdlc_rex
-SHELLS = ("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ash", "nu", "pwsh", "xonsh", "elvish", "login")
 
 def rex(*args):
     """What a rex command prints, as JSON. A failed one raises CalledProcessError."""
@@ -96,6 +101,13 @@ def terminal_blocks():
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         pass
     sys.exit(f"wf-session: cannot read the blocks of {label} from rex block ls, so nothing was typed")
+
+def process_or_none(block):
+    asked = subprocess.run(["rex", "block", "call", "-s", sid, "-b", block, "process"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        return json.loads(asked.stdout)
+    except ValueError:
+        return None
 
 def in_front(block):
     """The program in front in a block."""
@@ -138,8 +150,22 @@ blocks = terminal_blocks()
 if not blocks:
     sys.exit(f"wf-session: {label} has no terminal block, so Claude is not running there and nothing was typed")
 if len(blocks) == 1:
-    # A start command goes in without asking Rex what runs there: every role starts this way.
-    if command == "send" and not starts_claude(text) and in_front(blocks[0]).lstrip("-") in SHELLS:
+    # A start command goes in when Rex cannot say what runs there, too: every role starts this way.
+    if command == "send" and starts_claude(text):
+        try:
+            seconds = pdlc_rex.prompt_seconds(20)
+        except ValueError as exc:
+            sys.exit(f"wf-session: {exc}")
+        readings = []
+        def read_process():
+            readings.append(process_or_none(blocks[0]))
+            return readings[-1]
+        if pdlc_rex.wait_for_prompt(read_process, seconds) is False:
+            front = [name for name in map(pdlc_rex.program_in_front, readings) if name][-1]
+            if front.lstrip("-") not in pdlc_rex.SHELLS:
+                sys.exit(f"wf-session: {front} is in front in {label}, and a start command needs a shell there, so nothing was typed. Read the screen with wf-session tail {label}. Send this again only if the shell is back in front.")
+            sys.exit(f"wf-session: the shell in {label} is not at its prompt, so nothing was typed. A startup file may be asking something: read the screen with wf-session tail {label}. Leave the answer to the owner, and send this again once the prompt is there.")
+    elif command == "send" and in_front(blocks[0]).lstrip("-") in pdlc_rex.SHELLS:
         sys.exit(f"wf-session: a shell is in front in {label}, so Claude is not running there and nothing was typed. Start Claude again before you send it a message. If this is a command meant for the shell, name its block: wf-session -b {blocks[0]} send {label} TEXT")
     print(blocks[0])
     sys.exit()

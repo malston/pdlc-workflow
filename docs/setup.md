@@ -29,7 +29,7 @@ Most of this page is done for you:
 You need Claude Code 2.1.295 or later (the guard entry's `"onFailure": "block"` needs it), `python3` 3.11 or later on PATH, `git`, and a product repo on GitHub. The agents open, review and merge its pull requests with GitHub's `gh` command, so install that and log in with `gh auth login`. You also need two tools:
 
 - [Rex](https://www.superlogical.com/rex), the terminal multiplexer the sessions run in. The coordinator starts, reads and types into the other sessions with its `rex` command.
-- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. `wf-start`, the advisor and the builders use one.
+- [`claude-kit`](https://github.com/malston/claude-kit), a script that starts Claude Code with a named config folder, called a kit. `wf-start`, the advisor and the builders use one. To copy a conversation from one kit to another, you need a version that has `claude-kit move`, and `jq`.
 
 The steps use `<pdlc>` for your clone of this repo, `~/code/pdlc-workflow` if you follow step 1. Step 1 also links the scripts in `<pdlc>/bin/` into `~/bin`, so that you can run them by name in a terminal. Inside a Claude Code session with the plugin enabled, they are on the Bash tool's PATH without that.
 
@@ -74,6 +74,8 @@ wf-init --install-guard
 ```
 
 It copies the guard to `$PDLC_HOME/hooks/pdlc/` (`$PDLC_HOME` defaults to `~/.claude`). Then it checks `~/.claude/settings.json` and the `settings.json` of each kit a registered profile names for a PreToolUse entry that runs the guard. If one lacks it, or it could not check them all, it prints the entry and says where to add it: the `"PreToolUse"` list under `"hooks"`. If an entry is there but does not work, or covers only one of the Bash and Monitor tools, it says what to fix. If every file has a working entry, it says nothing needs adding.
+
+The entry has your home folder as `~/`, so the same `settings.json` also works on a computer where that folder has another path. If a working entry spells the folder out, `wf-init` says so and prints the entry to use if you share the file. See [Sharing settings between computers](#sharing-settings-between-computers).
 
 A kit that no profile names yet is not checked, and that includes the kit for your first project. Its `settings.json` needs the entry too. If the entry was not printed, copy it from a file that has it.
 
@@ -279,6 +281,48 @@ The clone in step 1 and the guard copy in step 2 are made once per machine. The 
 
 If a role for the new project starts under a config that is missing the plugin, the guard entry or the merge rule, set that config up first: install the plugin there (step 1), add the guard entry and the merge rule to its `settings.json` (step 2), and add the Read deny rule for every project's `[[protected]]` entries to it (step 4). `wf-check` does not check deny rules or the merge rule, so a missed one shows up nowhere.
 
+## Sharing settings between computers
+
+You can keep a `settings.json` in git and use it on several computers, also when your home folder has another path there, such as `/Users/sam` on one and `/home/sam` on another. The file brings the guard entry along, but not the files the entry runs.
+
+### What a new computer needs
+
+Do this in a plain terminal, before you start Claude Code there. Until it is done, the entry may block every Bash call:
+
+1. Clone this repo, and run `claude plugin marketplace add` and `claude plugin install` for each kit, as in [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under).
+2. Run `<pdlc>/bin/wf-init --install-guard`. It puts the guard's files in place.
+3. Set up a profile for each project, as in [step 3](#3-set-up-each-project). **Until a project's profile is registered on that computer, nothing is protected there**, even though the guard is installed.
+4. Run `<pdlc>/bin/wf-check`.
+
+### When every Bash call is refused
+
+If Claude Code refuses every Bash call with one of these messages, the entry names a file that this computer does not have:
+
+- `failed; blocking because onFailure is "block"`: the Python is missing.
+- `can't open file '...protected_bash_guard.py'`: the Python is there, but the guard is not.
+
+A Claude session cannot run the scripts then, so do this in a plain terminal:
+
+1. Run `<pdlc>/bin/wf-init --install-guard`.
+2. A file marked `has the guard entry` needs no change: the missing files are back. In each file that it says to fix, replace the guard entry with the one it printed. Do not add a second entry. If the message was about the Python, first read [Keep Python at the same place](#keep-python-at-the-same-place): the printed entry calls this computer's own Python, and in a shared file it blocks every Bash call on a computer that lacks it.
+3. It does not check the file of a kit that no profile on this computer uses yet. With no profile at all, it checks no kit, and says to add the entry to each kit you will use. Look in the file of each kit that you start Claude Code under: if its guard entry is the same as the printed one, leave it. If not, replace it.
+4. Run `<pdlc>/bin/wf-check`. On a computer with no profile yet it still fails, and says that there is no registry.
+
+### Keep Python at the same place
+
+The entry names one Python, so that Python must be at the same place on each computer, or at the same place under each home folder. If it is not, run `wf-init --install-guard --python <path>` with a path that all of them have, and use that entry. On a computer where that Python is missing, the entry blocks every Bash call.
+
+If no path fits them all, such as on a Mac and a Linux computer, make a link at the same place under each home folder: `mkdir -p ~/pdlc-python && ln -s <that computer's Python 3.11 or later> ~/pdlc-python/python3`. Then run `wf-init --install-guard --python ~/pdlc-python/python3`. The entry keeps the path of the link.
+
+### The path of the plugin
+
+`claude plugin marketplace add` writes this computer's path of the clone, for `pdlc-local`, into `settings.json`. In a shared file, the other computers see that path too:
+
+- If the path does not exist there, it can stay. The plugin still loads from the clone that you added on that computer.
+- If the path does exist there and holds another clone, the next session switches to that one. Keep one clone per computer, or keep the clones at the same path.
+
+Both were seen with Claude Code 2.1.358.
+
 ## Removing or moving a project
 
 Unregister a profile folder before you delete or move it:
@@ -297,7 +341,7 @@ If the product repo moves, its sessions stop finding the profile, and the coordi
 
 To go on with a project on another machine, run `wf-pull` there. It copies the repo with its worktrees and notes, the profile, and the coordinator's conversation. Copying only the repo is not enough, and copying the whole `~/.config/pdlc` folder is a trap: its `profiles.toml` names projects the new machine does not have, and then the guard blocks every command.
 
-The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt.
+The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt. A startup file there, such as `~/.zshenv`, must print nothing when no terminal is open. Both machines need `claude-kit` with that kit. Its folder can differ. A command over `ssh` gets a short `PATH`, so `wf-pull` also looks for `claude-kit` in `~/bin`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 
 Run this on the new machine, in a terminal, with the name `ssh` knows the old machine by:
 
@@ -309,26 +353,31 @@ It has the coordinator there write everything down, shows you the open sessions,
 
 To do the steps yourself, leave out `--start`:
 
-1. Run `wf-pull <project> --from <old machine>`. While the project is open there, it copies nothing and prints a message.
+1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. If you run it on the old machine by mistake, it says so and changes nothing. While the project is open there, it copies nothing and prints a message. A session in any of the project's worktrees counts, also in one outside the home folder.
 2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
 3. Run the same command again. It copies the project, compares every file and prints the `wf-start` command to go on with.
 
 Go on with the project on the new machine only. The old copy stays until you delete it.
 
-- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again.
+- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
+- **If it stops, or you stop it.** Until the project's folders are in place, everything on the new machine stays as it was, or is put back. That holds for Ctrl+C and a closed window too. After that, `wf-pull` says what is in place, which old folders it kept and what is missing. Nothing protects the project until it is registered, so start no session in it. In both cases, run the same command again. It also stops when something on the old machine changes while it copies. It names what changed, and the next run brings the new version.
+- **Another project on the new machine.** `wf-pull` stops when the profile's folder there belongs to another project, or when a folder of the project already has another profile. It names both, and gives the `wf-init --remove` command for an entry you do not need.
+- **A link in the profile.** If a folder in the profile on the new machine is a link, `wf-pull` does not write through it. Put a folder in its place. It also stops when there is a file where the profile's folder goes: rename that file.
+- **A git remote.** Its address stays as it is. Only a remote that is a folder in the old home folder gets the new home folder.
+- **A link that git holds.** `wf-pull` leaves it as it is. It names each one that points into the old home folder, so that you can correct it in git.
 - **A scheduled job.** It keeps running on the old machine. `wf-pull` names the ones it finds. Do not start one on both.
-- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them, a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
+- **What is not copied.** Folders the project's tools make again, such as `.venv` and `node_modules`, unless git holds them. No git data is left out, in a `.git` folder or in a bare repo, apart from the files of git's file monitor. Another repo inside the project, such as a saved run, is copied whole, those folders included. Only a repo inside a folder that is left out, such as `.venv`, is not copied, and `wf-pull` names it. Also not copied: a Read deny rule ([step 4](#4-add-the-read-deny-rule-by-hand)), and anything the project keeps outside its folders.
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 
-To see what it would do, add `--dry-run`.
+To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied.
 
 ## Upgrades
 
 Every config loads the plugin from `<pdlc>`, so upgrading means updating that folder. Do it between tasks, with nothing in flight.
 
 1. Pull the new version: `git -C <pdlc> pull`.
-2. Run the link command from [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) again, in case the new version has a new script. Then run `wf-check`. If it says an installed guard copy differs from the plugin, run `wf-init --install-guard` and check again. The guard entries already point at the installed copy, so they stay as they are. If your settings files do not have the rule that asks before a merge, [add it](#have-claude-code-ask-before-a-merge).
+2. Run the link command from [step 1](#1-install-the-plugin-in-every-config-a-role-starts-under) again, in case the new version has a new script. Then run `wf-check`. If it says an installed guard copy differs from the plugin, run `wf-init --install-guard` and check again. The guard entries already point at the installed copy, so they stay as they are. An entry from an older version, with the full path of your home folder in it, keeps working too. Change it only if you share the file with a computer where that path differs: `wf-init --install-guard` prints the entry to use. If your settings files do not have the rule that asks before a merge, [add it](#have-claude-code-ask-before-a-merge).
 3. Run `wf-init --profile` again for each project, with the same profile folder and roots as before. Both are listed in `~/.config/pdlc/profiles.toml`. Give every root, since a root you leave out is dropped. It adds what a newer version needs, such as a line that keeps the state folder out of git, and never overwrites a profile or state file.
 4. Compare each profile's `workflow.toml` with `templates/workflow.toml` for keys the new version added. `wf-check` fails, naming the key, on a key the new version no longer knows. If the project has no verify skill that runs the app, write one: [Set up each project](#3-set-up-each-project) says what it must do.
 5. Restart the running sessions so they pick up the new agent text. The coordinator and the expert can keep their conversation: quit Claude with `/exit`, then run `wf-start <prefix> --resume --here` in the same shell, or `wf-start <prefix> --expert --resume --here`. If you started it with a `--kit`, give it again. Without it, `wf-start` looks under the project's own kit, and finds no conversation or an older one. `wf-start` knows only conversations started, resumed, cleared or compacted since the version that added `--resume`. For an older one, it prints the command to pick it from Claude Code's own list. The advisor and the builders start fresh. A session started with a command after `rex new ... --` has no shell to go back to, so end it with `rex kill <label>` and start it again as in [Start each role](#6-start-each-role). The hook scripts and `bin/` scripts run from `<pdlc>` on every call, so those change at once, even in a session that has not restarted. A change to `hooks/hooks.json` itself (a new hook or matcher) takes effect only at the next session start or `/reload-plugins`.

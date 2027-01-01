@@ -50,6 +50,10 @@ It opens the coordinator in Rex, takes you there, and types the first message fo
 
 If you opened the coordinator that way and it's still open from yesterday, the same command takes you to it. Type `Run your restart procedure.` to have it check where things stand.
 
+If the new session asks you something first, such as whether to load a file, answer it there. `wf-start` goes on by itself after your answer. If that takes you more than 2 minutes, it types nothing and shows you the command to run there.
+
+It can't spot every kind of question. If you see its command typed in as the answer, get the shell back to its prompt, then run `wf-start coderay --here` there.
+
 Inside Rex, you can add one of these to open it somewhere else:
 
 | Add | Where it opens |
@@ -78,6 +82,8 @@ Don't add `--resume` when it's due for a restart. A resumed conversation is as f
 With `--resume`, `wf-start` first says which conversation it takes. If it finds none, it starts nothing and shows you what to run instead. If the conversation is still open in another tab or window, it says so. Quit it there with `/exit`, then try again. If `wf-start` says it runs in the background, `/exit` isn't enough. Stop it with the command it prints. The conversation is kept.
 
 If you started the coordinator with `--kit`, add the same one again, such as `wf-start coderay --resume --here --kit addy`. Otherwise `wf-start` looks under the project's own kit, and finds no conversation or an older one.
+
+**Started it with the wrong kit?** When the right kit has no conversation, `wf-start` looks in your other kits. If it finds one there, it shows two commands. One goes on with it in the kit it's in. The other copies it to the right kit and goes on there. Quit the conversation with `/exit` first. The copy goes to the Claude account of the right kit, so check that this project's text may go there.
 
 If Claude Code answers "No conversation found with session ID", nothing had been said in that conversation yet, for example because you typed `/clear` and then `/exit`. Start fresh, without `--resume`.
 
@@ -110,7 +116,7 @@ The new computer needs pdlc, and it must be able to reach the old one over the n
 
 From then on, use the project on the new computer only. The old copy stays where it was, and two coordinators on one project get in each other's way.
 
-If `wf-pull` stops, it says why and what to do. If the project was already on the new computer, it keeps that copy next to the new one, with `.before-pull` at the end of its name. To see what it would do without copying anything, add `--dry-run`.
+If `wf-pull` stops, it says why and what to do. You can stop it yourself with Ctrl+C. Then run the same command again to go on. If the project was already on the new computer, it keeps that copy next to the new one, with `.before-pull` at the end of its name. If a private folder may be in that copy, it tells you how to protect it. To see what it would copy, add `--dry-run`. Nothing is copied then. The real run checks more, so it can still stop.
 
 ## Get a task done
 

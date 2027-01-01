@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_wf_pull import REPO, WfPullTest as Moving  # noqa: E402
 
 FAKE_REX = f"""#!{sys.executable}
-import json, os, re, sys
+import json, os, re, subprocess, sys
 from pathlib import Path
 args, state = sys.argv[1:], Path(os.environ["FAKE_STATE"])
 there = os.environ.get("REX_SERVER") == "ssh://other-mac"
@@ -39,12 +39,16 @@ elif args[0] == "capture":
 elif args[0] == "send" and there:
     text = args[-1]
     done = re.search(r"create the file (\\S+\\.done)", text)
+    if done and (state / "prepares.sh").exists():  # what the coordinator there does before it says that it is ready
+        subprocess.run(["sh", "-e", str(state / "prepares.sh")], check=True, env={{**os.environ, "HOME": os.environ["OTHER_HOME"]}})
     if done and (state / "answer").exists():
         Path(done[1]).parent.mkdir(parents=True, exist_ok=True)
         Path(done[1]).write_text((state / "answer").read_text())
     if text == "/exit" and name not in os.environ.get("FAKE_STAYS_OPEN", "").split():
         running.write_text(json.dumps([s for s in json.loads(running.read_text()) if s["name"] != name]))
 elif args[0] == "new":
+    if os.environ.get("FAKE_NEW_FAILS"):
+        sys.exit("rex: no room for a new session")
     print(json.dumps({{"session_id": "new", "initial_windows": [{{"block_ids": ["b"]}}]}}))
 elif args[:2] == ["client", "ls"]:
     print('{{"clients": []}}')
@@ -56,6 +60,7 @@ from pathlib import Path
 where = "there" if os.environ.get("ON_OTHER") else "here"
 args = sys.argv[1:]
 assert args[0] == "-C" and Path(args[1]).is_dir(), args
+assert not [name for name in os.environ if name.startswith("GIT_") and name != "GIT_CONFIG_NOSYSTEM"], "wf-pull's own git settings"
 with Path(os.environ["FAKE_STATE"], "bd.log").open("a") as log:
     log.write(" ".join([where, *args[2:]]) + "\\n")
 if args[2] == "list":
@@ -79,7 +84,7 @@ class StartTest(Moving):
             (tools / name).chmod(0o755)
         self.state = self.tmp / "state"
         self.state.mkdir()
-        self.env |= {"FAKE_STATE": str(self.state), "WF_PULL_POLL_SECONDS": "0.05"}
+        self.env |= {"FAKE_STATE": str(self.state), "WF_PULL_POLL_SECONDS": "0.05", "PDLC_PROMPT_SECONDS": "0.1"}
         (self.state / "answer").write_text("ready\n")
         self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
         for home in (self.here, self.there):
@@ -110,6 +115,10 @@ class StartTest(Moving):
         finally:
             os.close(owner)
             os.close(terminal)
+
+    def prepares(self, script):
+        """What the coordinator there does before it says that it is ready."""
+        self.write(self.state / "prepares.sh", script)
 
     def typed(self, where="there"):
         log = self.state / "rex.log"
@@ -272,6 +281,66 @@ class StartTest(Moving):
         self.assertEqual(result.returncode, 1)
         self.assertIn("wf-check found a problem", result.stdout)
         self.assertEqual(self.typed("here"), [])
+
+    # What the move itself does now, with --start
+
+    def test_never_closes_the_sessions_of_this_computer(self):
+        self.env["OTHER_HOME"] = str(self.here)
+        self.write(self.here / ".config/pdlc/profiles.toml", (self.there / ".config/pdlc/profiles.toml").read_text())
+        self.assert_stopped(self.start(), "other-mac is this machine")
+        self.assertEqual(self.typed(), [])
+
+    def test_finds_a_session_in_a_worktree_outside_the_home_folder(self):
+        scratch = self.tmp / "scratch"
+        self.git(self.repo, "worktree", "add", "-q", "--detach", str(scratch))
+        self.write(self.there / ".claude-addy/running.json", json.dumps([{"name": "evals-build", "cwd": str(scratch), "pid": 7}]))
+        self.assert_stopped(self.start(), f"evals-build, in {scratch}")
+        self.assertEqual(self.typed(), [])
+
+    def test_looks_up_the_project_again_after_the_coordinator_changed_its_worktrees(self):
+        gone, added, outside = self.there / "code/acme-old", self.there / "code/acme-added", self.tmp / "scratch"
+        for tree in (gone, outside):
+            self.git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
+        self.register(self.there, (self.profile, self.repo, self.there / "code/acme-gone"))
+        self.git(self.repo, "init", "-q", ".venv/src/tool")
+        self.prepares(f"git -C {self.repo} worktree remove {gone}\ngit -C {self.repo} worktree add -q -b added {added}\n"
+                      f"echo later > {added}/new.txt\necho changed > {outside}/app.py\n")
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual((self.here / "code/acme-added/new.txt").read_text(), "later\n")
+        self.assertFalse((self.here / "code/acme-old").exists())
+        self.assertNotIn("acme-old", result.stdout)
+        for named in (f"the worktree {outside}", f"Passed over {self.there}/code/acme-gone", f"{self.repo}/.venv/src/tool"):
+            self.assertEqual(result.stdout.count(named), 1, result.stdout)
+
+    def assert_in_place(self, result, *shown):
+        """The project is here, and it says how to start it. A second move would only move it again."""
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for text in ("acme is in place on this machine", "Start it with:\n  wf-start acme --resume\n", *shown):
+            self.assertIn(text, result.stderr)
+        self.assertNotIn("un wf-pull again", result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn(str(self.new_profile), (self.here / ".config/pdlc/profiles.toml").read_text())
+        self.assertEqual(self.typed("here"), [])
+
+    def test_says_that_the_project_is_in_place_when_wf_start_fails(self):
+        self.open_there()
+        self.assert_in_place(self.start(FAKE_NEW_FAILS="1"), "no room for a new session", "wf-start did not start it")
+
+    def test_starts_nothing_after_a_signal(self):
+        """It comes while wf-pull says that the project is here, after its last step."""
+        self.open_there()
+        self.write(self.tmp / "hook/sitecustomize.py", """\
+import os, signal, sys
+if sys.orig_argv[1].endswith("wf-pull"):
+    write = sys.stdout.write
+    def call(text):
+        if "every file matches" in text:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return write(text)
+    sys.stdout.write = call
+""")
+        self.assert_in_place(self.start(PYTHONPATH=str(self.tmp / "hook")), "wf-pull was stopped before it started it")
 
 
 # The moves themselves are tested in test_wf_pull.

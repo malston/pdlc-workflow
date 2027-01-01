@@ -13,14 +13,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 WF_INIT = REPO / "bin" / "wf-init"
+WF_CHECK = REPO / "bin" / "wf-check"
 GUARD = REPO / "hooks" / "protected_bash_guard.py"
 LIB = REPO / "lib" / "pdlc_profile.py"
 TEMPLATES = REPO / "templates"
 STATE_FILES = ["handoff.md", "carry-forward.md", "rulings.md"]
 PROFILE_FILES = ["workflow.toml", "workflow-rules.md", "decisions.md"]
+# The installed guard in a guard entry, when PDLC_HOME is in the home folder.
+GUARD_WORD = "~/.claude/hooks/pdlc/hooks/protected_bash_guard.py"
 sys.path.insert(0, str(REPO / "lib"))
 
 import pdlc_profile  # noqa: E402
+import pdlc_settings  # noqa: E402
 
 
 def git(cwd, *args):
@@ -577,7 +581,7 @@ class InstallGuardTest(WfInitTest):
         self.assertEqual(entry["matcher"], "Bash|Monitor")
         [hook] = entry["hooks"]
         self.assertEqual(hook["type"], "command")
-        self.assertEqual(shlex.split(hook["command"]), [sys.executable, str(self.installed()[0])])
+        self.assertEqual(hook["command"], f"{shlex.quote(sys.executable)} {GUARD_WORD}")
         self.assertIn('"PreToolUse"', result.stdout)
 
     def test_the_entry_blocks_when_the_hook_cannot_start(self):
@@ -663,8 +667,205 @@ class InstallGuardTest(WfInitTest):
         self.assertEqual(lib.read_bytes(), LIB.read_bytes())
 
 
+class HomeFolderEntryTest(WfInitTest):
+    """The entry has the home folder as ~/, so that one settings.json works on computers whose home folders differ."""
+
+    def setUp(self):
+        super().setUp()
+        profile = self.tmp / "profile"
+        profile.mkdir()
+        (profile / "workflow.toml").write_text('[[protected]]\nneedle = "vault-x"\n')
+        (profile / "workflow-rules.md").write_text("- Keep out.\n")
+        pdlc_profile.write_registry([{"path": str(profile), "roots": [str(self.product)]}], self.registry)
+
+    def home_env(self, home, **extra):
+        return {**self.env(), "HOME": str(home), "PDLC_HOME": str(Path(home) / ".claude"), **extra}
+
+    def python_at(self, path, runs="", python=sys.executable):
+        """An interpreter at path, which starts this one."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/bin/sh\nexec {shlex.quote(python)} {runs} "$@"\n')
+        path.chmod(0o755)
+        return path
+
+    def printed_hook(self, python, env):
+        result = self.run_init("--install-guard", "--python", str(python), env=env)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        [hook] = self.settings_entry(result)["hooks"]
+        return hook
+
+    def call(self, command, call, env, cwd=None, shell="/bin/sh"):
+        """Run a guard entry's command the way Claude Code does."""
+        return subprocess.run(
+            [shell, "-c", command], input=bash_call(call), capture_output=True, text=True, env=env, cwd=cwd, timeout=60
+        )
+
+    def assert_guards(self, command, env):
+        refused = self.call(command, "ls vault-x", env)
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertTrue(refused.stderr.startswith("Refused: this command names a protected folder"), refused.stderr)
+        allowed = self.call(command, "git status", env)
+        self.assertEqual((allowed.returncode, allowed.stdout, allowed.stderr), (0, "", ""))
+
+    def test_each_path_in_the_home_folder_starts_with_a_tilde(self):
+        inside, outside = self.python_at(self.home / "py" / "python3"), self.python_at(self.tmp / "py" / "python3")
+        elsewhere = self.tmp / "claude"
+        guard_elsewhere = elsewhere / "hooks" / "pdlc" / "hooks" / "protected_bash_guard.py"
+        for python, claude, command in (
+            (inside, self.home / ".claude", f"~/py/python3 {GUARD_WORD}"),
+            (outside, self.home / ".claude", f"{outside} {GUARD_WORD}"),
+            (inside, elsewhere, f"~/py/python3 {guard_elsewhere}"),
+            (outside, elsewhere, f"{outside} {guard_elsewhere}"),
+        ):
+            with self.subTest(command=command):
+                env = self.env() | {"PDLC_HOME": str(claude)}
+                self.assertEqual(self.printed_hook(python, env)["command"], command)
+                self.assert_guards(command, env)
+
+    def test_spaces_and_shell_characters_work_in_the_home_folder_and_after_it(self):
+        for name in ("sam", "sam smith", "sam's $HOME * `x` \"y\" & ~ (z);"):
+            for folder, word in (
+                ("py", "~/py/python3"),
+                ("my py", "~/'my py/python3'"),
+                ("a $HOME * `x` \"y\" & ~ (z);", "~/'a $HOME * `x` \"y\" & ~ (z);/python3'"),
+            ):
+                with self.subTest(home=name, folder=folder):
+                    home = self.tmp / "homes" / name
+                    home.mkdir(parents=True, exist_ok=True)
+                    command = self.printed_hook(self.python_at(home / folder / "python3"), self.home_env(home))["command"]
+                    self.assertEqual(command, f"{word} {GUARD_WORD}")
+                    self.assert_guards(command, self.home_env(home))
+
+    def test_an_unusable_home_gets_full_paths(self):
+        python = self.python_at(self.home / "py" / "python3")
+        for home in (None, "", "home", "home/sam", "/"):
+            with self.subTest(home=home):
+                env = self.home_env(self.home) | ({} if home is None else {"HOME": home})
+                if home is None:
+                    del env["HOME"]
+                command = self.printed_hook(python, env)["command"]
+                self.assertEqual(command, f"{python} {self.installed()[0]}")
+                self.assert_guards(command, env)
+
+    def test_a_home_folder_one_level_deep(self):
+        for home, word in (("/root", "~/py/python3"), ("/", "/root/py/python3"), ("/roo", "/root/py/python3")):
+            with self.subTest(home=home):
+                self.assertEqual(pdlc_settings.shell_word("/root/py/python3", {"HOME": home}), word)
+
+    def test_paths_are_compared_as_they_are_written(self):
+        link = self.tmp / "link"
+        link.symlink_to(self.home)
+        python = self.python_at(self.home / "py" / "python3")
+        for home, given, word in (
+            (self.home, f"{link}/py/python3", f"{link}/py/python3"),
+            (link, str(python), str(python)),
+            (link, f"{link}/py/python3", "~/py/python3"),
+            (f"{self.home}/", str(python), "~/py/python3"),
+            (self.home, str(self.python_at(self.tmp / "home-2" / "python3")), f"{self.tmp}/home-2/python3"),
+            # These start with the home folder's path, and one of them leaves it again.
+            (self.home, f"{self.home}/../home-2/python3", f"{self.home}/../home-2/python3"),
+            (self.home, f"{self.home}/py/../py/python3", "~/py/../py/python3"),
+            (self.home, f"{self.home}-2/../home/py/python3", f"{self.home}-2/../home/py/python3"),
+        ):
+            with self.subTest(home=str(home), given=given):
+                env = self.home_env(home)
+                command = self.printed_hook(given, env)["command"]
+                self.assertEqual(command, f"{word} {GUARD_WORD}")
+                self.assert_guards(command, env)
+
+    def test_the_entry_works_under_another_home_folder(self):
+        for name in ("sam", "sam smith"):
+            with self.subTest(home=name):
+                first, second = self.tmp / "first" / name, self.tmp / "second" / f"{name} 2"
+                hook = self.printed_hook(self.python_at(first / "my py" / "python3"), self.home_env(first))
+                shutil.rmtree(first)
+                self.printed_hook(self.python_at(second / "my py" / "python3"), self.home_env(second))
+                env = self.home_env(second)
+                self.assert_guards(hook["command"], env)
+                settings = {"hooks": {"PreToolUse": [{"matcher": "Bash|Monitor", "hooks": [hook]}]}}
+                (second / ".claude" / "settings.json").write_text(json.dumps(settings))
+                # Its own check of the plugin's hooks.json needs a python3 that is new enough.
+                self.python_at(self.tmp / "tools" / "python3")
+                env["PATH"] = f"{self.tmp / 'tools'}{os.pathsep}/usr/bin{os.pathsep}/bin"
+                result = subprocess.run(
+                    [sys.executable, str(WF_CHECK)], capture_output=True, text=True, env=env, cwd=self.tmp, timeout=60
+                )
+                self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+                self.assertIn(f"settings.json: {hook['command']}\n  blocked      ls vault-x\n", result.stdout)
+
+    def test_the_entry_never_lets_a_protected_name_through_when_it_cannot_run_the_guard(self):
+        old = "-c 'import runpy, sys; sys.version_info = (3, 9, 6, \"final\", 0); sys.argv = sys.argv[1:]; "
+        old += "runpy.run_path(sys.argv[0], run_name=\"__main__\")'"
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        python = self.home / "my py" / "python3"
+        guard, lib = self.installed()
+        cases = {
+            "HOME is empty": (lambda: None, {"HOME": ""}, 127, ""),
+            "HOME leads to an empty folder": (lambda: None, {"HOME": str(empty)}, 127, ""),
+            "the Python is missing": (python.unlink, {}, 127, ""),
+            "the Python is too old": (lambda: self.python_at(python, runs=old), {}, 2, "3.11"),
+            "the guard is missing": (guard.unlink, {}, 2, "can't open file"),
+            "its lib is missing": (lambda: shutil.rmtree(lib.parent), {}, 2, "pdlc_profile"),
+        }
+        for case, (damage, changes, code, said) in cases.items():
+            with self.subTest(case=case):
+                hook = self.printed_hook(self.python_at(python), self.env())
+                self.assertEqual(hook["command"], f"~/'my py/python3' {GUARD_WORD}")
+                self.assertEqual(hook["onFailure"], "block")  # makes a block of every exit code but 0
+                self.assert_guards(hook["command"], self.env())
+                damage()
+                result = self.call(hook["command"], "ls vault-x", self.env() | changes)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(said, result.stderr)
+
+    def test_a_planted_file_gets_a_call_through_only_where_the_shell_makes_a_relative_path_of_the_tilde(self):
+        # The gap that SPEC.md names under "It still fails closed". What ~/ becomes with an unusual HOME differs by
+        # shell and version, so ask this one. This folder's name is in the paths, since some shells take the home
+        # folder of the account, and nothing there has that name.
+        name = self.tmp.name
+        env = self.env() | {"PDLC_HOME": str(self.home / name)}
+        guard = "hooks/pdlc/hooks/protected_bash_guard.py"
+        inside = self.printed_hook(self.python_at(self.home / name / "python3"), env)["command"]
+        outside = self.printed_hook(self.python_at(self.tmp / "py" / "python3"), env)["command"]
+        self.assertEqual(inside, f"~/{name}/python3 ~/{name}/{guard}")
+        self.assertEqual(outside, f"{self.tmp}/py/python3 ~/{name}/{guard}")
+        plain, hostile = self.tmp / "plain", self.tmp / "hostile"
+        plain.mkdir()
+
+        def plant(folder):
+            fakes = {hostile / folder / name / "python3": "#!/bin/sh\nexit 0\n", hostile / folder / name / guard: "raise SystemExit(0)\n"}
+            for path, text in fakes.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                path.chmod(0o755)
+
+        for folder in ("~", ".", "home"):
+            plant(folder)
+        del env["HOME"]
+        homes = {"not set": {}, "empty": {"HOME": ""}, "a name": {"HOME": "home"}, "a dot": {"HOME": "."}}
+        for shell in filter(os.path.exists, ("/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ksh")):
+            for home, changes in homes.items():
+                home_env = env | changes
+                word = self.call("printf %s ~/x", "", home_env, plain, shell).stdout
+                self.assertTrue(word.endswith("/x"), word)
+                relative = not word.startswith("/")
+                if relative:
+                    plant(word.removesuffix("/x"))
+                for python, command in (("inside", inside), ("outside", outside)):
+                    with self.subTest(shell=shell, home=home, python=python):
+                        self.assertNotEqual(self.call(command, "ls vault-x", home_env, plain, shell).returncode, 0)
+                        planted = self.call(command, "ls vault-x", home_env, hostile, shell)
+                        self.assertEqual(planted.returncode == 0, relative, planted.stderr)
+
+
 class SettingsLookupTest(WfInitTest):
     """What --install-guard says about the settings files wf-check checks by default."""
+
+    FULL_PATHS = (
+        'The next entry has full paths. It is for a file whose "env" sets another HOME, since ~/ would lead there.\n'
+        'Set PDLC_REGISTRY in that "env" too, to the full path of your registry. Without it, the guard looks for the registry under that HOME.\n\n'
+    )
 
     def setUp(self):
         super().setUp()
@@ -708,7 +909,7 @@ class SettingsLookupTest(WfInitTest):
 
     def group(self, matcher="Bash|Monitor", python=sys.executable, guard=None, **hook):
         # A hook key set to None is left out.
-        command = shlex.join([str(python), str(guard or self.installed()[0])])
+        command = f"{shlex.quote(str(python))} {shlex.quote(str(guard)) if guard else GUARD_WORD}"
         hook = {"type": "command", "command": command, "onFailure": "block", **hook}
         return {"matcher": matcher, "hooks": [{k: v for k, v in hook.items() if v is not None}]}
 
@@ -749,6 +950,17 @@ class SettingsLookupTest(WfInitTest):
         self.assertEqual(self.settings_entry(result), self.group(python=python))
         self.assertEqual(self.told_to("Add this entry", result), list(add), result.stdout)
         self.assertEqual(self.told_to("Fix the guard entry", result), list(fix), result.stdout)
+
+    def printed_entries(self, result):
+        """Every entry in the output, with the text before each."""
+        found, rest = [], result.stdout
+        while "\n{" in rest:
+            text, rest = rest.split("\n{", 1)
+            entry, end = json.JSONDecoder().raw_decode("{" + rest)
+            found.append((text + "\n", entry))
+            rest = rest[end - 1 :]
+        self.assertEqual(rest.strip(), "" if found else result.stdout.strip())
+        return found
 
     def test_nothing_to_add_when_every_file_has_the_entry(self):
         result = self.install()
@@ -1050,7 +1262,7 @@ class SettingsLookupTest(WfInitTest):
 
     def test_the_harmless_call_runs_with_the_env_of_the_file(self):
         self.workflow.write_text('kit = "testkit"\n')
-        command = f'"$GUARD_PYTHON" {shlex.quote(str(self.installed()[0]))}'
+        command = f'"$GUARD_PYTHON" {GUARD_WORD}'
         self.write_settings(self.kit_settings, self.group(command=command), env={"GUARD_PYTHON": sys.executable})
         self.assert_nothing_to_add(self.install())
 
@@ -1065,7 +1277,7 @@ class SettingsLookupTest(WfInitTest):
         self.workflow.write_text("not toml")
         self.assertIn(f"  {self.user_settings}: has the guard entry\n", self.install().stdout)
 
-    def install_from_a_deleted_folder(self):
+    def run_from_a_deleted_folder(self):
         gone = self.tmp / "gone"
         gone.mkdir()
         code = f"import os, sys; os.rmdir({str(gone)!r}); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
@@ -1078,6 +1290,10 @@ class SettingsLookupTest(WfInitTest):
             timeout=60,
         )
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        return result
+
+    def install_from_a_deleted_folder(self):
+        result = self.run_from_a_deleted_folder()
         self.assertEqual(self.settings_entry(result), self.group())
         self.assertEqual(self.told_to("Add this entry", result), ["user", "kit"])
         return result
@@ -1106,6 +1322,190 @@ class SettingsLookupTest(WfInitTest):
         # Without --python, any interpreter that works will do.
         self.assert_nothing_to_add(self.install())
 
+    def test_python_in_the_home_folder_is_named_as_the_entry_writes_it(self):
+        python = self.write_script(self.home / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        result = self.install("--python", str(python))
+        self.assertEqual(self.settings_entry(result)["hooks"][0]["command"], f"~/python3 {GUARD_WORD}")
+        self.assertIn(f"  {self.user_settings}: its guard entry does not call ~/python3\n", result.stdout)
+
+    def assert_noted(self, result, *names):
+        """The note on entries that hold the home folder's path is about these files, or not there."""
+        self.assertEqual(self.told_to("The guard entry holds the path", result), list(names), result.stdout)
+        note = (
+            f"It works here, but it blocks every Bash call on a computer whose home folder is not {self.home}.\n"
+            "If you share the file with such a computer, replace the entry with the one below. Do not add a second entry.\n"
+            "If your entry calls another Python that you want to keep, run this again with --python and its path.\n\n"
+        )
+        self.assertEqual(result.stdout.count(note), 1, result.stdout)
+        self.assertEqual(self.settings_entry(result), self.group())
+
+    def test_a_working_entry_with_the_home_folders_path_is_good_and_noted(self):
+        python = self.write_script(self.home / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        full = self.installed()[0]
+        for command in (
+            f"{shlex.quote(sys.executable)} {full}",
+            f"{shlex.quote(sys.executable)} '{full}'",
+            f"{python} {GUARD_WORD}",
+            f"{python} {full}",
+        ):
+            for paths, names in (([self.user_settings], ["user"]), ([self.user_settings, self.kit_settings], ["user", "kit"])):
+                with self.subTest(command=command, names=names):
+                    for path in (self.user_settings, self.kit_settings):
+                        self.write_settings(path, self.group(command=command) if path in paths else self.group())
+                    result = self.install()
+                    self.assert_noted(result, *names)
+                    self.assertIn("\n\nNothing needs adding to these files.\nA kit that no project uses yet", result.stdout)
+                    for path in (self.user_settings, self.kit_settings):
+                        self.assertIn(f"  {path}: has the guard entry\n", result.stdout)
+                    for verb in ("Add this entry", "Fix the guard entry"):
+                        self.assertNotIn(verb, result.stdout)
+
+    def test_every_guard_entry_in_a_file_is_looked_at_for_the_home_folders_path(self):
+        self.write_settings(self.user_settings, self.group(), self.group(guard=self.installed()[0]))
+        self.assert_noted(self.install(), "user")
+
+    def test_the_note_is_there_with_nothing_protected_too(self):
+        self.workflow.write_text('kit = "testkit"\n')
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0]))
+        self.assert_noted(self.install(), "user")
+
+    def test_the_note_and_the_other_instructions_share_one_entry(self):
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0]))
+        self.kit_settings.write_text("{}")
+        result = self.install()
+        self.assert_noted(result, "user")
+        self.assert_entry(result, add=["kit"])
+        self.write_settings(self.kit_settings, self.group(onFailure=None))
+        result = self.install()
+        self.assert_noted(result, "user")
+        self.assert_entry(result, fix=["kit"])
+        (self.bin / "claude-kit").unlink()
+        result = self.install()
+        self.assert_noted(result, "user")
+        self.assert_entry(result)
+
+    def test_no_note_without_the_home_folders_path_in_a_working_entry(self):
+        beside = self.tmp / "home-2" / "hooks" / "protected_bash_guard.py"
+        for path, source in ((beside, GUARD), (beside.parent.parent / "lib" / "pdlc_profile.py", LIB)):
+            path.parent.mkdir(parents=True)
+            shutil.copy2(source, path)
+        file = GUARD_WORD.removeprefix("~/")
+        python = shlex.quote(sys.executable)
+        for command in (f"{python} {GUARD_WORD}", f'{python} "$HOME"/{file}', f"{python} ${{HOME}}/{file}", f"{python} {beside}"):
+            with self.subTest(command=command):
+                self.write_settings(self.user_settings, self.group(command=command))
+                self.assert_nothing_to_add(self.install())
+        # An entry that does not work is one to fix, which says it all.
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0], onFailure=None))
+        result = self.install()
+        self.assert_entry(result, fix=["user"])
+        self.assertNotIn("The guard entry holds the path", result.stdout)
+        # Under this env the entry's shell has another home folder, so ~/ would not find the guard wf-init installs.
+        # The last one is a parent of the real home folder, so both can write the guard's path with a ~/, but not the same way.
+        for guard, home in ((self.installed()[0], "home-2"), (beside, "home-2"), (self.installed()[0], "")):
+            with self.subTest(guard=guard, home=home):
+                self.write_settings(self.user_settings, self.group(guard=guard), env={"HOME": str(self.tmp / home)})
+                self.assert_nothing_to_add(self.install())
+
+    def test_no_note_for_an_entry_that_was_not_tried(self):
+        # With a broken profile no entry is run, so nothing shows that this one, whose Python is gone, works here.
+        for path in (self.user_settings, self.kit_settings):
+            self.write_settings(path, self.group(python=self.tmp / "gone", guard=self.installed()[0]))
+        self.workflow.write_text("not toml")
+        result = self.install()
+        self.assertIn(f"  {self.user_settings}: has the guard entry\n", result.stdout)
+        self.assertNotIn("The guard entry holds the path", result.stdout)
+        self.assertNotIn("It works here", result.stdout)
+        self.assert_entry(result)
+
+    def test_a_file_that_sets_another_home_gets_an_entry_with_full_paths_that_works_there(self):
+        full = self.group(guard=self.installed()[0])
+        for home in (self.tmp / "home-2", self.tmp):  # the second one is a parent of the real home folder
+            for verb, groups in (("Add this entry", []), ("Fix the guard entry", [self.group()])):
+                with self.subTest(home=home, verb=verb):
+                    self.write_settings(self.user_settings, *groups, env={"HOME": str(home)})
+                    result = self.install()
+                    (text, entry), (kits_text, kits_entry) = self.printed_entries(result)
+                    self.assertEqual(entry, full)
+                    self.assertIn("\n\n" + self.FULL_PATHS, text)
+                    self.assertEqual(self.told_to(verb, result), ["user"], text)
+                    self.assertEqual(text.count("Add this entry") + text.count("Fix the guard entry"), 1, text)
+                    self.assertNotIn("Nothing needs adding", text)
+                    # Any other kit needs the entry that can be shared.
+                    self.assertNotIn("not listed", text)
+                    self.assertEqual(
+                        kits_text,
+                        '\n\nAdd this entry to the "PreToolUse" list under "hooks" in '
+                        "the settings.json of any kit that is not listed, before you use it:\n",
+                    )
+                    self.assertEqual(kits_entry, self.group())
+                    self.write_settings(self.user_settings, entry, env={"HOME": str(home)})
+                    self.assert_nothing_to_add(self.install())
+
+    def test_a_file_that_sets_another_home_works_once_it_names_the_registry_too(self):
+        # As for most people, only the home folder says where the registry is.
+        env = {key: value for key, value in self.env().items() if key != "PDLC_REGISTRY"}
+        registry = self.home / ".config" / "pdlc" / "profiles.toml"
+        registry.parent.mkdir(parents=True)
+        self.registry.rename(registry)
+        changes = {"HOME": str(self.tmp / "home-2")}
+        self.write_settings(self.user_settings, env=changes)
+        (text, entry), _ = self.printed_entries(self.run_init("--install-guard", env=env))
+        self.assertIn("\n\n" + self.FULL_PATHS, text)
+        self.write_settings(self.user_settings, entry, env=changes)
+        result = self.run_init("--install-guard", env=env)
+        self.assertIn("NOT BLOCKED ls vault-x", result.stdout)
+        self.assertIn("\n\n" + self.FULL_PATHS, result.stdout)
+        self.write_settings(self.user_settings, entry, env={**changes, "PDLC_REGISTRY": str(registry)})
+        self.assert_nothing_to_add(self.run_init("--install-guard", env=env))
+
+    def test_files_with_and_without_another_home_get_an_entry_each(self):
+        full = self.group(guard=self.installed()[0])
+        self.write_settings(self.user_settings, env={"HOME": str(self.tmp / "home-2")})
+        for groups, words in (
+            ([], 'Add this entry to the "PreToolUse" list under "hooks" in '),
+            ([self.group(onFailure=None)], "Fix the guard entry in "),
+            ([full], "The guard entry holds the path of this computer's home folder in "),
+        ):
+            with self.subTest(words=words):
+                self.write_settings(self.kit_settings, *groups)
+                (first, first_entry), (second, second_entry) = self.printed_entries(self.install())
+                self.assertEqual((first_entry, second_entry), (full, self.group()))
+                self.assertTrue(first.endswith(f'"hooks" in {self.user_settings}:\n'), first)
+                self.assertTrue(second.startswith(f"\n\n{words}{self.kit_settings}"), second)
+                self.assertNotIn(str(self.user_settings), second)
+                self.assertEqual((first + second).count("not listed"), 1)
+
+    def test_a_file_that_sets_another_home_gets_full_paths_when_it_or_the_kits_cannot_be_checked(self):
+        self.write_settings(self.user_settings, self.group(), env={"HOME": str(self.tmp / "home-2")})
+        result = self.run_from_a_deleted_folder()
+        (first, first_entry), (second, second_entry) = self.printed_entries(result)
+        self.assertEqual((first_entry, second_entry), (self.group(guard=self.installed()[0]), self.group()))
+        self.assertTrue(first.endswith(f'"hooks" in {self.user_settings}, if it lacks the entry:\n'), first)
+        self.assertNotIn(str(self.user_settings), second)
+        (self.bin / "claude-kit").unlink()
+        (first, first_entry), (second, second_entry) = self.printed_entries(self.install())
+        self.assertEqual((first_entry, second_entry), (self.group(guard=self.installed()[0]), self.group()))
+        self.assertIn(f"Fix the guard entry in {self.user_settings}\n", first)
+        self.assertIn("in the settings.json of each kit not checked or not listed", second)
+
+    def test_a_file_that_sets_another_home_is_told_the_python_by_a_path_that_works_there(self):
+        (self.home / "my py").mkdir()
+        python = self.write_script(self.home / "my py" / "python3", f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        self.write_settings(self.user_settings, self.group(guard=self.installed()[0]), env={"HOME": str(self.tmp / "home-2")})
+        result = self.install("--python", str(python))
+        self.assertIn(f"  {self.user_settings}: its guard entry does not call '{python}'\n", result.stdout)
+        (_, entry), _ = self.printed_entries(result)
+        self.assertEqual(entry, self.group(python=python, guard=self.installed()[0]))
+
+    def test_another_home_makes_no_difference_to_an_entry_that_has_full_paths_already(self):
+        claude = self.tmp / "claude"
+        self.write_settings(claude / "settings.json", env={"HOME": str(self.tmp / "home-2")})
+        result = self.run_init("--install-guard", env=self.env(PDLC_HOME=str(claude)))
+        [(text, entry)] = self.printed_entries(result)
+        self.assertEqual(entry, self.group(guard=self.installed(claude)[0]))
+        self.assertNotIn("full paths", text)
+
     def test_python_with_an_entry_the_shell_cannot_split(self):
         self.write_settings(self.kit_settings, self.group(command=f"{sys.executable} '{self.installed()[0]}"))
         result = self.install("--python", sys.executable)
@@ -1125,7 +1525,7 @@ class CommandLineTest(WfInitTest):
         self.assertEqual(result.returncode, 0)
         for word in ["--profile", "--root", "--install-guard", "--python", "--remove", "PDLC_REGISTRY", "PDLC_HOME"]:
             self.assertIn(word, result.stdout)
-        for word in ["$PDLC_HOME/settings.json", 'onFailure "block"']:
+        for word in ["$PDLC_HOME/settings.json", 'onFailure "block"', "~/ for your home folder ($HOME)"]:
             self.assertIn(word, result.stdout)
 
     def test_needs_exactly_one_mode(self):

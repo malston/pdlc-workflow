@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 from pdlc_conversation import has_name, read_conversation  # noqa: E402
 import pdlc_inbox  # noqa: E402
 import pdlc_profile  # noqa: E402
+import pdlc_rex  # noqa: E402
 
 FIRST_MESSAGE = "Run your restart procedure."
 INBOX_MESSAGE = "What needs me?"
@@ -38,6 +39,7 @@ NO_SUBJECT = object()  # --expert with nothing after it, which only --resume all
 NEW_PROJECT = "run `wf-start --kit <kit>` in its folder"
 # macOS keeps at most 1,024 bytes of a line typed before the shell is ready.
 TYPED_LIMIT = 1000
+PROMPT_SECONDS = 120  # how long to wait for the shell, someone's answer to a question included
 # Moved to the background, a role would lose its agent: its limits at once, its instructions after a /clear.
 NO_AGENT_VIEW = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
 AGENT_VIEW_OFF = ["env", f"{NO_AGENT_VIEW}=1"]
@@ -54,8 +56,9 @@ the expert, with its last conversation and the current agent text. Use it after 
 pdlc update. When the coordinator says it is due for a restart, start fresh, since
 a resumed conversation is as full as before. It knows only conversations started,
 resumed, cleared or compacted since this version of pdlc, says which one it takes,
-and starts nothing when it finds none. It never opens a conversation that is still
-open.
+and starts nothing when it finds none. If another kit has one, it gives the
+commands to go on there, or with a copy under this kit. It never opens a
+conversation that is still open.
 
 To set up a new project, run `wf-start --kit <kit>` in its folder. The coordinator
 then offers to set it up. Without --kit, wf-start lists your kits.
@@ -301,6 +304,19 @@ def last_conversation(config, agent, labels):
     return sorted(found, key=lambda conversation: conversation.time)[-1] if found else None
 
 
+def other_conversation(agent, labels):
+    """The newest such conversation under any kit, and that kit's name, or (None, None). For when the role's own kit has none."""
+    found = []
+    for kit, folder in list_kits().items():
+        try:
+            conversation = last_conversation(folder, agent, labels)
+        except StartError:
+            continue  # this is only a hint, and the rest of the message must still be shown
+        if conversation:
+            found.append((conversation, kit))
+    return max(found, key=lambda pair: pair[0].time, default=(None, None))
+
+
 def check_closed(conversation, config, labels):
     """Refuse a conversation that is still open, since two sessions on one would lose messages.
 
@@ -367,6 +383,33 @@ def go_to(session, label):
     print(f"Go to {label} in Rex.")
 
 
+def wait_for_prompt(session, block, seconds, show, again):
+    """Wait until the shell in the block can take a command. A startup file may ask something first, and would read it as the answer."""
+    at = ["-s", session, "-b", block]
+
+    def process():
+        try:
+            return json.loads(rex("block", "call", *at, "process"))
+        except (StartError, ValueError):
+            return None
+
+    before = pdlc_rex.wait_for_prompt(process, seconds / 12)
+    if before:
+        return
+    try:
+        screen = [line.rstrip() for line in rex("capture", *at).splitlines() if line.strip()]
+    except StartError:  # the screen is only information
+        screen = []
+    ends_with = " Its screen ends with:" if screen else ""
+    print(f"wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on.{ends_with}")
+    print("".join(f"  {line}\n" for line in screen[-3:]), end="", flush=True)
+    show()
+    after = pdlc_rex.wait_for_prompt(process, seconds * 11 / 12)
+    # Typed blind only when Rex could not say even once, before or after.
+    if after is False or (after is None and before is False):
+        raise StartError(f"wf-start did not see the shell at its prompt, so nothing was typed. Once it is there, run this in it:\n  {shlex.join(again)}")
+
+
 def check_typed(option, text):
     """Refuse text that a terminal or Claude Code would not take as one plain line."""
     if text.startswith("-"):
@@ -393,13 +436,14 @@ def check_expert(args):
     check_typed("--expert", args.expert)
 
 
-def none_found(project, agent, kit, fresh, pick):
-    """What to say when there is no conversation to resume."""
+def none_found(project, agent, kit, fresh, pick, elsewhere):
+    """What to say when there is no conversation to resume. `elsewhere` says how to go on with one under another kit, or is ""."""
     role = agent.removeprefix("pdlc:")
     return (
         f"no saved conversation was found for the {role} of {project.prefix} under the kit {kit}, "
         "so nothing was started. wf-start knows only those started, resumed, cleared or compacted since this version of pdlc.\n"
-        f"If the {role} is still open in a tab, use it there. Either command below could open a second one.\n"
+        f"If the {role} is still open in a tab, use it there. {'Any' if elsewhere else 'Either'} command below could open a second one.\n"
+        f"{elsewhere}"
         f"For a fresh start, run:\n  {fresh}\n"
         "To pick a conversation from Claude Code's own list, run this. In the list, Ctrl+A shows every project.\n"
         f"  {shlex.join(['cd', str(project.folder)])} && {shlex.join(pick)}"
@@ -507,7 +551,20 @@ def start(args):
             place = ["--window"] if args.window else ["--split", args.split] if args.split else ["--here"] if args.here else []
             fresh = shlex.join(["wf-start", name]) + (' --expert "SUBJECT"' if expert else "")
             prompt = ["--prompt", given] if given is not None else []
-            raise StartError(none_found(project, agent, kit, " ".join([fresh, *map(shlex.quote, [*place, *kit_given, *prompt])]), command))
+            elsewhere = ""
+            other, other_kit = other_conversation(agent, project.labels)
+            if other:
+                there = ["wf-start", name, *(["--expert"] if expert else []), "--resume", *place, "--kit", other_kit, *prompt]
+                role_flags = command[command.index("--resume") + 1:]
+                copy = [*AGENT_VIEW_OFF, "claude-kit", "move", kit, other.session, *role_flags, *([message] if message else [])]
+                elsewhere = (
+                    f"The kit {other_kit} has {other}.\n"
+                    f"To go on with it under {other_kit}, run:\n  {shlex.join(there)}\n"
+                    f"To go on with a copy under {kit}, quit it and run this. The copy's history goes to the Claude account of {kit}.\n"
+                    f"  {shlex.join(copy)}\n"
+                )
+            fresh = " ".join([fresh, *map(shlex.quote, [*place, *kit_given, *prompt])])
+            raise StartError(none_found(project, agent, kit, fresh, command, elsewhere))
         check_closed(conversation, config, project.labels)
         command.insert(command.index("--resume") + 1, conversation.session)
         typed = typed_command(command, message, args)
@@ -534,6 +591,10 @@ def start(args):
         if own_name or not ROLE_LABEL.search(named):
             rex("session", "rename", own, label)
         os.execvp(command[0], command)
+    try:
+        seconds = pdlc_rex.prompt_seconds(PROMPT_SECONDS)
+    except ValueError as exc:
+        raise StartError(str(exc)) from exc
     # The command is typed into a shell, not passed to rex. A shell Rex opens
     # itself finds the user's own python3, and is still there after /exit.
     # Rex finds a block only when its session is named too.
@@ -545,6 +606,7 @@ def start(args):
     else:
         new = rex_json("new", label, "-c", folder)
         session, opened = new["session_id"], new["initial_windows"][0]["block_ids"][0]
+    wait_for_prompt(session, opened, seconds, lambda: session == own or go_to(session, label), again)
     try:
         rex("send", "-s", session, "-b", opened, "--", typed + "\r")
     except StartError as exc:
@@ -590,6 +652,8 @@ def main():
         start(args)
     except (StartError, pdlc_profile.ProfileError) as exc:
         sys.exit(f"wf-start: {exc}")
+    except KeyboardInterrupt:
+        sys.exit("wf-start: stopped.")
 
 
 if __name__ == "__main__":

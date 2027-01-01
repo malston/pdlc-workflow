@@ -55,8 +55,8 @@ Each part gets a good case, and a refusal or failure where it has one.
 
 | Part | What is checked |
 |---|---|
-| `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project |
-| `wf-check` | Fails on placeholders, on a missing guard entry, on one that covers Bash and not Monitor, on a guard that lets a call through and on a needle written as a path. With nothing protected, fails on a guard entry whose Python is gone. Passes when all is filled in |
+| `wf-init` | Installs the guard copy, sets up a project, keeps its files on a second run, refuses a missing root, removes a project. Writes the home folder in the guard entry as `~/`, says so when a working entry spells it out, and prints full paths for a file that sets another `HOME` |
+| `wf-check` | Fails on placeholders, on a missing guard entry, on one that covers Bash and not Monitor, on a guard that lets a call through and on a needle written as a path. With nothing protected, fails on a guard entry whose Python is gone. Passes when all is filled in, and passes the same guard entry under a second home folder, with a space in its name |
 | `hooks.json` | Runs the right hooks for each tool and each kind of session start, and blocks when a guard cannot start |
 | `print_rules.py` | Prints the rules in a project, nothing outside one, and one line for a broken registry. Logs the session's id, title and transcript path |
 | `protected_bash_guard.py` | Refuses a made-up protected folder and its variable, allows a plain command, blocks on a broken registry and on a needle written as a path, without repeating the path |
@@ -64,7 +64,7 @@ Each part gets a good case, and a refusal or failure where it has one.
 | `wf-stage` | Builds a folder with exactly the files in the manifest, and refuses to do it twice |
 | `clean_room_guard.py` | As `wf-stage` installs it: allows a read inside and the writable file, refuses the rest |
 | `wf-names` | A clean file, a file with a name, no key, and the wrong key. The first two use a copy with a made-up list |
-| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, works from a shell that has `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, and cannot tell whether it is open. The commands it shows turn agent view off |
+| `wf-start` | `--dry-run` only: a coordinator, an expert, the inbox, an unknown project and kit, a session that is open. `--resume` that finds a conversation in a log the hook wrote, finds none, works from a shell that has `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, cannot tell whether it is open, and names one under another kit. The commands it shows turn agent view off |
 | `wf-pull` | Refusals only: a machine that ssh cannot reach, and a name that ssh would read as an option |
 | `wf-session` | Sends a message, reads the screen, waits for a done file, refuses to type a message into a shell. Types the command that starts a role there, and refuses it with another variable |
 | `wf-inbox` | Reports an issue from a real task list and a waiting item from a handoff, and says what it could not read |

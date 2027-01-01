@@ -13,11 +13,15 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tests"))
+from shell_terminal import ASKS, ShellTerminal  # noqa: E402
+
 WF_SESSION = REPO / "bin" / "wf-session"
 
 FAKE_REX = f"""#!{sys.executable}
@@ -41,7 +45,8 @@ elif sys.argv[1:3] == ["block", "ls"]:
     sys.exit(int(os.environ.get("FAKE_REX_BLOCK_LS_EXIT", "0")))
 elif sys.argv[1:3] == ["block", "call"]:
     process = block_named().get("process") if "-s" in sys.argv and sys.argv[-1] == "process" else None
-    if process is None:
+    calls = [json.loads(line)[1:] for line in Path(os.environ["FAKE_REX_LOG"]).read_text().splitlines()]
+    if process is None or str(sum(call[:2] == ["block", "call"] for call in calls)) in os.environ.get("FAKE_REX_NO_READING_AT", "").split():
         print("Error: block target not found", file=sys.stderr)
         sys.exit(3)
     print(process if isinstance(process, str) else json.dumps(process))
@@ -123,6 +128,7 @@ class WfSessionTest(unittest.TestCase):
             "FAKE_REX_SCREENS": str(self.screens),
             "FAKE_REX_BLOCKS": str(self.blocks),
             "FAKE_REX_COUNT": str(self.tmp / "count"),
+            "PDLC_PROMPT_SECONDS": "0.01",  # these blocks have no shell to wait for; a test about the wait sets its own
         }
 
     def set_screens(self, *screens):
@@ -794,7 +800,7 @@ class ShellInFrontTest(WfSessionTest):
         return [call[-1] for call in self.calls_except_ls() if call[0] == "send"]
 
     def test_a_command_that_starts_claude_is_typed(self):
-        # The coordinators start every role this way, so Rex is not even asked what runs there.
+        # The coordinators start every role this way, so it is typed when Rex cannot say what runs there, too.
         for process in ({"foreground": ZSH}, None):
             self.set_blocks(block("only", None, process=process))
             for command in STARTS_CLAUDE:
@@ -804,7 +810,70 @@ class ShellInFrontTest(WfSessionTest):
                         result = self.run_session("send", "build", text)
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
                         self.assertEqual(self.typed(), [text, "\r"])
-                        self.assertEqual([call[1] for call in self.block_calls()], ["ls"])
+                        self.assertEqual([call[1] for call in self.block_calls()], ["ls", "call"])
+
+    def open_asking_shell(self):
+        folder = self.tmp / "shell"
+        folder.mkdir()
+        shell = ShellTerminal(folder, startup=ASKS["bash"])
+        self.addCleanup(shell.close)
+        shell.read_until("Source it? ")
+        self.set_blocks(block("only", shell.process["foreground"]))
+        return shell
+
+    def test_a_failed_reading_does_not_type_into_a_shell_that_asks(self):
+        self.open_asking_shell()
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        for reading in ("1", "2"):
+            with self.subTest(reading):
+                self.log.unlink(missing_ok=True)
+                self.env["FAKE_REX_NO_READING_AT"] = reading
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+                self.assertEqual((result.returncode, self.typed()), (1, []))
+                self.assertIn("not at its prompt, so nothing was typed", result.stderr)
+
+    def test_a_bad_number_of_seconds_is_refused_before_a_start_command_is_typed(self):
+        for seconds in ("abc", "", "0", "-1", "nan", "inf"):
+            with self.subTest(seconds):
+                self.env["PDLC_PROMPT_SECONDS"] = seconds
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder", timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertEqual(result.stderr, f"wf-session: PDLC_PROMPT_SECONDS must be a number of seconds above 0, not {seconds!r}.\n")
+                self.assertEqual(self.typed(), [])
+
+    def test_a_start_command_is_not_typed_into_another_program_and_send_names_it(self):
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        self.set_blocks(block("only", {**CLAUDE, "pid": os.getpid()}))
+        for failed in ("", "2 3 4 5 6 7 8 9"):  # what an earlier reading said still counts
+            with self.subTest(failed):
+                self.log.unlink(missing_ok=True)
+                self.env["FAKE_REX_NO_READING_AT"] = failed
+                began = time.monotonic()
+                result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+                self.assertGreaterEqual(time.monotonic() - began, 1)  # a startup file can run a program for a moment
+                self.assertEqual((result.returncode, self.typed()), (1, []))
+                self.assertEqual(result.stderr, "wf-session: claude is in front in advisor, and a start command needs a shell there, so nothing was typed. Read the screen with wf-session tail advisor. Send this again only if the shell is back in front.\n")
+
+    def test_send_names_the_program_that_was_in_front_last(self):
+        self.env["PDLC_PROMPT_SECONDS"] = "2"
+        self.set_blocks(block("only", {"name": "vim", "pid": os.getpid()}))
+        threading.Timer(0.8, self.set_blocks, [block("only", {**CLAUDE, "pid": os.getpid()})]).start()
+        result = self.run_session("send", "advisor", "claude-kit addy --agent pdlc:builder")
+        self.assertEqual((result.returncode, self.typed()), (1, []))
+        self.assertIn("wf-session: claude is in front in advisor", result.stderr)
+
+    def test_a_start_command_waits_for_the_prompt_of_the_shell(self):
+        shell = self.open_asking_shell()
+        start = "claude-kit addy --agent pdlc:builder"
+        self.env["PDLC_PROMPT_SECONDS"] = "1"
+        result = self.run_session("send", "advisor", start)
+        self.assertEqual((result.returncode, self.typed()), (1, []))
+        self.assertIn("not at its prompt, so nothing was typed", result.stderr)
+        shell.type("n")
+        del self.env["PDLC_PROMPT_SECONDS"]
+        result = self.run_session("send", "advisor", start)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.typed()[0], start)
 
     def test_the_start_commands_in_the_docs_are_typed(self):
         # The coordinator types what these files say, so the rule here must take each of them.
@@ -890,6 +959,7 @@ class ShellInFrontTest(WfSessionTest):
     def test_the_help_says_what_send_types_at_a_shell(self):
         text = " ".join(self.run_session("--help").stdout.split())
         self.assertIn("In a session with one terminal block and a shell in front, Claude is not running, so send types only a single command that starts it: claude or claude-kit with --agent, with or without a launcher such as mise exec -- before it. env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 may stand in front of all that, as in every command that starts a role, and no other variable may. -b skips this check.", text)
+        self.assertIn("With -b, send does not wait: it types at once, whatever runs there.", text)
 
 
 class StateTest(WfSessionTest):

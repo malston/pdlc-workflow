@@ -11,10 +11,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tests"))
+from shell_terminal import ASKS, ShellTerminal  # noqa: E402
+
 WF_START = REPO / "bin" / "wf-start"
 
 FAKE_REX = f"""#!{sys.executable}
@@ -40,6 +46,15 @@ elif args[:2] == ["window", "new"]:
     print(json.dumps({{"window_id": "window:2", "block_ids": ["block:window"]}}))
 elif args[0] == "split":
     print(json.dumps({{"anchor_id": "block:mine", "block_ids": ["block:split"]}}))
+elif args[:2] == ["block", "call"]:
+    calls = [json.loads(line)[1:] for line in Path(os.environ["FAKE_LOG"]).read_text().splitlines()]
+    reading = sum(call[:2] == ["block", "call"] for call in calls)
+    part = 2 if any(call[0] == "capture" for call in calls) else 1  # it reads the screen between the two
+    if os.environ.get("FAKE_REX_NO_READING") in (f"reading {{reading}}", f"part {{part}}"):
+        sys.exit("Error: request timed out")
+    print(os.environ["FAKE_REX_PROCESS"])
+elif args[0] == "capture":
+    print("Last login: today\\n\\nSource it? ")
 """
 
 FAKE_KIT = f"""#!{sys.executable}
@@ -70,6 +85,8 @@ FAKE_PS = f"""#!{sys.executable}
 import json, os, sys
 if os.environ.get("FAKE_PS_FAIL"):
     sys.exit("ps: fake failure")
+if sys.argv[1:3] == ["-o", "tty="]:
+    os.execv("/bin/ps", ["ps", *sys.argv[1:]])
 assert sys.argv[1:4] == ["-o", "comm=", "-p"], sys.argv
 found = json.loads(os.environ["FAKE_PS"]).get(sys.argv[4])
 print(found) if found else sys.exit(1)
@@ -90,6 +107,15 @@ AGENT_VIEW_OFF = ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1"]
 
 
 class WfStartBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # At its prompt, so that a start does not wait. A test about the wait opens its own.
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.ready_shell = ShellTerminal(folder.name)
+        cls.addClassCleanup(cls.ready_shell.close)
+        cls.ready_shell.read_until("ready> ")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -114,6 +140,7 @@ class WfStartBase(unittest.TestCase):
             "FAKE_REX_SESSIONS": str(self.sessions),
             "FAKE_REX_CLIENTS": str(self.clients),
             "FAKE_PS": json.dumps(PROCESSES),
+            "FAKE_REX_PROCESS": self.ready_shell.as_json(),
         }
         self.add_project("coderay")
 
@@ -152,7 +179,7 @@ class WfStartBase(unittest.TestCase):
 
     def changes(self):
         """The calls that open, type into, rename or switch anything."""
-        reads = (["rex", "session", "ls"], ["rex", "client", "ls"], ["rex", "whoami"], ["claude"])
+        reads = (["rex", "session", "ls"], ["rex", "client", "ls"], ["rex", "whoami"], ["rex", "block", "call"], ["rex", "capture"], ["claude"])
         return [c for c in self.calls() if not any(c[: len(r)] == r for r in reads)]
 
     def assert_ok(self, result):
@@ -192,6 +219,96 @@ class WfStartTest(WfStartBase):
         )
         self.assertEqual(self.changes(), self.calls("rex", "new") + self.calls("rex", "send") + self.calls("rex", "-C"))
         self.assertEqual(result.stdout, "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n")
+
+    def open_shell(self, startup=""):
+        folder = self.tmp / "shell"
+        folder.mkdir(exist_ok=True)
+        terminal = ShellTerminal(folder, startup=startup)
+        self.addCleanup(terminal.close)
+        return terminal
+
+    def test_types_when_the_shell_is_at_its_prompt(self):
+        shell = self.open_shell("sleep 1")
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json())
+        self.assert_ok(result)
+        self.assert_typed("session:new", "block:new", self.command())
+        self.assertEqual(self.calls("rex", "block", "call")[0], ["rex", "block", "call", "-s", "session:new", "-b", "block:new", "process"])
+        self.assertEqual(result.stdout, "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n")
+
+    def test_shows_a_shell_that_asks_something_and_types_after_the_answer(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        threading.Timer(4, shell.type, ["n"]).start()  # it shows the screen after 1 of the 12 seconds
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="12")
+        self.assert_ok(result)
+        self.assertIn("and wf-start goes on. Its screen ends with:\n  Last login: today\n  Source it?\n", result.stdout)
+        self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
+        self.assert_typed("session:new", "block:new", self.command())
+
+    def test_a_failed_capture_does_not_end_the_start(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        threading.Timer(2, shell.type, ["n"]).start()
+        result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), FAKE_REX_FAIL="capture", PDLC_PROMPT_SECONDS="12")
+        self.assert_ok(result)
+        self.assertEqual(
+            result.stdout,
+            "wf-start cannot tell yet that the shell is at its prompt, so it waits. If the shell asks something, answer it there, and wf-start goes on.\n"
+            "Started coderay-coordinator in a new Rex session, coderay-coordinator.\n",
+        )
+        self.assertEqual([call[1] for call in self.changes()], ["new", "-C", "send", "-C"])
+        self.assert_typed("session:new", "block:new", self.command())
+
+    def test_a_bad_number_of_seconds_is_refused_before_anything_opens(self):
+        for seconds in ("abc", "", "0", "-1", "nan", "inf"):
+            for place in ([], ["--window"], ["--split", "left"]):
+                with self.subTest(seconds=seconds, place=place):
+                    result = self.start("coderay", *place, in_rex=True, PDLC_PROMPT_SECONDS=seconds)
+                    self.assert_refused(result)
+                    self.assertEqual(result.stderr, f"wf-start: PDLC_PROMPT_SECONDS must be a number of seconds above 0, not {seconds!r}.\n")
+
+    def test_types_nothing_when_the_answer_does_not_come(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        for place in ([], ["--window"], ["--split", "left"]):
+            with self.subTest(place):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", *place, "--kit", "main", in_rex=True, FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="1")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("nothing was typed", result.stderr)
+                self.assertIn("\n  wf-start coderay --here --kit main\n", result.stderr)
+                self.assertEqual(self.calls("rex", "send"), [])
+                self.assertEqual(len(self.calls("rex", "-C")), 0 if place else 1)  # a tab or pane beside this one shows already
+
+    def test_types_nothing_when_a_reading_fails_while_the_shell_asks(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        for failed in ("reading 1", "reading 2", "part 1", "part 2"):
+            with self.subTest(failed):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", FAKE_REX_PROCESS=shell.as_json(), FAKE_REX_NO_READING=failed, PDLC_PROMPT_SECONDS="1")
+                self.assertEqual(self.calls("rex", "send"), [])
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("nothing was typed", result.stderr)
+                self.assertGreaterEqual(len(self.calls("rex", "block", "call")), 3)
+
+    def test_types_in_the_end_when_rex_can_never_say(self):
+        for cannot_say in ({"FAKE_REX_FAIL": "block call"}, {"FAKE_REX_PROCESS": "{}"}, {"FAKE_REX_PROCESS": "not JSON"}):
+            with self.subTest(cannot_say):
+                self.log.unlink(missing_ok=True)
+                began = time.monotonic()
+                result = self.start("coderay", **cannot_say, PDLC_PROMPT_SECONDS="1")
+                self.assertGreaterEqual(time.monotonic() - began, 1)
+                self.assert_ok(result)
+                self.assert_typed("session:new", "block:new", self.command())
+                # The shell may well be at its prompt, so it must not say that it is not.
+                self.assertTrue(result.stdout.startswith("wf-start cannot tell yet that the shell is at its prompt, so it waits."), result.stdout)
+
+    def test_the_command_to_go_on_with_keeps_what_was_asked(self):
+        shell = self.open_shell(ASKS["bash"])
+        shell.read_until("Source it? ")
+        result = self.start("--expert", "color contrast", "-p", "Why?", cwd=self.tmp / "code/coderay", FAKE_REX_PROCESS=shell.as_json(), PDLC_PROMPT_SECONDS="1")
+        self.assertIn("\n  wf-start coderay --expert 'color contrast' --here --prompt 'Why?'\n", result.stderr)
 
     def test_with_no_project_uses_the_one_the_current_folder_is_in(self):
         inside = self.tmp / "code" / "coderay" / "src" / "deep"
@@ -639,7 +756,7 @@ class WfStartTest(WfStartBase):
                 self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
 
     def test_a_failed_ps_is_not_a_failed_start(self):
-        result = self.start("coderay", FAKE_PS_FAIL="1")
+        result = self.start("coderay", FAKE_PS_FAIL="1", FAKE_REX_PROCESS="{}", PDLC_PROMPT_SECONDS="0.1")
         self.assert_ok(result)
         self.assertEqual(self.calls("rex", "-C"), [])
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
@@ -648,7 +765,7 @@ class WfStartTest(WfStartBase):
         # A PATH with no ps: only the fakes, and the git that finding a project needs.
         (self.bin / "ps").unlink()
         (self.bin / "git").symlink_to(shutil.which("git"))
-        result = self.start("coderay", PATH=str(self.bin))
+        result = self.start("coderay", PATH=str(self.bin), FAKE_REX_PROCESS="{}", PDLC_PROMPT_SECONDS="0.1")
         self.assert_ok(result)
         self.assertEqual(self.calls("rex", "-C"), [])
         self.assertIn("Go to coderay-coordinator in Rex", result.stdout)
@@ -1454,6 +1571,78 @@ class ResumeTest(WfStartBase):
 
     def test_a_dry_run_that_finds_none_fails_too(self):
         self.assert_none_found("coderay", "--dry-run")
+
+    # None found under this kit, but one under another
+
+    def test_a_conversation_under_another_kit_is_named_with_both_ways_to_go_on(self):
+        self.record(ONE, kit=".claude")
+        result = self.assert_none_found("coderay")
+        when = f"{datetime.fromisoformat('2026-12-28T10:00:00+01:00').astimezone():%Y-%m-%d at %H:%M}"
+        self.assertIn(
+            "\nIf the coordinator is still open in a tab, use it there. Any command below could open a second one.\n"
+            f"The kit main has the conversation of coderay-coordinator logged in /work/coderay on {when}.\n"
+            "To go on with it under main, run:\n  wf-start coderay --resume --kit main\n"
+            "To go on with a copy under addy, quit it and run this. The copy's history goes to the Claude account of addy.\n"
+            f"  env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit move addy {ONE} --agent pdlc:coordinator --effort high "
+            "--system-prompt-snapshot off -n coderay-coordinator 'Run your restart procedure.'\n"
+            "For a fresh start, run:\n  wf-start coderay\n",
+            result.stderr,
+        )
+
+    def test_the_commands_for_another_kit_work_when_pasted(self):
+        self.record(ONE, kit=".claude")
+        self.record(TWO, kit=".claude", role="expert")
+        ask = "it's `x`"
+        for role, flags, session, prompt, sent in (
+            ("coordinator", [], ONE, [], [FIRST_MESSAGE]), ("coordinator", [], ONE, ["--prompt", ask], [ask]),
+            ("coordinator", [], ONE, ["--prompt", ""], []), ("expert", ["--expert"], TWO, [], []),
+        ):
+            with self.subTest(role=role, prompt=prompt):
+                self.log.unlink(missing_ok=True)
+                result = self.start("coderay", *flags, "--resume", "--here", *prompt, in_rex=True)
+                self.assert_refused(result)
+                there, copy = [line.strip() for line in result.stderr.splitlines() if line.startswith("  ")][:2]
+                self.log.unlink()
+                self.assert_ok(self.start(*shlex.split(there)[1:], in_rex=True))
+                (call,) = self.calls("claude-kit")
+                self.assertEqual(call[2:5], ["main", "--resume", session])
+                self.assertEqual(call[call.index("-n") + 2:], sent)
+                self.log.unlink()
+                subprocess.run(["/bin/sh", "-c", copy], check=True, env=self.env, cwd=self.tmp, timeout=60)
+                (call,) = self.calls("claude-kit")
+                self.assertEqual(call[2:7], ["move", "addy", session, "--agent", f"pdlc:{role}"])
+                self.assertEqual(call[call.index("-n") + 1:], [f"coderay-{role}", *sent])
+
+    def test_the_newest_conversation_of_the_other_kits_is_the_one_named(self):
+        self.write_tool("claude-kit", FAKE_KIT.replace("\\tcadd", "\\tcadd\\nthird\\t{home}/.claude-third\\t\\t"))
+        self.record(TWO, time="2026-12-29T10:00:00+0100", kit=".claude")
+        self.record(ONE, time="2026-12-28T10:00:00+0100", kit=".claude-third")
+        result = self.assert_none_found("coderay")
+        self.assertIn(f"claude-kit move addy {TWO} ", result.stderr)
+        self.assertNotIn(ONE, result.stderr)
+
+    def test_a_kit_with_the_same_config_folder_is_not_another_one(self):
+        # Its log is the one just searched, so a match there would be a bug, and `move` would refuse.
+        self.write_tool("claude-kit", FAKE_KIT.replace("{home}/.claude\\t\\tc", "{home}/.claude-addy\\t\\tc"))
+        self.record(ONE, role="expert")
+        self.assertNotIn("claude-kit move", self.assert_none_found("coderay").stderr)
+
+    def test_only_this_role_counts_under_another_kit(self):
+        self.record(ONE, kit=".claude", role="expert")
+        self.record(TWO, kit=".claude", title="holocron-coordinator")
+        self.assertNotIn("claude-kit move", self.assert_none_found("coderay").stderr)
+
+    def test_one_under_this_kit_is_taken_even_if_another_kit_has_a_newer_one(self):
+        self.record(ONE)
+        self.record(TWO, time="2026-12-29T10:00:00+0100", kit=".claude")
+        self.assertNotIn("claude-kit move", self.assert_resumes(ONE, "coderay").stderr)
+
+    def test_another_kits_log_that_it_may_not_read_does_not_hide_the_rest(self):
+        self.record(ONE, kit=".claude")
+        log = self.tmp / ".claude/plugins/data/pdlc-pdlc-local/session-start.log"
+        log.chmod(0o000)
+        self.addCleanup(log.chmod, 0o644)
+        self.assertIn("\n  wf-start coderay\n", self.assert_none_found("coderay").stderr)
 
     # Still open
 
