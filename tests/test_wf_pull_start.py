@@ -19,7 +19,7 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 args, state = sys.argv[1:], Path(os.environ["FAKE_STATE"])
 there = os.environ.get("REX_SERVER") == "ssh://other-mac"
-running = Path(os.environ["OTHER_HOME"], ".claude-addy/running.json")
+running = Path(os.environ["OTHER_HOME"], os.environ.get("FAKE_KIT_FOLDER", ".claude-addy"), "running.json")
 with (state / "rex.log").open("a") as log:
     log.write(json.dumps(["there" if there else "here", *args]) + "\\n")
 sessions = json.loads((state / "rex.json").read_text()) if there else {{}}
@@ -296,6 +296,14 @@ class StartTest(Moving):
         self.write(self.there / ".claude-addy/running.json", json.dumps([{"name": "evals-build", "cwd": str(scratch), "pid": 7}]))
         self.assert_stopped(self.start(), f"evals-build, in {scratch}")
         self.assertEqual(self.typed(), [])
+
+    def test_finds_the_sessions_when_the_kit_has_another_folder_there(self):
+        self.move_kit(self.there, ".kits/addy")
+        self.env["FAKE_KIT_FOLDER"] = ".kits/addy"
+        self.assert_stopped(self.start(answer="n\n"), "acme-coordinator, in", "acme-advisor, in", "Close them")
+        self.assertEqual(self.closed(), [])
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
 
     def test_looks_up_the_project_again_after_the_coordinator_changed_its_worktrees(self):
         gone, added, outside = self.there / "code/acme-old", self.there / "code/acme-added", self.tmp / "scratch"
