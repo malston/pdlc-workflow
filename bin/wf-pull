@@ -27,7 +27,7 @@ import tempfile  # noqa: E402
 import termios  # noqa: E402
 import time  # noqa: E402
 import tomllib  # noqa: E402
-from dataclasses import dataclass  # noqa: E402
+from dataclasses import dataclass, field  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -126,6 +126,11 @@ It also stops when the profile's folder here belongs to another project, when a
 folder of the project already has another profile here, and when it would write
 through a link in the profile. It refuses the folder pdlc runs from and the one
 with your beads task list.
+
+It stops too when the coordinator's newest conversation there is under another kit than
+the project's own. It names both conversations and the ways to go on, and copies none to
+another kit. With --start, it also stops when the coordinator that is open there has
+another conversation than the one that it would copy.
 
 You can stop it with Ctrl+C at any time, or close the window. Until the folders are
 in place, everything here stays as it was, or is put back. Only the task list is not:
@@ -252,7 +257,7 @@ class Machine:
         self.host = host
         self.name = host or "this machine"
         self.home = self.run('cd "$HOME" && pwd -P').strip()
-        self.kits = []  # the config folder of each kit it has: see kit_folder
+        self.kits = {}  # the config folder of each kit it has: see kit_folder
 
     def real(self, *paths):
         """Each path with no link in it. One that is gone on the other machine stays as it is."""
@@ -296,6 +301,7 @@ class Session:
     waits_for: str  # with waiting, what it waits for, such as a permission prompt
     counts: bool  # whether it has the project's prefix or is in one of its folders
     own: bool  # whether both are so, and it is not of another project that is registered there
+    conversation: str | None = field(compare=False)  # its id, when Claude Code gives one
 
 
 def say(text):
@@ -629,7 +635,7 @@ class Pull:
                 f"the project uses the kit {kit}, and there is no kit called {kit} on {machine.name}, so nothing was copied. "
                 f"The kits there are: {', '.join(kits) or 'none'}."
             )
-        machine.kits = list(kits.values())
+        machine.kits = kits
         return kits[kit]
 
     def find_sessions(self, machine, project, folders):
@@ -639,7 +645,7 @@ class Pull:
             return max((len(Path(folder).parts) for folder in folders if is_in(place, folder)), default=0)
 
         try:
-            lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits).split("\0")[:-1]]
+            lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits.values()).split("\0")[:-1]]
             # One that waits for an answer and has no process does nothing until someone opens it again.
             running = [session for sessions in lists for session in sessions
                        if session.get("kind") != "background" or session.get("state") != "blocked" or session.get("pid")]
@@ -654,7 +660,7 @@ class Pull:
                 signs = name.startswith(f"{project.name}-"), inside > 0
                 own = all(signs) and not name.startswith(longer) and depth(place, others) <= inside
                 found.append(Session(name or "a session with no name", str(session.get("cwd")), session.get("pid"), session.get("status"),
-                                     str(session.get("waitingFor") or "an answer"), any(signs), own))
+                                     str(session.get("waitingFor") or "an answer"), any(signs), own, session.get("sessionId")))
             return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
@@ -892,6 +898,7 @@ class Pull:
             return open_now
 
         open_now = look_there()
+        self.check_open_conversation(project, config_there, open_now, "Nothing was sent, closed or moved.")
         for session in open_now:
             self.session_there("state", session.name, "1")  # stops when Rex cannot read its screen
         tasks = self.find_tasks(project)
@@ -917,7 +924,7 @@ class Pull:
         if told:
             self.old_notes = self.same_notes
             self.write_down_there(project, open_now, every_session, coordinator, schedules, done)
-            project, folders, every, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
+            project, folders, every, config_there, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
             self.check_closed_here(project, every)
             try:
                 self.check_here(folders, every, compare=False)
@@ -927,6 +934,7 @@ class Pull:
                     "be the older one now. Compare the two before you copy it."
                 ) from exc
             open_now = self.sessions_to_close(project, every, open_now, "opened after the message went out")
+            self.check_open_conversation(project, config_there, open_now, "Nothing was closed or moved.")
             tasks = self.find_tasks(project)  # it can have written down the first issue of the project
         if open_now:
             say(f"{coordinator} on {self.there.name} says that everything is written down. These sessions are open there:\n{self.sessions(open_now)}")
@@ -1192,6 +1200,7 @@ class Pull:
                     f"{source} changed on {self.there.name} after it was copied, so nothing was put in place. Run wf-pull again. "
                     f"These differ:\n{some(changed)}"
                 )
+        self.check_newest_kit(project, config)
         newest = self.find_conversation(project, config)
         if newest is None and conversation is None:
             return
@@ -1401,8 +1410,11 @@ class Pull:
 
     # The conversation
 
-    def find_conversation(self, project, there):
-        """The coordinator's newest saved conversation in the kit's folder there: its transcript, its log and its line, or None."""
+    def find_conversation(self, project, there, after=None):
+        """The coordinator's newest saved conversation in the kit's folder there: its transcript, its log and its line, or None.
+
+        With `after`, only one that was logged later than that.
+        """
         labels = {f"{project.name}-coordinator", f"{Path(project.repo).name}-coordinator"}
         found, log = [], None
         for line in self.there.run(LOGS, there).splitlines():
@@ -1410,13 +1422,67 @@ class Pull:
                 log = line.removeprefix("log ")
                 continue
             conversation = read_conversation(line, "pdlc:coordinator")
-            if conversation and has_name(conversation.title, labels):
+            if conversation and has_name(conversation.title, labels) and (after is None or conversation.time > after):
                 found.append((conversation, log, line))
         for conversation, log, line in sorted(found, key=lambda entry: entry[0].time, reverse=True):
             transcripts = self.there.run(TRANSCRIPT, there, conversation.session).splitlines()
             if transcripts:
                 return conversation, transcripts[0], log, line
         return None
+
+    def claude_kit(self, project, *args):
+        """A claude-kit command for the coordinator, with the flags that wf-start gives it."""
+        flags = ["--agent", "pdlc:coordinator", "--effort", "high", "--system-prompt-snapshot", "off", "-n", f"{project.name}-coordinator"]
+        return ["env", "CLAUDE_CODE_DISABLE_AGENT_VIEW=1", "claude-kit", *args, *flags]
+
+    def check_newest_kit(self, project, config):
+        """Stop when the coordinator's newest conversation there is under another kit than the project's own, in the folder `config`."""
+        own = newest = self.find_conversation(project, config)
+        for name, folder in self.there.kits.items():
+            later = folder != config and self.find_conversation(project, folder, after=newest and newest[0].time)
+            if later:
+                newest, kit = later, name
+        if newest is own:
+            return
+        there, start = self.there.name, ["wf-start", project.name]
+        done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed or moved."
+        copy = [*self.claude_kit(project, "move", project.kit, newest[0].session), "Run your restart procedure."]
+        raise PullError("\n".join([
+            f"the coordinator's newest conversation on {there} is not under {project.kit}, the project's own kit. "
+            f"Only you can say which one to go on with. {done}",
+            f"  under {kit}: {newest[0]}",
+            f"  under {project.kit}: {own[0] if own else 'no conversation was found'}",
+            f"Choose one of these ways. For each, first quit the coordinator on {there} with /exit if it is open, and run the command there.",
+            *(["To go on with the older one, start it there once more, so that it is the newest. Then quit it with /exit:", f"  {shlex.join([*start, '--resume'])}"]
+              if own else ["To start a fresh one, run this. Then quit it with /exit:", f"  {shlex.join(start)}"]),
+            f'To go on with the newer one under {kit}, set kit = "{kit}" in {project.profile}/workflow.toml there.',
+            f"To go on with a copy of the newer one under {project.kit}, run this. It sends the whole conversation to the Claude account of "
+            f"{project.kit}. Then quit it with /exit:",
+            f"  {shlex.join(copy)}",
+            "Then run wf-pull again.",
+        ]))
+
+    def check_open_conversation(self, project, config, open_now, done):
+        """Stop when the coordinator that is open there has another conversation than the one that would move."""
+        coordinator = f"{project.name}-coordinator"
+        session = next((opened.conversation for opened in open_now if opened.name == coordinator), None)
+        found = self.find_conversation(project, config) if session else None
+        if not session or found and found[0].session == session:
+            return
+        lines = [
+            f"{coordinator} is open on {self.there.name} with the conversation {session}, which is not the one that wf-pull would move. {done}",
+            f"  wf-pull found under {project.kit}: {f'{found[0].session}, {found[0]}' if found else 'no conversation'}",
+            f"To {'move the one that it found' if found else 'start fresh here'}, quit {coordinator} there with /exit.",
+        ]
+        kit = next((kit for kit, folder in self.there.kits.items() if self.there.run(TRANSCRIPT, folder, session)), None)
+        if kit:
+            lines += [
+                "To move the open one, quit it with /exit, and start it there once more, so that it is the newest. Then quit it again:",
+                f"  {shlex.join(['cd', project.repo])} && {shlex.join(self.claude_kit(project, kit, '--resume', session))}",
+            ]
+            if self.there.kits[kit] != config:
+                lines.append(f"It is under {kit}, not under {project.kit}, so the next run of wf-pull stops once more, and you choose which kit to go on with.")
+        raise PullError("\n".join([*lines, "Then run wf-pull again."]))
 
     def fetch_transcript(self, project, config, found):
         """Copy the transcript beside its place, and check it against one that is here. Returns the copy and its place."""
@@ -1511,6 +1577,7 @@ class Pull:
                 f"the kit {project.kit} has the folder {config_there} on {self.there.name}, and there is no such folder, so wf-pull "
                 "cannot tell whether a session is open. Nothing was copied."
             )
+        self.check_newest_kit(project, config_there)
         config = Path(os.path.realpath(self.kit_folder(self.here, project.kit)))
         schedules = self.there.run(SCHEDULES, *folders).splitlines()
         return project, folders, every, config_there, config, schedules
@@ -1668,9 +1735,9 @@ def main():
     parser.add_argument("project", metavar="PROJECT", help="the project's name on the other machine")
     parser.add_argument("--from", dest="host", metavar="HOST", required=True, help="the other machine, as ssh knows it")
     parser.add_argument("--dry-run", action="store_true", help=(
-        "look for open sessions and for work that is only here, say what would be copied, and copy nothing. A real run checks more: the "
-        "files of the profile, the conversation, and what changed while it copied. With --start it also says which sessions it would "
-        "close, and sends, closes and pushes nothing. Since it copies nothing, it cannot check the profile or the conversation then either"
+        "look for open sessions, for a newer conversation under another kit and for work that is only here, say what would be copied, and "
+        "copy nothing. A real run checks more: the files of the profile, whether the conversation went on here too, and what changed while it "
+        "copied. With --start it also says which sessions it would close, and sends, closes and pushes nothing. Since it copies nothing, it cannot check those files or what went on here then either"
     ))
     parser.add_argument("--start", action="store_true",
                         help="also prepare and close its sessions there, after asking you, and start it here at the end")
