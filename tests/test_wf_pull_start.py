@@ -663,6 +663,18 @@ class StartTest(Moving):
         self.also_open(("acme-build-1", web))
         self.assert_sends_nothing(self.start(), f":\n  acme-build-1, in {web}\n", "wf-pull does not close")
 
+    def test_a_plain_pull_offers_start_only_when_it_closes_every_open_session(self):
+        web = self.acme_web()
+        cases = {"only its own": ([], True), "one of a project inside this one": ([("acme-web-coordinator", web)], False), "another one": ([("review", self.repo)], False)}
+        for name, (more, offered) in cases.items():
+            with self.subTest(name):
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.also_open(*more)
+                result = self.pull()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("close these sessions with /exit and run wf-pull again." + " Or add --start, and wf-pull does all of that." * offered + "\n", result.stderr)
+        self.assertFalse((self.state / "rex.log").exists())
+
     def test_another_project_around_this_one_changes_nothing(self):
         """Nor does one inside it that holds a worktree of this project: the folder that is closest to the session counts."""
         inner = self.acme_web() / "fix"

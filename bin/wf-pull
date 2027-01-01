@@ -834,10 +834,10 @@ class Pull:
     def check_closed_there(self, project, every, schedules, start):
         there = self.open_there(project, every)
         if there:
+            offer = "" if start or not all(session.own for session in there) else " Or add --start, and wf-pull does all of that."
             raise PullError(
                 f"{project.name} is still open on {self.there.name}, so it was not moved:\n{self.sessions(there)}\n\n"
-                f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again."
-                f"{'' if start else ' Or add --start, and wf-pull does all of that.'}\n\n"
+                f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again.{offer}\n\n"
                 + "\n".join([*self.prepare_message(project, schedules), "4. Tell me when everything is written down and which sessions I can close. Then stop."])
             )
 
