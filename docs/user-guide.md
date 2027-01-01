@@ -112,7 +112,7 @@ The new computer needs pdlc, and it must be able to reach the old one over the n
    ```
 
 2. It asks the coordinator on the old computer to write everything down. If a session there has a question for you, you see it here. Answer it on the old computer.
-3. It shows which sessions are open and asks whether to close them. Type `y`. Then it copies the project and opens the coordinator on the new computer.
+3. It shows which sessions are open and asks whether to close them. If you keep a task list, the question may say that it also sends that list, with the changes of your other projects. Type `y`. Then it copies the project and opens the coordinator on the new computer.
 
 From then on, use the project on the new computer only. The old copy stays where it was, and two coordinators on one project get in each other's way.
 

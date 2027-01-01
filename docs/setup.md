@@ -349,7 +349,11 @@ Run this on the new machine, in a terminal, with the name `ssh` knows the old ma
 wf-pull <project> --from <old machine> --start
 ```
 
-It has the coordinator there write everything down, shows you the open sessions, and asks once before it closes them. Then it copies the project, compares every file and starts it here. If your beads task list has issues of the project, it also runs `bd dolt pull` and `bd dolt push` there and `bd dolt pull` here, which sends your other projects' changes too. If a session there asks something, it shows you the question: answer it on the old machine. This needs Rex on both machines.
+It has the coordinator there write everything down, shows you the open sessions, and asks once before it closes them. Then it copies the project, compares every file and starts it here. If a session there asks something, it shows you the question: answer it on the old machine. This needs Rex on both machines.
+
+If your beads task list on the old machine has issues of the project, the question names that too. After your yes, `wf-pull` runs `bd dolt pull` and `bd dolt push` there, which sends your other projects' changes too, and `bd dolt pull` here. It does not send changes that are only in the list on the new machine.
+
+What would stop the move is checked before it sends the message, as far as it can be. Some things show only later, such as a task list that does not sync, a lost connection or a full disk. The sessions on the old machine can be closed by then. Nothing is lost: run the same command again.
 
 To do the steps yourself, leave out `--start`:
 
@@ -359,7 +363,7 @@ To do the steps yourself, leave out `--start`:
 
 Go on with the project on the new machine only. The old copy stays until you delete it.
 
-- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
+- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too, with one exception. With `--start`, the coordinator on the old machine updates `handoff.md`, `carry-forward.md` and `rulings.md` during the move. If yours were the same until then, and you did not change them since, they do not stop it, and they stay in the kept folder. If a run stops after that update, the next one cannot tell, and your older notes stop it. If you do not need what it names, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
 - **If it stops, or you stop it.** Until the project's folders are in place, everything on the new machine stays as it was, or is put back. That holds for Ctrl+C and a closed window too. After that, `wf-pull` says what is in place, which old folders it kept and what is missing. Nothing protects the project until it is registered, so start no session in it. In both cases, run the same command again. It also stops when something on the old machine changes while it copies. It names what changed, and the next run brings the new version.
 - **Another project on the new machine.** `wf-pull` stops when the profile's folder there belongs to another project, or when a folder of the project already has another profile. It names both, and gives the `wf-init --remove` command for an entry you do not need.
 - **A link in the profile.** If a folder in the profile on the new machine is a link, `wf-pull` does not write through it. Put a folder in its place. It also stops when there is a file where the profile's folder goes: rename that file.
@@ -370,7 +374,7 @@ Go on with the project on the new machine only. The old copy stays until you del
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 
-To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied.
+To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied. With `--start`, it also lists the sessions it would close, and closes none.
 
 ## Upgrades
 

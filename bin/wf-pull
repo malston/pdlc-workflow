@@ -63,13 +63,16 @@ the project there, in all its worktrees. If there are any, it copies nothing, an
 prints a message to paste into the coordinator there, so that everything is written
 down. Close the sessions, then run it again.
 
-With --start it does those steps for you. It sends the message to the coordinator
-there through Rex and waits until everything is written down. It shows a question
-that a session asks there, and never answers one. It lists the sessions and asks
-you once before it closes them. If your beads task list has issues of the project,
-it brings the list up to date on both machines with `bd dolt pull` and `bd dolt
-push`, which sends the changes of your other projects too. Then it copies, and runs
-wf-start here.
+With --start it does those steps for you. First it checks all that it can before it
+copies the project, and a move that it refuses then sends nothing and closes nothing.
+It sends the message to the coordinator there through Rex and waits until everything
+is written down. It shows a question that a session asks there, and never answers
+one. Then it lists the sessions and asks you once before it closes them. If your
+beads task list there has issues of the project, the same yes runs `bd dolt pull` and
+`bd dolt push` there, which sends the changes of your other projects too, and `bd
+dolt pull` here. Changes that are only in the list here are not sent. Then it copies,
+and runs wf-start here. When something stops it after the yes, the sessions there can
+be closed already. Nothing is lost then: run it again.
 
 It copies, into the same place under your home folder here:
   - each folder of the project with its git worktrees, work that is not committed,
@@ -86,10 +89,13 @@ file it copied, and stops if something there changed since it was copied. It
 registers the project last, and runs wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
-other machine does not have, wf-pull names it and stops. A kept folder may hold a
-copy of a protected folder, and then wf-pull says so. The copy on the other machine
-stays, so the project is then in two places: go on in one of them only. Without
---start, nothing on the other machine changes.
+other machine does not have, wf-pull names it and stops. An older note counts too.
+Only with --start, a handoff.md, carry-forward.md or rulings.md here does not count
+when it was the same as there until the message went out. If a run stops after that,
+an older note here stops the next one: rename the folder here. A kept folder may
+hold a copy of a protected folder, and then wf-pull says so. The copy on the other
+machine stays, so the project is then in two places: go on in one of them only.
+Without --start, nothing on the other machine changes.
 
 It also stops when the profile's folder here belongs to another project, when a
 folder of the project already has another profile here, and when it would write
@@ -101,7 +107,7 @@ in place, everything here stays as it was, or is put back. After that, it says w
 is missing. Run it again to go on.
 
 It needs ssh to the other machine with no password prompt, and rsync, git, claude
-and claude-kit on both, with the project's kit.
+and claude-kit on both, with the project's kit. With --start it needs Rex on both too.
 """
 
 
@@ -1462,7 +1468,8 @@ def main():
     parser.add_argument("--from", dest="host", metavar="HOST", required=True, help="the other machine, as ssh knows it")
     parser.add_argument("--dry-run", action="store_true", help=(
         "look for open sessions and for work that is only here, say what would be copied, and copy nothing. A real run checks more: the "
-        "files of the profile, the conversation, and what changed while it copied"
+        "files of the profile, the conversation, and what changed while it copied. With --start it also says which sessions it would "
+        "close, and sends, closes and pushes nothing. Since it copies nothing, it cannot check the profile or the conversation then either"
     ))
     parser.add_argument("--start", action="store_true",
                         help="also prepare and close its sessions there, after asking you, and start it here at the end")
