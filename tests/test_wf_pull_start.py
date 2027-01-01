@@ -7,6 +7,7 @@ machine, which it reaches as `REX_SERVER=ssh://other-mac`, and logs what is type
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_wf_pull import REPO, WfPullTest as Moving  # noqa: E402
+from test_wf_pull import REPO, SESSION, WfPullTest as Moving  # noqa: E402
 
 FAKE_REX = f"""#!{sys.executable}
 import json, os, re, subprocess, sys
@@ -34,7 +35,7 @@ elif args[:2] == ["block", "ls"]:
 elif args[:2] == ["block", "call"]:
     print(json.dumps({{"foreground": {{"name": "claude", "argv0": "claude"}}}} if there else {{}}))
 elif args[0] == "capture":
-    screens = sessions[name]
+    screens = sessions[name] or sys.exit("rex: cannot read the screen")
     print(screens[0])
     if len(screens) > 1:
         sessions[name] = screens[1:]
@@ -66,11 +67,11 @@ assert args[0] == "-C" and Path(args[1]).is_dir(), args
 assert not [name for name in os.environ if name.startswith("GIT_") and name != "GIT_CONFIG_NOSYSTEM"], "wf-pull's own git settings"
 with Path(os.environ["FAKE_STATE"], "bd.log").open("a") as log:
     log.write(" ".join([where, *args[2:]]) + "\\n")
-if args[2] == "list":
+if " ".join([where, *args[2:]]) == os.environ.get("FAKE_BD_FAILS"):
+    sys.exit("Error: merge conflict in issues")
+elif args[2] == "list":
     print("Warning: the list is a day old", file=sys.stderr)
     print(os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1"}}]'))
-elif " ".join([where, *args[2:]]) == os.environ.get("FAKE_BD_FAILS"):
-    sys.exit("Error: merge conflict in issues")
 else:
     print("Push complete." if args[-1] == "push" else "Pull complete.")
 """
@@ -204,7 +205,7 @@ class StartTest(Moving):
         """Such as the answer to a question of a session there, which wf-pull shows while it waits."""
         for early in ("y\n", "y"):  # the terminal holds a line with no end back, and the Enter that comes later would end it
             with self.subTest(early):
-                self.open_there(**{"acme-coordinator": [IDLE, IDLE, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
+                self.open_there(**{"acme-coordinator": [IDLE, IDLE, IDLE, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
                 result = self.start(earlier=[("asks something", early)], answer="\n")
                 self.assertIn(PROMPT, result.stdout)
                 self.assert_stopped(result, "Nothing was closed")
@@ -227,7 +228,7 @@ class StartTest(Moving):
         self.assertEqual(self.closed(), [])
 
     def test_shows_an_open_question_and_goes_on_after_the_answer(self):
-        self.open_there(**{"acme-coordinator": [IDLE, IDLE, PROMPT, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
+        self.open_there(**{"acme-coordinator": [IDLE, IDLE, IDLE, PROMPT, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
         result = self.start()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("acme-coordinator asks something"), 1, result.stdout)
@@ -253,8 +254,8 @@ class StartTest(Moving):
         self.assertEqual(self.typed(), [])
 
     def test_a_session_that_goes_back_to_work_is_not_closed(self):
-        # Idle for the two looks, and busy once the owner has said yes.
-        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, IDLE, BUSY]})
+        # Idle before the message and for the two looks after it, and busy once the owner has said yes.
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, IDLE, IDLE, BUSY]})
         self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more")
         self.assertEqual(self.closed(), [])
 
@@ -274,12 +275,81 @@ class StartTest(Moving):
         self.assert_stopped(self.start(), "acme-coordinator is not open", "acme-advisor")
         self.assertEqual(self.typed(), [])
 
-    def test_a_move_it_would_refuse_closes_nothing(self):
-        self.write(self.new / "mine.txt", "only here\n")
+    def assert_sends_nothing(self, result, *shown):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        for text in shown:
+            self.assertIn(text, result.stderr)
+        self.assertEqual((self.typed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_move_it_would_refuse_sends_nothing_and_closes_nothing(self):
+        sealed = '[[protected]]\nneedle = "acme-sealed"\nmessage = "ask"\n'
+        other = self.here / ".config/pdlc/acme-old"
+        self.make_profile(other, "acme")
+        cases = {
+            "work that is only here": ("work that is only on this machine", lambda: self.write(self.new / "mine.txt", "only here\n")),
+            "a link in the place": ("is a link or a file", lambda: self.link(self.new, self.here / "elsewhere")),
+            "another profile": ("already belongs to another profile", lambda: self.register(self.here, (other, self.new))),
+            "no such kit here": ("there is no kit called addy on this machine", lambda: self.write(self.here / "kits.conf", "main .claude\n")),
+            "a session here": ("is open on this machine", lambda: self.open_session(self.here, "acme-advisor", self.new)),
+            "a protected folder": ("protects a folder that the profile on other-mac does not", lambda: self.write(self.new_profile / "workflow.toml", sealed)),
+            "a file where the profile has a folder": ("is not a folder on this machine", lambda: self.write(self.new_profile, "a file\n")),
+            "a list that bd cannot read there": ("merge conflict in issues", lambda: self.env.update(FAKE_BD_FAILS="there list --label acme --all --limit 1 --json")),
+            "a place for the done file": ("cannot copy", lambda: self.write(self.profile / "workflow.toml", workflow.replace('.claude/advisor"', 'my notes"'))),
+        }
+        workflow = (self.profile / "workflow.toml").read_text()
+        shutil.copytree(self.tmp / "Users", self.tmp / "saved", symlinks=True)
+        env = dict(self.env)
+        for name, (shown, prepare) in cases.items():
+            with self.subTest(name):
+                prepare()
+                self.assert_sends_nothing(self.start(), shown)
+            shutil.rmtree(self.tmp / "Users")
+            shutil.copytree(self.tmp / "saved", self.tmp / "Users", symlinks=True)
+            self.env = dict(env)
+
+    def conversation_here(self):
+        """The one that a pull brought here."""
+        self.open_there()
+        self.assertEqual(self.pull().returncode, 0)
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+        return self.here / ".claude-addy/projects" / self.encoded(self.new) / f"{SESSION}.jsonl"
+
+    def test_a_conversation_that_went_on_here_sends_nothing(self):
+        """A plain pull accepts one that is only longer here, but the message makes the one there go on too."""
+        here = self.conversation_here()
+        with here.open("a") as out:
+            out.write("went on here\n")
+        self.assert_sends_nothing(self.start(), f"conversation {SESSION} is longer on this machine", f"rename {here}")
+        with self.transcript.open("a") as out:
+            out.write("went on there\n")
+        self.assert_sends_nothing(self.start(), f"conversation {SESSION} went on in both places", f"rename {here}")
+        self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
+
+    def test_a_longer_conversation_here_is_kept_when_no_message_goes_out(self):
+        here = self.conversation_here()
+        with here.open("a") as out:
+            out.write("went on here\n")
+        self.open_there()
+        self.assertEqual(self.start().returncode, 0)
+        self.assertIn("went on here", here.read_text())
+
+    def test_a_session_that_rex_cannot_read_sends_nothing(self):
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": []}))
+        self.assert_sends_nothing(self.start(), "on other-mac: ", "rex capture failed for acme-advisor")
+
+    def test_the_checks_before_the_message_leave_no_copy(self):
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "Nothing was closed")
+        self.assertNotIn("What was copied so far", result.stderr)
+        self.assertFalse(list(self.here.rglob("*wf-pull-partial*")))
+
+    def test_checks_the_profile_again_after_the_coordinator_wrote_everything_down(self):
+        self.write(self.new_profile / "private", "a file\n")
+        self.prepares(f"mkdir {self.profile}/private; echo x > {self.profile}/private/x\n")
         result = self.start()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("work that is only on this machine", result.stderr)
-        self.assertEqual(self.typed(), [])
+        self.assert_stopped(result, f"{self.new_profile}/private is a file on this machine")
+        self.assertEqual(result.stderr.count(f"{self.new_profile}.wf-pull-partial"), 1, result.stderr)
 
     def test_needs_a_terminal_only_when_it_has_to_ask(self):
         result = self.pull("acme", "--from", "other-mac", "--start")
@@ -296,7 +366,7 @@ class StartTest(Moving):
 
     def test_stops_when_beads_prints_something_else(self):
         self.open_there()
-        self.assert_stopped(self.start(FAKE_ISSUES="No issues"), "cannot read what bd prints on other-mac", "nothing was copied")
+        self.assert_stopped(self.start(FAKE_ISSUES="No issues"), "cannot read what bd prints on other-mac", "nothing was moved")
 
     def test_stops_when_inbox_toml_there_cannot_be_read(self):
         self.open_there()
@@ -363,13 +433,17 @@ class StartTest(Moving):
             self.git(self.repo, "worktree", "add", "-q", "--detach", str(tree))
         self.register(self.there, (self.profile, self.repo, self.there / "code/acme-gone"))
         self.git(self.repo, "init", "-q", ".venv/src/tool")
+        registry = self.there / ".config/pdlc/profiles.toml"
+        self.write(self.tmp / "registry", registry.read_text().replace(f'"{self.profile}"', f'"{self.profile}-2"'))
         self.prepares(f"git -C {self.repo} worktree remove {gone}\ngit -C {self.repo} worktree add -q -b added {added}\n"
-                      f"echo later > {added}/new.txt\necho changed > {outside}/app.py\n")
+                      f"echo later > {added}/new.txt\necho changed > {outside}/app.py\n"
+                      f"mv {self.profile} {self.profile}-2; cp {self.tmp}/registry {registry}\n")
         result = self.start()
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
         self.assertEqual((self.here / "code/acme-added/new.txt").read_text(), "later\n")
         self.assertFalse((self.here / "code/acme-old").exists())
         self.assertNotIn("acme-old", result.stdout)
+        self.assertTrue((self.here / ".config/pdlc/acme-2/workflow.toml").exists())
         for named in (f"the worktree {outside}", f"Passed over {self.there}/code/acme-gone", f"{self.repo}/.venv/src/tool"):
             self.assertEqual(result.stdout.count(named), 1, result.stdout)
 
