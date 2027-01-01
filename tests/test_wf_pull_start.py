@@ -1091,9 +1091,12 @@ class StartTest(Moving):
 
     # A note here that was the same there until the message made the coordinator there update it
 
-    def assert_work_here_stops_it(self, result, name):
+    def assert_work_here_stops_it(self, result, *names):
+        """It names these files and no other work. They come in the order of the file system, which is not the same on each computer."""
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(result.stderr, f"work that is only on this machine:\n  the file .*{name}\n")
+        self.assertIn(" has work that is only on this machine:\n", result.stderr)
+        shown = result.stderr.split(" has work that is only on this machine:\n")[1].split("\nNo project was changed.")[0].splitlines()
+        self.assertEqual(sorted(shown), sorted(f"  the file ./{name}" for name in names))
         self.assertFalse(list(self.here.rglob("*before-pull*")))
         self.assertEqual(self.typed("here"), [])
 
@@ -1112,7 +1115,7 @@ class StartTest(Moving):
         self.pull_once()
         self.prepares(f"echo prepared >> {self.repo}/.claude/advisor/handoff.md; echo mine >> {self.new}/.claude/advisor/handoff.md\n")
         result = self.start()
-        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assert_work_here_stops_it(result, ".claude/advisor/handoff.md")
         self.assertIn("Nothing was closed", result.stderr)
         self.assertEqual(result.stderr.count("ompare the two before you copy it"), 1, result.stderr)
         self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
@@ -1122,7 +1125,7 @@ class StartTest(Moving):
         self.prepares(f"echo prepared >> {self.repo}/.claude/advisor/handoff.md\n")
         self.after_rsync(f'case "$*" in */code/acme/*) echo mine >> {self.new}/.claude/advisor/handoff.md;; esac')
         result = self.start()
-        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assert_work_here_stops_it(result, ".claude/advisor/handoff.md")
         self.assertIn("(handoff.md), so compare the two before you copy it", result.stderr)
         self.assertTrue((self.new / ".claude/advisor/handoff.md").read_text().endswith("mine\n"))
 
@@ -1130,7 +1133,7 @@ class StartTest(Moving):
         self.pull_once()
         self.write(self.repo / ".claude/advisor/handoff.md", "newer\n")
         result = self.start()
-        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assert_work_here_stops_it(result, ".claude/advisor/handoff.md")
         self.assert_sends_nothing(result)
 
     def test_a_file_that_is_no_note_closes_nothing(self):
@@ -1156,7 +1159,7 @@ class StartTest(Moving):
         for start in (self.pull, self.start):
             with self.subTest(start.__name__):
                 result = start()
-                self.assert_work_here_stops_it(result, "/handoff.md")
+                self.assert_work_here_stops_it(result, ".claude/advisor/handoff.md")
                 self.assertEqual((self.typed(), self.beads()), ([], []))
                 self.assertIn("other-mac. A note here can be older than the one there (handoff.md), so compare the two before you copy it. If you", result.stderr)
 
@@ -1182,7 +1185,7 @@ class StartTest(Moving):
             self.write(self.new / name, f"only here, in {name}\n")
         self.open_there()
         result = self.pull()
-        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assert_work_here_stops_it(result, *others)
         self.assertNotIn("ompare the two", result.stderr)
 
     def test_a_note_that_changes_there_later_stops_it_when_no_message_went_out(self):
@@ -1190,14 +1193,14 @@ class StartTest(Moving):
         self.pull_once()
         self.open_there()
         self.after_rsync(f'case "$*" in *{self.profile}/*) [ ! -e {self.tmp}/once ] || echo later >> {self.repo}/.claude/advisor/handoff.md; touch {self.tmp}/once;; esac')
-        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+        self.assert_work_here_stops_it(self.start(), ".claude/advisor/handoff.md")
 
     def test_a_note_that_changed_here_after_the_message_is_not_old_later_either(self):
         """It is the same as the one there when wf-pull looks before the question, and then the one there changes once more."""
         self.pull_once()
         self.prepares("".join(f"echo both >> {repo}/.claude/advisor/handoff.md\n" for repo in (self.repo, self.new)))
         self.after_rsync(f'case "$*" in *{self.profile}/*) [ ! -e {self.tmp}/once ] || echo later >> {self.repo}/.claude/advisor/handoff.md; touch {self.tmp}/once;; esac')
-        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+        self.assert_work_here_stops_it(self.start(), ".claude/advisor/handoff.md")
 
     def test_a_new_worktree_there_whose_place_here_has_work_closes_nothing(self):
         self.write(self.here / "code/acme-added/mine.txt", "only here\n")
