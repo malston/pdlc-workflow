@@ -28,12 +28,19 @@ with (state / "rex.log").open("a") as log:
     log.write(json.dumps(["there" if there else "here", *args]) + "\\n")
 sessions = json.loads((state / "rex.json").read_text()) if there else {{}}
 name = args[args.index("-s") + 1].removeprefix("id-") if "-s" in args else ""
+# What is in front in each terminal of a Rex session: the process of the Claude with that name, a shell, or nothing that Rex can say.
+fronts = json.loads((state / "front.json").read_text()).get(name, [name]) if (state / "front.json").exists() else [name]
+front = fronts[int(args[args.index("-b") + 1].removeprefix("b"))] if "-b" in args else ""
+
+def process(front):
+    found = [s["pid"] for s in json.loads(running.read_text()) if s["name"] == front and s.get("pid")]
+    return {{"pid": found[0], "name": "claude", "argv0": "claude"}} if found else {{"pid": 9, "name": "zsh", "argv0": "-zsh"}}
 if args[:2] == ["session", "ls"]:
-    print(json.dumps({{"sessions": [{{"label": n, "session_id": "id-" + n}} for n in [*sessions, *os.environ.get("FAKE_TWICE_IN_REX", "").split()]]}}))
+    print('{{"sessions": null}}' if "FAKE_REX_NULL" in os.environ else json.dumps({{"sessions": [{{"label": n, "session_id": "id-" + n}} for n in [*sessions, *os.environ.get("FAKE_TWICE_IN_REX", "").split()]]}}))
 elif args[:2] == ["block", "ls"]:
-    print(json.dumps({{"blocks": [{{"block_id": "b", "flavor": "com.superlogical.terminal.shell"}}]}}))
+    print(json.dumps({{"blocks": [{{"block_id": f"b{{n}}", "flavor": "com.superlogical.terminal.shell"}} for n in range(len(fronts))]}}))
 elif args[:2] == ["block", "call"]:
-    print(json.dumps({{"foreground": {{"name": "claude", "argv0": "claude"}}}} if there else {{}}))
+    print(json.dumps({{"foreground": process(front)}} if there and front else {{}}))
 elif args[0] == "capture":
     screens = sessions[name] or sys.exit("rex: cannot read the screen")
     if isinstance(screens[0], list):  # what happens there while this screen is read, and the screen
@@ -51,11 +58,11 @@ elif args[0] == "send" and there:
         Path(done[1]).parent.mkdir(parents=True, exist_ok=True)
         Path(done[1]).write_text((state / "answer").read_text())
     if text == "/exit" and name not in os.environ.get("FAKE_STAYS_OPEN", "").split():
-        running.write_text(json.dumps([s for s in json.loads(running.read_text()) if s["name"] != name]))
+        running.write_text(json.dumps([s for s in json.loads(running.read_text()) if s.get("pid") != process(front)["pid"]]))
 elif args[0] == "new":
     if os.environ.get("FAKE_NEW_FAILS"):
         sys.exit("rex: no room for a new session")
-    print(json.dumps({{"session_id": "new", "initial_windows": [{{"block_ids": ["b"]}}]}}))
+    print(json.dumps({{"session_id": "new", "initial_windows": [{{"block_ids": ["b0"]}}]}}))
 elif args[:2] == ["client", "ls"]:
     print('{{"clients": []}}')
 """
@@ -134,13 +141,14 @@ class StartTest(Moving):
 
     def open_there(self, **sessions):
         self.write(self.there / ".claude-addy/running.json", json.dumps([
-            {"name": name, "cwd": str(self.repo), "status": "idle", "pid": 7} for name in sessions]))
+            {"name": name, "cwd": str(self.repo), "status": "idle", "pid": 101 + n} for n, name in enumerate(sessions)]))
         (self.state / "rex.json").write_text(json.dumps(sessions))
 
     def also_open(self, *more, screens=(IDLE,), during_the_wait=False):
         """More sessions there, as pairs of a name and a folder. Rex has each one that has a name."""
         running, rex = self.there / ".claude-addy/running.json", self.state / "rex.json"
-        entries = [*json.loads(running.read_text()), *({"name": name, "cwd": str(folder), "pid": 7} for name, folder in more)]
+        entries = json.loads(running.read_text())
+        entries += [{"name": name, "cwd": str(folder), "pid": 101 + len(entries) + n} for n, (name, folder) in enumerate(more)]
         names = json.loads(rex.read_text()) | {name: list(screens) for name, _ in more if name}
         if during_the_wait:
             self.write(self.state / "running.later", json.dumps(entries))
@@ -149,6 +157,20 @@ class StartTest(Moving):
         else:
             running.write_text(json.dumps(entries))
             rex.write_text(json.dumps(names))
+
+    def in_front(self, **fronts):
+        """What is in front in each terminal of a Rex session there: the name of a Claude session, "a shell", or "" when Rex cannot say."""
+        self.write(self.state / "front.json", json.dumps(fronts))
+
+    def now_open(self, change):
+        """A shell command that changes the open sessions there, to what `change` makes of the entries of now."""
+        running = self.there / ".claude-addy/running.json"
+        self.write(self.state / "running.changed", json.dumps(change(json.loads(running.read_text()))))
+        return f"cp {self.state}/running.changed {running}"
+
+    def replaced(self, name, without=()):
+        """Such a command: the session is closed, and a new one with its name is open."""
+        return self.now_open(lambda entries: [{**s, "pid": 999} if s["name"] == name else s for s in entries if s["name"] not in without])
 
     def start(self, *more, answer="y\n", earlier=(), **env):
         """Run it in a terminal where the owner types the answer once the question is on the screen.
@@ -405,7 +427,8 @@ class StartTest(Moving):
         opens = f"cp {self.state}/running.later {self.there}/.claude-addy/running.json"
         names = {"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[opens, IDLE], IDLE], "acme-build-1": [IDLE]}
         (self.state / "rex.json").write_text(json.dumps(names))
-        self.assert_closed_nothing(self.start(), f"that the question did not name:\n  acme-build-1, in {self.repo}\n")
+        self.assert_stopped(self.start(), f"that the question did not name:\n  acme-build-1, in {self.repo}\nNothing was closed, pushed or moved.")
+        self.assertEqual((self.closed(), self.beads()), ([], []))
 
     def test_a_session_of_the_project_that_opens_during_the_wait_closes_nothing(self):
         """Nobody told it to write anything down."""
@@ -430,10 +453,128 @@ class StartTest(Moving):
         self.assertEqual(self.closed(), ["id-acme-coordinator"])
 
     def test_a_session_that_closes_between_the_two_looks_after_the_yes_gets_nothing(self):
-        closes = f"echo '{json.dumps([{'name': 'acme-coordinator', 'cwd': str(self.repo), 'pid': 7}])}' > {self.there}/.claude-addy/running.json"
-        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[closes, IDLE]]})
+        running = self.there / ".claude-addy/running.json"
+        self.write(self.state / "running.later", json.dumps(json.loads(running.read_text())[:1]))
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[f"cp {self.state}/running.later {running}", IDLE]]})
         self.assertEqual(self.start().returncode, 0)
         self.assertEqual(self.closed(), ["id-acme-coordinator"])
+
+    # A session is known by its process. A new one with the same name is another one, and nobody told it to write anything down.
+
+    def test_a_session_that_was_replaced_closes_nothing(self):
+        during, question = "opened after the message went out", "that the question did not name"
+        for name in ("acme-advisor", "acme-coordinator"):
+            for moment, shown in (("during the wait", during), ("while it asks", question), ("between the two looks after the yes", question)):
+                with self.subTest(name, moment=moment):
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    (self.state / "prepares.sh").unlink(missing_ok=True)
+                    replace, earlier = self.replaced(name), []
+                    if moment == "during the wait":
+                        self.prepares(replace)
+                    elif moment == "while it asks":
+                        earlier = [(QUESTION, lambda: subprocess.run(replace.split(), check=True))]
+                    else:
+                        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[replace, IDLE], IDLE]}))
+                    self.assert_stopped(self.start(earlier=earlier), f"{shown}:\n  {name}, in {self.repo}\n", "Nothing was closed, pushed or moved")
+                    self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], int(shown == question)))
+
+    def test_a_session_that_was_replaced_right_before_its_exit_gets_nothing(self):
+        names = {"acme-coordinator": [IDLE], "acme-build-1": [IDLE], "acme-advisor": [IDLE]}
+        self.open_there(**names)
+        replace = self.replaced("acme-advisor", without=["acme-build-1"])
+        (self.state / "rex.json").write_text(json.dumps({**names, "acme-advisor": [IDLE] * 5 + [[replace, IDLE], IDLE]}))
+        self.assert_stopped(self.start(), f":\n  acme-advisor, in {self.repo}\n", "Nothing was moved. Closed already: acme-build-1.")
+        self.assertEqual((self.closed(), self.beads()), (["id-acme-build-1"], []))
+
+    def test_a_session_that_is_gone_right_before_its_exit_gets_nothing(self):
+        gone = self.now_open(lambda entries: entries[:1])
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 5 + [[gone, IDLE]]})
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-coordinator"])
+
+    def test_a_session_that_changed_its_folder_in_the_project_is_the_same_one(self):
+        move = self.now_open(lambda entries: [{**s, "cwd": str(self.build)} for s in entries])
+        result = self.start(earlier=[(QUESTION, lambda: subprocess.run(move.split(), check=True))])
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_what_changes_there_right_before_the_message_goes_out(self):
+        """It looks again then. The first look reads each screen once."""
+        new = {"name": "acme-build-1", "cwd": str(self.repo), "pid": 999}
+        cases = {
+            "one opens": (lambda: self.now_open(lambda entries: [*entries, new]), f"before the message could go out:\n  acme-build-1, in {self.repo}\n"),
+            "the coordinator is replaced": (lambda: self.replaced("acme-coordinator"), f"before the message could go out:\n  acme-coordinator, in {self.repo}\n"),
+            "the coordinator is gone": (lambda: self.now_open(lambda entries: entries[1:]), "acme-coordinator is not open on other-mac"),
+        }
+        names = {"acme-coordinator": [IDLE], "acme-advisor": [IDLE], "acme-build-1": [IDLE]}
+        for name, (change, shown) in cases.items():
+            with self.subTest(name):
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                (self.state / "rex.json").write_text(json.dumps({**names, "acme-advisor": [[change(), IDLE], IDLE]}))
+                self.assert_sends_nothing(self.start(), shown)
+
+    def test_sends_nothing_when_the_rex_session_of_that_name_does_not_hold_that_process(self):
+        for name in ("acme-advisor", "acme-coordinator"):
+            for front in ("other-coordinator", "a shell", ""):
+                for more in ((), ("--dry-run",)):
+                    with self.subTest(name, front=front, more=more):
+                        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                        self.also_open(("other-coordinator", self.there / "code/other"))
+                        self.in_front(**{name: [front]})
+                        self.assert_sends_nothing(self.start(*more), f":\n  {name}, in {self.repo}\n", "with /exit")
+
+    def test_closes_the_projects_coordinator_last_when_another_name_ends_the_same_way(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-data-coordinator": [IDLE]})
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual(self.closed(), ["id-acme-data-coordinator", "id-acme-coordinator"])
+
+    def test_closes_a_session_that_is_in_another_terminal_of_its_rex_session(self):
+        self.in_front(**{"acme-advisor": ["a shell", "acme-advisor"]})
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_a_session_with_no_process_sends_nothing(self):
+        for process in ({"pid": None}, {}):
+            for more in ((), ("--dry-run",)):
+                with self.subTest(process, more=more):
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    self.write(self.there / ".claude-addy/running.json", json.dumps([
+                        {"name": "acme-coordinator", "cwd": str(self.repo), "pid": 101}, {"name": "acme-advisor", "cwd": str(self.repo), **process}]))
+                    self.assert_sends_nothing(self.start(*more), f"process:\n  acme-advisor, in {self.repo}\n", "with /exit")
+
+    def test_a_link_to_a_config_folder_there_does_not_make_two_of_each_session(self):
+        (self.there / ".claude-second").symlink_to(self.there / ".claude-addy")
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        for name in ("acme-advisor", "acme-coordinator"):
+            self.assertEqual(result.stdout.count(f"  {name}, in {self.repo}\n"), 1, result.stdout)
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_two_entries_with_one_process_are_one_session(self):
+        """Such as when it went to another folder while the lists were read."""
+        self.write(self.there / ".claude-second/running.json", json.dumps([{"name": "acme-advisor", "cwd": str(self.build), "pid": 102}]))
+        (self.there / ".claude-second/projects").mkdir()
+        result = self.start("--dry-run")
+        self.assertEqual((result.returncode, result.stderr, result.stdout.count("  acme-advisor, in ")), (0, "", 1), result.stdout)
+
+    def test_null_for_the_sessions_of_rex_is_an_empty_list(self):
+        self.assert_sends_nothing(self.start(FAKE_REX_NULL="1"), "Rex has none with that name", f"  acme-advisor, in {self.repo}\n")
+
+    def test_a_session_is_closed_when_its_process_is_gone(self):
+        """A screen is read for the eighth time once /exit is typed there."""
+        cases = {
+            "the same process under another name": (lambda: self.now_open(lambda entries: [entries[0], {**entries[1], "name": "renamed", "cwd": "/"}]), "acme-advisor did not close"),
+            "another process with that name": (lambda: self.replaced("acme-advisor"), f"that the question did not name:\n  acme-advisor, in {self.repo}\nNothing was moved. Closed already: acme-advisor."),
+        }
+        for name, (change, shown) in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 7 + [[change(), IDLE], IDLE]}))
+                self.assert_stopped(self.start(FAKE_STAYS_OPEN="acme-advisor", WF_PULL_CLOSE_SECONDS="0.5"), shown)
+                self.assertEqual((self.closed(), self.beads()), (["id-acme-advisor"], []))
 
     def test_says_who_said_that_everything_is_written_down(self):
         result = self.start(answer="n\n")
