@@ -93,7 +93,8 @@ file it copied, and stops if something there changed since it was copied. It
 registers the project last, and runs wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
-other machine does not have, wf-pull names it and stops. An older note counts too.
+other machine does not have, wf-pull names it and stops. An older note counts too, so
+compare it with the one there before you copy it.
 Only with --start, a handoff.md, carry-forward.md or rulings.md here does not count
 when it was the same as there until the message went out. If a run stops after that,
 an older note here stops the next one: rename the folder here. A kept folder may
@@ -629,6 +630,9 @@ class Pull:
             )
         return result.stdout
 
+    def is_note(self, path):
+        return path.parent == self.state_folder and path.name in STATE_NOTES
+
     def own_work(self, folder, expected):
         """What the folder on this machine has that the other machine's does not.
 
@@ -644,19 +648,15 @@ class Pull:
             kind, value = theirs.get(name, ("", ""))
             return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
 
-        def is_note(name):
-            path = place / name
-            return path.parent == self.state_folder and path.name in STATE_NOTES
-
         def is_old_note(name):
             """Whether this note was the same there until the message of --start had the coordinator there update it, and did not change here."""
-            return is_note(name) and self.old_notes.get(place / name) == ours[name]
+            return self.is_note(place / name) and self.old_notes.get(place / name) == ours[name]
 
-        self.same_notes.update({place / name: ours[name] for name in ours if is_note(name) and is_there(name)})
+        self.same_notes.update({place / name: ours[name] for name in ours if self.is_note(place / name) and is_there(name)})
 
         def is_from_wf_init(name):
             path = place / name
-            return is_note(name) and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
+            return self.is_note(path) and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
 
         # Each folder with a file in it, at any depth, that is not the same there, .git included.
         changed = {parent for name in {*ours, *theirs} if ours.get(name) != theirs.get(name) for parent in Path(name).parents}
@@ -717,8 +717,8 @@ class Pull:
             found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in every_repo]
         return found
 
-    def check_here(self, folders, every):
-        """Refuse to replace a folder that has work of its own."""
+    def check_here(self, folders, every, compare=True):
+        """Refuse to replace a folder that has work of its own. `compare` is whether to say that a note here can be the older one."""
         expected = {self.local(folder).resolve() for folder in every}
         self.same_notes = {}
         for folder in folders:
@@ -727,9 +727,11 @@ class Pull:
                 raise PullError(f"{place} is a link or a file. Move it away, then run wf-pull again.")
             found = self.own_work(folder, expected) if place.exists() else []
             if found:
+                notes = sorted(Path(entry).name for entry in found if self.is_note(place / entry.removeprefix("the file ")))
+                older = f" A note here can be older than the one there ({', '.join(notes)}), so compare the two before you copy it." if notes and compare else ""
                 raise PullError(
                     f"{place} has work that is only on this machine:\n{some(found)}\nNo project was changed. Push it or copy it "
-                    f"to {self.there.name}. If you do not need it, rename the folder. Then run wf-pull again."
+                    f"to {self.there.name}.{older} If you do not need it, rename the folder. Then run wf-pull again."
                 )
         self.tracked_here = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
 
@@ -813,7 +815,7 @@ class Pull:
             project, folders, every, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
             self.check_closed_here(project, every)
             try:
-                self.check_here(folders, every)
+                self.check_here(folders, every, compare=False)
             except PullError as exc:
                 raise PullError(
                     f"{exc}\nNothing was closed. The coordinator on {self.there.name} has just written everything down, so a file here can "

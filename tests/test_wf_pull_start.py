@@ -580,13 +580,16 @@ class StartTest(Moving):
         result = self.start()
         self.assert_work_here_stops_it(result, "/handoff.md")
         self.assertIn("Nothing was closed", result.stderr)
+        self.assertEqual(result.stderr.count("ompare the two before you copy it"), 1, result.stderr)
         self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
 
     def test_a_note_that_changes_here_during_the_copy_puts_nothing_in_place(self):
         self.pull_once()
         self.prepares(f"echo prepared >> {self.repo}/.claude/advisor/handoff.md\n")
         self.after_rsync(f'case "$*" in */code/acme/*) echo mine >> {self.new}/.claude/advisor/handoff.md;; esac')
-        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+        result = self.start()
+        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assertIn("(handoff.md), so compare the two before you copy it", result.stderr)
         self.assertTrue((self.new / ".claude/advisor/handoff.md").read_text().endswith("mine\n"))
 
     def test_a_note_that_was_not_the_same_before_the_message_sends_nothing(self):
@@ -621,6 +624,32 @@ class StartTest(Moving):
                 result = start()
                 self.assert_work_here_stops_it(result, "/handoff.md")
                 self.assertEqual((self.typed(), self.beads()), ([], []))
+                self.assertIn("other-mac. A note here can be older than the one there (handoff.md), so compare the two before you copy it. If you", result.stderr)
+
+    def test_says_to_compare_an_older_note_that_the_list_does_not_show(self):
+        self.pull_once()
+        for name in ("rulings.md", "handoff.md"):
+            self.write(self.repo / ".claude/advisor" / name, "newer\n")
+        for number in range(11):  # a tag comes before a file in the list
+            self.git(self.new, "tag", f"only-here-{number}", self.git(self.new, "commit-tree", "HEAD^{tree}", "-m", f"{number}"))
+        self.open_there()
+        result = self.pull()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertNotIn("advisor/rulings.md", result.stderr)
+        self.assertIn("  and 3 more\n", result.stderr)
+        self.assertIn("(handoff.md, rulings.md), so compare the two before you copy it", result.stderr)
+
+    def test_says_nothing_of_an_older_note_for_another_file(self):
+        others = ".claude/advisor/tasks.md", ".claude/advisor/reports/handoff.md", "plans/handoff.md"
+        for name in others:
+            self.write(self.repo / name, "first\n")
+        self.pull_once()
+        for name in others:
+            self.write(self.new / name, f"only here, in {name}\n")
+        self.open_there()
+        result = self.pull()
+        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assertNotIn("ompare the two", result.stderr)
 
     def test_a_note_that_changes_there_later_stops_it_when_no_message_went_out(self):
         """It was the same when wf-pull first looked. The profile is copied twice: for the checks, and for the move."""
