@@ -346,14 +346,19 @@ class StartTest(Moving):
     def test_shows_each_new_question_of_a_session_once(self):
         second = PROMPT.replace("proceed", "delete the folder")
         chosen = PROMPT.replace(" 1. Yes", " \u276f 1. Yes\n   2. No"), PROMPT.replace(" 1. Yes", "   1. Yes\n \u276f 2. No")
-        ticking = [f" Another agent works, {n} seconds\n{PROMPT}" for n in range(6)]
+        def ticking(question, *times):
+            return [f" Another agent works ({time})\n{question}" for time in times]
+
+        seconds, minute = [f"{n}s" for n in range(6)], ["58s", "59s", "1m 0s", "1m 1s", "1m 2s", "1m 3s"]
         cases = {  # the screens of the advisor while wf-pull waits, and how often each question is shown
             "right after the first": ([PROMPT] * 3 + [second] * 4, 1, 1),
             "after one look at the first": ([PROMPT] + [second] * 4, 0, 1),
             "the first one comes back": ([PROMPT] * 2 + [second] * 2 + [PROMPT] * 2, 2, 1),
             "the same one again, after an answer": ([PROMPT] * 3 + [BUSY] + [PROMPT] * 3, 2, 0),
             "the owner moves between the answers": ([chosen[0]] * 3 + [chosen[1]] * 3, 1, 0),
-            "something above it changes at every look": (ticking, 1, 0),
+            "something above it changes at every look": (ticking(PROMPT, *seconds), 1, 0),
+            "such a line, and a second question right after the first": (ticking(PROMPT, *seconds[:3]) + ticking(second, *seconds), 1, 1),
+            "such a line goes from seconds to minutes": (ticking(PROMPT, *minute), 1, 0),
         }
         for name, (screens, first_shown, second_shown) in cases.items():
             with self.subTest(name):

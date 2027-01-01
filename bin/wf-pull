@@ -51,6 +51,7 @@ HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_.@+/-]+")  # rsync gives a path to a shell on the other machine
 # What can stand between host: and a path on it, as in host:"/path" or host:{/one,/two}. A quote can have a backslash, as in TOML.
 OPENING = re.compile(r"""(?<=:)((\\*['"{])+|(\\*['"])*\\*\{[^\s{}]*,(\\*['"])*)\Z""")
+NUMBER = re.compile(r"\b\d\w*([.,:]\d\w*)*")  # with its unit, as in 59s, 1m 0s or 1.2k
 SHOWN = 10
 # How often it looks at the sessions there, how long they get to prepare, and how long one gets to close.
 POLL_SECONDS = float(os.environ.get("WF_PULL_POLL_SECONDS", 5))
@@ -977,7 +978,8 @@ class Pull:
                 before, shown = asked.pop(name, (None, None))
                 if state == "prompt":
                     waiting.append(f"{name} asks something")
-                    question = screen.replace("\u276f", " ").split()  # the mark moves when the owner goes from one answer to the next
+                    # The mark moves when the owner goes from one answer to the next, and a line above the question can count seconds.
+                    question = "".join(NUMBER.sub("", screen.replace("\u276f", " ")).split())
                     # Another question must stay for two looks, or a line above it that always changes would show it each time.
                     if before and (not shown or question == before != shown):
                         shown = question
