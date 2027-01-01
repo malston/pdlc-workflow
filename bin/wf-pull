@@ -70,11 +70,11 @@ With --start it does those steps for you. First it checks all that it can before
 copies the project, and a move that it refuses then sends nothing and closes nothing.
 It sends the message to the coordinator there through Rex and waits until that one
 says that everything is written down. It shows each question that a session asks
-there, or names the session when its screen does not show it, and never answers one.
-A session is idle only when Claude Code and its screen both say so. Then it lists the
-sessions and asks you once before it closes them. After your yes it looks at all of
-them again, and closes nothing when one is at work, or when one is open that the
-question did not name.
+there, or names the session when wf-pull does not see the question on its screen, and
+never answers one. A session is idle only when Claude Code and its screen both say so.
+Then it lists the sessions and asks you once before it closes them. After your yes it
+looks at all of them again, and closes nothing when one is at work, or when one is open
+that the question did not name.
 
 It closes only the sessions of the project's own roles: the name starts with the
 project's prefix and a dash, and the folder is in the project. Any other open session
@@ -1012,7 +1012,7 @@ class Pull:
                     waiting.append(f"{name} waits for you ({what})")
                     unseen[name] = looks + 1
                     if looks == 1:  # not at the first look, since the owner can answer after the status and before the screen is read
-                        say(f"\n{name} waits for you on {self.there.name} ({what}), and its screen does not show the question. Answer it there, and wf-pull goes on.")
+                        say(f"\n{name} waits for you on {self.there.name} ({what}), and wf-pull does not see the question on its screen. Answer it there, and wf-pull goes on.")
                 elif "busy" in (state, status):
                     waiting.append(f"{name} is still working")
                     if answer and name not in told:
@@ -1038,7 +1038,7 @@ class Pull:
         return open_now
 
     def is_idle(self, session):
-        """Whether Claude Code says so, and the screen too. A scrolled screen reads as idle, and only the screen shows a shell in the background."""
+        """Whether Claude Code says so, and the screen too. A screen that is scrolled up reads as idle while the session works."""
         return session.status == "idle" and self.session_there("state", session.name, "15").split("\n")[0] == "idle"
 
     def close(self, session, look_again, every_session):
