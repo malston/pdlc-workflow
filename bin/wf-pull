@@ -70,16 +70,19 @@ With --start it does those steps for you. First it checks all that it can before
 copies the project, and a move that it refuses then sends nothing and closes nothing.
 It sends the message to the coordinator there through Rex and waits until that one
 says that everything is written down. It shows each question that a session asks
-there, and never answers one. Then it lists the sessions and asks you once before it
-closes them. After your yes it looks at all of them again, and closes nothing when
-one is at work, or when one is open that the question did not name.
+there, or names the session when its screen does not show it, and never answers one.
+A session is idle only when Claude Code and its screen both say so. Then it lists the
+sessions and asks you once before it closes them. After your yes it looks at all of
+them again, and closes nothing when one is at work, or when one is open that the
+question did not name.
 
 It closes only the sessions of the project's own roles: the name starts with the
 project's prefix and a dash, and the folder is in the project. Any other open session
 that has one of the two stops it, such as one of a project that is registered in a
-folder inside this one. So does a name that is there twice, and a session that does not
-run in the Rex session with its name. Close those yourself. A new session with the name
-of one that was closed counts as another one.
+folder inside this one. So does a name that is there twice, a session that does not
+run in the Rex session with its name, and one of which Claude Code does not say whether
+it is at work. Close those yourself. A new session with the name of one that was
+closed counts as another one.
 
 If your beads task list there has issues of the project, the same yes runs `bd dolt
 pull` and `bd dolt push` there, which sends the changes of your other projects too,
@@ -288,6 +291,8 @@ class Session:
     name: str
     folder: str
     process: int | None
+    status: str | None  # what Claude Code says while the process is alive: busy, waiting or idle
+    waits_for: str  # with waiting, what it waits for, such as a permission prompt
     counts: bool  # whether it has the project's prefix or is in one of its folders
     own: bool  # whether both are so, and it is not of another project that is registered there
 
@@ -647,7 +652,8 @@ class Pull:
                 name, inside = str(session.get("name") or ""), depth(place, folders)
                 signs = name.startswith(f"{project.name}-"), inside > 0
                 own = all(signs) and not name.startswith(longer) and depth(place, others) <= inside
-                found.append(Session(name or "a session with no name", str(session.get("cwd")), session.get("pid"), any(signs), own))
+                found.append(Session(name or "a session with no name", str(session.get("cwd")), session.get("pid"), session.get("status"),
+                                     str(session.get("waitingFor") or "an answer"), any(signs), own))
             return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
@@ -687,6 +693,8 @@ class Pull:
             f"{project.name} cannot move while these sessions are open on {there}, and wf-pull does not close them. It closes only "
             f"those whose name starts with {project.name}- and whose folder is in the project, and none of another project that is registered there", [session for session in found if not session.own])
         stop_for(f"Claude Code on {there} does not say that these sessions have a process", [session for session in found if not session.process])
+        stop_for(f"Claude Code on {there} does not say whether these sessions are at work",
+                 [session for session in found if session.status not in ("busy", "waiting", "idle")])
         names = [session.name for session in found]
         stop_for(f"there is more than one session with the same name on {there}, and wf-pull closes a session by its name",
                  [session for session in found if names.count(session.name) > 1])
@@ -875,6 +883,11 @@ class Pull:
                     f"{coordinator} is not open on {self.there.name}, so nobody there can write down what these sessions do. "
                     f"Start it there, or close them with /exit. Then run wf-pull again:\n{self.sessions(open_now)}"
                 )
+            if open_now and open_now[-1].status == "waiting":  # the Enter of the message could choose an answer
+                raise PullError(
+                    f"{coordinator} on {self.there.name} waits for you ({open_now[-1].waits_for}), so nothing was sent, closed or moved. "
+                    "Answer it there, then run wf-pull again."
+                )
             return open_now
 
         open_now = look_there()
@@ -895,10 +908,14 @@ class Pull:
                 say(f"Would push your beads task list on {self.there.name}, after asking you, and pull it here.")
             return
         open_now = look_there(open_now, "opened before the message could go out")
+
+        def every_session():
+            return self.find_sessions(self.there, project, self.search_there(every))
+
         told = bool(open_now)
         if told:
             self.old_notes = self.same_notes
-            self.write_down_there(project, [session.name for session in open_now], coordinator, schedules, done)
+            self.write_down_there(project, open_now, every_session, coordinator, schedules, done)
             project, folders, every, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
             self.check_closed_here(project, every)
             try:
@@ -919,7 +936,7 @@ class Pull:
                 return self.sessions_to_close(project, every, open_now, "are ones that the question did not name")
 
             for session in self.look_after_the_yes(look_again):
-                self.close(session, look_again, lambda: self.find_sessions(self.there, project, self.search_there(every)))
+                self.close(session, look_again, every_session)
         if tasks:
             self.sync_tasks(project, *tasks)
 
@@ -955,7 +972,7 @@ class Pull:
                 f"from {self.there.name}, rename {place}. Then run wf-pull again."
             )
 
-    def write_down_there(self, project, names, coordinator, schedules, done):
+    def write_down_there(self, project, sessions, every_session, coordinator, schedules, done):
         # One line, since a new line could send the message before its end.
         self.session_there("send", coordinator, " ".join(line.strip() for line in [
             *self.prepare_message(project, schedules),
@@ -963,17 +980,21 @@ class Pull:
             "write what you need in it instead. Leave the sessions open: wf-pull closes them. Then stop.",
         ]))
         say(f"Asked {coordinator} on {self.there.name} to write everything down. This can take minutes. Ctrl+C stops wf-pull, and closes nothing.")
-        self.wait_until_ready(names, coordinator, done)
+        self.wait_until_ready(sessions, every_session, coordinator, done)
 
-    def wait_until_ready(self, names, coordinator, done):
+    def wait_until_ready(self, sessions, every_session, coordinator, done):
         end = time.monotonic() + WAIT_SECONDS
         asked, told, quiet = {}, set(), 0  # asked has the question that each session asks now, and the one of it that was shown
+        unseen = {}  # at how many looks in a row a session waits while its screen shows no question
         while quiet < 2:  # a working session can look idle for a moment
             answer = self.read_there(done)[0].strip()
             if answer and answer.rstrip(".").lower() != "ready":
                 raise PullError(f"{coordinator} on {self.there.name} needs something from you first:\n\n{answer}\n\nNothing was closed or moved. Answer it there, then run wf-pull again.")
             waiting = [] if answer else [f"{coordinator} has not said that it is ready"]
-            for name in names:
+            now = {session.process: session for session in every_session()}
+            for session in sessions:
+                name, status = session.name, now[session.process].status if session.process in now else None  # none when it is gone
+                looks = unseen.pop(name, 0)
                 state, _, screen = self.session_there("state", name, "15").partition("\n")
                 before, shown = asked.pop(name, (None, None))
                 if state == "prompt":
@@ -985,7 +1006,13 @@ class Pull:
                         shown = question
                         say(f"\n{name} asks something on {self.there.name}. Answer it there, and wf-pull goes on. Its screen ends with:\n{screen}")
                     asked[name] = question, shown
-                elif state == "busy":
+                elif status == "waiting":
+                    what = now[session.process].waits_for
+                    waiting.append(f"{name} waits for you ({what})")
+                    unseen[name] = looks + 1
+                    if looks == 1:  # not at the first look, since the owner can answer after the status and before the screen is read
+                        say(f"\n{name} waits for you on {self.there.name} ({what}), and its screen does not show the question. Answer it there, and wf-pull goes on.")
+                elif "busy" in (state, status):
                     waiting.append(f"{name} is still working")
                     if answer and name not in told:
                         told.add(name)
@@ -1005,27 +1032,32 @@ class Pull:
                 time.sleep(POLL_SECONDS)
             open_now = look_again()
             for session in open_now:
-                if not self.is_idle(session.name):
+                if not self.is_idle(session):
                     raise PullError(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
         return open_now
 
-    def is_idle(self, name):
-        return self.session_there("state", name, "15").split("\n")[0] == "idle"
+    def is_idle(self, session):
+        """Whether Claude Code says so, and the screen too. A scrolled screen reads as idle, and only the screen shows a shell in the background."""
+        return session.status == "idle" and self.session_there("state", session.name, "15").split("\n")[0] == "idle"
 
     def close(self, session, look_again, every_session):
         name = session.name
-        if not self.is_idle(name):
-            raise PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
+        not_idle = PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
+        if not self.is_idle(session):
+            raise not_idle
 
-        def is_open(found):
-            return any(session.process == other.process for other in found)
+        def now(found):
+            return next((other for other in found if other.process == session.process), None)
 
-        if not is_open(look_again()):  # looked at last, right before the text goes in
+        last = now(look_again())  # right before the text goes in
+        if not last:
             return
+        if last.status != "idle":
+            raise not_idle
         say(f"Closing {name} on {self.there.name}")
         self.session_there("send", name, "/exit")
         end = time.monotonic() + CLOSE_SECONDS
-        while is_open(every_session()):
+        while now(every_session()):
             if time.monotonic() > end:
                 raise PullError(f"{name} did not close on {self.there.name}, so nothing was moved. Close it there, then run wf-pull again.")
             time.sleep(POLL_SECONDS)

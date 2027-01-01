@@ -149,7 +149,7 @@ class StartTest(Moving):
         """More sessions there, as pairs of a name and a folder. Rex has each one that has a name."""
         running, rex = self.there / ".claude-addy/running.json", self.state / "rex.json"
         entries = json.loads(running.read_text())
-        entries += [{"name": name, "cwd": str(folder), "pid": 101 + len(entries) + n} for n, (name, folder) in enumerate(more)]
+        entries += [{"name": name, "cwd": str(folder), "status": "idle", "pid": 101 + len(entries) + n} for n, (name, folder) in enumerate(more)]
         names = json.loads(rex.read_text()) | {name: list(screens) for name, _ in more if name}
         if during_the_wait:
             self.write(self.state / "running.later", json.dumps(entries))
@@ -166,12 +166,20 @@ class StartTest(Moving):
     def now_open(self, change):
         """A shell command that changes the open sessions there, to what `change` makes of the entries of now."""
         running = self.there / ".claude-addy/running.json"
-        self.write(self.state / "running.changed", json.dumps(change(json.loads(running.read_text()))))
-        return f"cp {self.state}/running.changed {running}"
+        changed = self.state / f"running.changed-{len(list(self.state.glob('running.changed-*')))}"  # so that a test can have more than one
+        self.write(changed, json.dumps(change(json.loads(running.read_text()))))
+        return f"cp {changed} {running}"
 
     def replaced(self, name, without=()):
         """Such a command: the session is closed, and a new one with its name is open."""
         return self.now_open(lambda entries: [{**s, "pid": 999} if s["name"] == name else s for s in entries if s["name"] not in without])
+
+    def now_says(self, name, **says):
+        """Such a command: from then on, Claude Code there says this of a session, whatever its screen shows."""
+        return self.now_open(lambda entries: [{**s, **says} if s["name"] == name else s for s in entries])
+
+    def run_there(self, command):
+        subprocess.run(command.split(), check=True)
 
     def start(self, *more, project="acme", answer="y\n", earlier=(), **env):
         """Run it in a terminal where the owner types the answer once the question is on the screen.
@@ -505,12 +513,102 @@ class StartTest(Moving):
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
         self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
 
+    # Claude Code says too whether a session is idle. A screen that is scrolled up reads as idle while the session works, or asks something.
+
+    def test_waits_while_claude_code_says_that_a_session_works(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+        idle = self.now_says("acme-advisor", status="idle")
+        self.run_there(self.now_says("acme-advisor", status="busy"))
+        self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-advisor is still working, after", "Nothing was closed")
+        self.assertEqual((self.closed(), self.asked), ([], 0))
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 6 + [[idle, IDLE], IDLE]}))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(result.stdout.count("acme-advisor is still working"), 1, result.stdout)
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_names_a_session_once_that_waits_while_its_screen_shows_no_question(self):
+        for name in ("acme-advisor", "acme-coordinator"):
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                idle = self.now_says(name, status="idle")
+                self.prepares(self.now_says(name, status="waiting", waitingFor="dialog open"))
+                (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 6 + [[idle, IDLE], IDLE]}))
+                result = self.start()
+                self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+                self.assertEqual(result.stdout.count(f"{name} waits for you on other-mac (dialog open)"), 1, result.stdout)
+                self.assertLess(result.stdout.index("dialog open"), result.stdout.index(QUESTION))
+                self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_a_session_that_waits_for_too_long_closes_nothing(self):
+        self.prepares(self.now_says("acme-advisor", status="waiting", waitingFor="dialog open"))
+        self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-advisor waits for you (dialog open), after", "Nothing was closed")
+        self.assertEqual((self.closed(), self.asked), ([], 0))
+
+    def test_an_answer_between_the_status_and_the_screen_names_nothing(self):
+        """Claude Code says waiting, and by the time its screen is read the owner has answered."""
+        idle = self.now_says("acme-advisor", status="idle")
+        self.prepares(self.now_says("acme-advisor", status="waiting", waitingFor="permission prompt"))
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE, PROMPT, PROMPT, [idle, IDLE], IDLE]}))
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "Nothing was closed")
+        self.assertEqual((result.stdout.count("acme-advisor asks something"), result.stdout.count("waits for you")), (1, 0), result.stdout)
+
+    def test_a_session_that_claude_code_calls_busy_after_the_yes_closes_nothing(self):
+        """The fourth reading of the advisor's screen is the first look after the yes."""
+        for moment in ("at the first look", "only at the second one"):
+            for status in ("busy", "waiting"):
+                with self.subTest(moment, status=status):
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    works, earlier = self.now_says("acme-advisor", status=status), []
+                    if moment == "at the first look":
+                        earlier = [(QUESTION, lambda: self.run_there(works))]
+                    else:
+                        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[works, IDLE], IDLE]}))
+                    self.assert_closed_nothing(self.start(earlier=earlier), "acme-advisor on other-mac is not idle any more")
+                    self.assertEqual(self.asked, 1)
+
+    def test_a_session_that_works_while_its_screen_is_read_right_before_its_exit_stays_open(self):
+        names = {"acme-coordinator": [IDLE], "acme-build-1": [IDLE], "acme-advisor": [IDLE]}
+        self.open_there(**names)
+        works = self.now_open(lambda entries: [{**s, "status": "busy"} if s["name"] == "acme-advisor" else s for s in entries if s["name"] != "acme-build-1"])
+        (self.state / "rex.json").write_text(json.dumps({**names, "acme-advisor": [IDLE] * 5 + [[works, IDLE], IDLE]}))
+        self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more, so it was not closed, and nothing was moved")
+        self.assertEqual((self.closed(), self.beads()), (["id-acme-build-1"], []))
+
+    def test_a_coordinator_that_waits_gets_no_message(self):
+        self.run_there(self.now_says("acme-coordinator", status="waiting", waitingFor="permission prompt"))
+        for more in ((), ("--dry-run",)):
+            with self.subTest(more=more):
+                self.assert_sends_nothing(self.start(*more), "acme-coordinator on other-mac waits for you (permission prompt), so nothing was sent")
+
+    def test_a_coordinator_that_works_gets_the_message(self):
+        self.prepares(self.now_says("acme-coordinator", status="idle"))
+        self.run_there(self.now_says("acme-coordinator", status="busy"))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_a_session_with_no_status_sends_nothing(self):
+        running = self.there / ".claude-addy/running.json"
+        plain = self.pull()
+        entries = json.loads(running.read_text())
+        for status in ({}, {"status": None}, {"status": "new word"}):
+            running.write_text(json.dumps([entries[0], {**{key: value for key, value in entries[1].items() if key != "status"}, **status}]))
+            for more in ((), ("--dry-run",)):
+                with self.subTest(status, more=more):
+                    self.assert_sends_nothing(self.start(*more), f"are at work:\n  acme-advisor, in {self.repo}\nNothing was closed", "with /exit")
+            again = self.pull()
+            self.assertEqual((again.returncode, again.stdout, again.stderr), (plain.returncode, plain.stdout, plain.stderr))
+
     def test_what_changes_there_right_before_the_message_goes_out(self):
         """It looks again then. The first look reads each screen once."""
-        new = {"name": "acme-build-1", "cwd": str(self.repo), "pid": 999}
+        new = {"name": "acme-build-1", "cwd": str(self.repo), "status": "idle", "pid": 999}
         cases = {
             "one opens": (lambda: self.now_open(lambda entries: [*entries, new]), f"before the message could go out:\n  acme-build-1, in {self.repo}\n"),
             "the coordinator is replaced": (lambda: self.replaced("acme-coordinator"), f"before the message could go out:\n  acme-coordinator, in {self.repo}\n"),
+            "the coordinator waits": (lambda: self.now_says("acme-coordinator", status="waiting", waitingFor="input needed"), "acme-coordinator on other-mac waits for you (input needed)"),
             "the coordinator is gone": (lambda: self.now_open(lambda entries: entries[1:]), "acme-coordinator is not open on other-mac"),
         }
         names = {"acme-coordinator": [IDLE], "acme-advisor": [IDLE], "acme-build-1": [IDLE]}
@@ -547,7 +645,7 @@ class StartTest(Moving):
                 with self.subTest(process, more=more):
                     self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
                     self.write(self.there / ".claude-addy/running.json", json.dumps([
-                        {"name": "acme-coordinator", "cwd": str(self.repo), "pid": 101}, {"name": "acme-advisor", "cwd": str(self.repo), **process}]))
+                        {"name": "acme-coordinator", "cwd": str(self.repo), "status": "idle", "pid": 101}, {"name": "acme-advisor", "cwd": str(self.repo), **process}]))
                     self.assert_sends_nothing(self.start(*more), f"process:\n  acme-advisor, in {self.repo}\n", "with /exit")
 
     def test_a_link_to_a_config_folder_there_does_not_make_two_of_each_session(self):
@@ -560,7 +658,7 @@ class StartTest(Moving):
 
     def test_two_entries_with_one_process_are_one_session(self):
         """Such as when it went to another folder while the lists were read."""
-        self.write(self.there / ".claude-second/running.json", json.dumps([{"name": "acme-advisor", "cwd": str(self.build), "pid": 102}]))
+        self.write(self.there / ".claude-second/running.json", json.dumps([{"name": "acme-advisor", "cwd": str(self.build), "status": "idle", "pid": 102}]))
         (self.there / ".claude-second/projects").mkdir()
         result = self.start("--dry-run")
         self.assertEqual((result.returncode, result.stderr, result.stdout.count("  acme-advisor, in ")), (0, "", 1), result.stdout)
