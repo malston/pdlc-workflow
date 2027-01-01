@@ -943,11 +943,14 @@ class StartTest(Moving):
             "To move the open one, quit it with /exit, and start it there once more, so that it is the newest. Then quit it again:\n"
             f"  cd {self.repo} && env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit {kit} --resume {NEWER} --agent pdlc:coordinator "
             "--effort high --system-prompt-snapshot off -n acme-coordinator\n"
+            + ("It is under main, not under addy, so the next run of wf-pull stops once more, and you choose which kit to go on with.\n" if kit == "main" else "")
         )
 
     def test_an_open_coordinator_with_another_conversation_sends_nothing(self):
         self.run_there(self.has_conversation(NEWER))
-        for kit, config in (("main", ".claude"), ("addy", ".claude-addy"), (None, None)):
+        for kit, config in (("main", ".claude"), ("addy", ".claude-addy"), ("again", ".claude-addy"), (None, None)):
+            if kit == "again":  # another name for the folder of the project's own kit
+                self.write(self.there / "kits.conf", "again .claude-addy\nmain .claude\naddy .claude-addy\n")
             saved = self.converse(time="2026-12-28T10:00:00-0700", config=config) if kit else None
             for args in ((), ("--dry-run",)):
                 with self.subTest(kit=kit, args=args):

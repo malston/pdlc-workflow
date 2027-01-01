@@ -1480,6 +1480,8 @@ class Pull:
                 "To move the open one, quit it with /exit, and start it there once more, so that it is the newest. Then quit it again:",
                 f"  {shlex.join(['cd', project.repo])} && {shlex.join(self.claude_kit(project, kit, '--resume', session))}",
             ]
+            if self.there.kits[kit] != config:
+                lines.append(f"It is under {kit}, not under {project.kit}, so the next run of wf-pull stops once more, and you choose which kit to go on with.")
         raise PullError("\n".join([*lines, "Then run wf-pull again."]))
 
     def fetch_transcript(self, project, config, found):
