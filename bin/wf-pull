@@ -84,7 +84,8 @@ If your beads task list there has issues of the project, the same yes runs `bd d
 pull` and `bd dolt push` there, which sends the changes of your other projects too,
 and `bd dolt pull` here. Changes that are only in the list here are not sent. A list
 with no remote stops it before the message. After the sync, it stops when an issue of
-the project did not arrive here.
+the project did not arrive here. It cannot see that for a new label, comment or link
+between issues, so read what bd prints, such as "skipping push".
 
 Then it copies, and runs wf-start here. When something stops it after the yes, the
 sessions there can be closed already. Nothing is lost then: run it again. --start
@@ -256,7 +257,7 @@ class Machine:
 
     def run(self, script, *args, stdin=""):
         """Run a script that only reads."""
-        return self.run_as_it_is(GIT_ONLY_READS + script, *args, stdin=stdin)
+        return self.run_as_it_is(GIT_ONLY_READS + script, *args, stdin=stdin).stdout
 
     def run_as_it_is(self, script, *args, stdin=""):
         command = ["sh", "-c", script, "sh", *map(str, args)]
@@ -265,7 +266,7 @@ class Machine:
         result = subprocess.run(command, input=stdin, capture_output=True, text=True, errors="surrogateescape")
         if result.returncode != 0:
             raise PullError(f"a command on {self.name} failed: {' '.join(result.stderr.split()) or f'exit {result.returncode}'}")
-        return result.stdout
+        return result
 
 
 @dataclass
@@ -1038,7 +1039,7 @@ class Pull:
 
     def bd_list(self, machine, tasks, *args, read):
         """What `read` takes from each entry of a list that bd prints."""
-        printed = self.bd(machine, tasks, *args, "--json")
+        printed = self.bd(machine, tasks, *args, "--json").stdout
         try:
             return [read(entry) for entry in json.loads(printed) or []]
         except (ValueError, KeyError, TypeError) as exc:
@@ -1081,11 +1082,16 @@ class Pull:
         return tasks, here, labels
 
     def sync_tasks(self, project, there, here, labels):
-        """Bring the list here up to date. bd can also exit 0 when it did not sync, and only print why, so this compares the two lists."""
+        """Bring the list here up to date. bd can also exit 0 when it did not sync, and only print why.
+
+        So this shows what it prints, and compares the two lists. The compare does not see what leaves updated_at as it is, such as a label.
+        """
         say(f"Pushing your beads task list on {self.there.name}, and pulling it here")
-        self.bd(self.there, there, "dolt", "pull")
-        self.bd(self.there, there, "dolt", "push")
-        self.bd(self.here, here, "dolt", "pull")
+        for machine, tasks, command in ((self.there, there, "pull"), (self.there, there, "push"), (self.here, here, "pull")):
+            result = self.bd(machine, tasks, "dolt", command)
+            printed = (result.stdout + result.stderr).splitlines()
+            if printed:
+                say(f"`bd dolt {command}` on {machine.name} printed:\n{listed(printed)}")
         theirs, ours = self.issues(self.there, there, *labels), self.issues(self.here, here)
         behind = [f"{issue}, which is {'older' if issue in ours else 'missing'} here"
                   for issue, changed in theirs.items() if issue not in ours or ours[issue] < changed]

@@ -103,12 +103,13 @@ elif args[2] == "list":
     print(listed(where))
 elif args[2:] == ["dolt", "remote", "list", "--json"]:
     print(os.environ.get("FAKE_REMOTES_" + where.upper(), '[{{"name": "origin", "url": "https://example.com/tasks"}}]'))
-elif "FAKE_BD_NOTICE" in os.environ:  # as bd 1.4.0 does when it has no remote or may not use it, with exit 0
+elif "FAKE_BD_NOTICE" in os.environ and args[-1] in os.environ.get("FAKE_BD_SKIPS", "pull push"):  # as bd 1.4.0 does when it has no remote or may not use it, with exit 0
     print(os.environ["FAKE_BD_NOTICE"])
 else:
     if [where, *args[2:]] == ["here", "dolt", "pull"]:
         (state / "pulled").write_text(all_issues("there"))
     print("Push complete." if args[-1] == "push" else "Pull complete.")
+    print(f"Warning: {{args[-1]}} was slow", file=sys.stderr)
 """
 
 QUESTION = "[y/N] "
@@ -821,6 +822,16 @@ class StartTest(Moving):
                 self.assert_stopped(result, f"\n  {shown}\n", "nothing was copied")
                 self.assertEqual(result.stderr.count(" here\n"), 1, result.stderr)
                 self.assertNotIn("Copying", result.stdout)
+
+    def test_shows_what_bd_prints_for_the_sync(self):
+        """A new label there does not change updated_at, so the compare does not see that it did not arrive."""
+        self.open_there()
+        skips, pulled = "skipping push: rig is local-only (no-push: true)", "Pull complete.\n  Warning: pull was slow"
+        here, there = json.dumps([self.issue(1, labels=["acme"])]), json.dumps([self.issue(1, labels=["acme", "human"])])
+        result = self.start(FAKE_BD_NOTICE=skips, FAKE_BD_SKIPS="push", FAKE_ISSUES=there, FAKE_ISSUES_HERE=here)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertIn(f"`bd dolt pull` on other-mac printed:\n  {pulled}\n`bd dolt push` on other-mac printed:\n  {skips}\n"
+                      f"`bd dolt pull` on this machine printed:\n  {pulled}\nCopying", result.stdout)
 
     def test_finds_an_issue_under_each_name_of_the_project_that_did_not_arrive(self):
         """The name of the repo's folder and that of the profile's folder count too."""
