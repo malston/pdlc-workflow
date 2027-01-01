@@ -553,6 +553,15 @@ class StartTest(Moving):
                 self.assertLess(result.stdout.index("dialog open"), result.stdout.index(QUESTION))
                 self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
 
+    def test_names_a_session_again_that_waits_for_something_else_after_an_answer(self):
+        waits, idle = self.now_says("acme-advisor", status="waiting", waitingFor="dialog open"), self.now_says("acme-advisor", status="idle")
+        self.prepares(waits)
+        screens = [IDLE] * 4 + [[idle, IDLE], [waits, IDLE]] + [IDLE] * 3 + [[idle, IDLE], IDLE]
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": screens}))
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "Nothing was closed")
+        self.assertEqual(result.stdout.count("acme-advisor waits for you on other-mac (dialog open)"), 2, result.stdout)
+
     def test_a_session_that_waits_for_too_long_closes_nothing(self):
         self.prepares(self.now_says("acme-advisor", status="waiting", waitingFor="dialog open"))
         self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-advisor waits for you (dialog open), after", "Nothing was closed")
@@ -594,6 +603,8 @@ class StartTest(Moving):
         for more in ((), ("--dry-run",)):
             with self.subTest(more=more):
                 self.assert_sends_nothing(self.start(*more), "acme-coordinator on other-mac waits for you (permission prompt), so nothing was sent")
+        self.run_there(self.now_says("acme-coordinator", waitingFor=None))
+        self.assert_sends_nothing(self.start(), "acme-coordinator on other-mac waits for you (an answer), so nothing was sent")
 
     def test_a_coordinator_that_works_gets_the_message(self):
         self.prepares(self.now_says("acme-coordinator", status="idle"))
