@@ -352,11 +352,15 @@ class StartTest(Moving):
             shutil.copytree(self.tmp / "saved", self.tmp / "Users", symlinks=True)
             self.env = dict(env)
 
-    def conversation_here(self):
-        """The one that a pull brought here."""
+    def pull_once(self):
+        """So that the project is here too, and the same as there."""
         self.open_there()
         self.assertEqual(self.pull().returncode, 0)
         self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+
+    def conversation_here(self):
+        """The one that a pull brought here."""
+        self.pull_once()
         return self.here / ".claude-addy/projects" / self.encoded(self.new) / f"{SESSION}.jsonl"
 
     def test_a_conversation_that_went_on_here_sends_nothing(self):
@@ -451,6 +455,100 @@ class StartTest(Moving):
         self.assertIn("wf-check found a problem", result.stdout)
         self.assertEqual(self.typed("here"), [])
 
+    # A note here that was the same there until the message made the coordinator there update it
+
+    def assert_work_here_stops_it(self, result, name):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stderr, f"work that is only on this machine:\n  the file .*{name}\n")
+        self.assertFalse(list(self.here.rglob("*before-pull*")))
+        self.assertEqual(self.typed("here"), [])
+
+    def test_an_unchanged_older_note_here_does_not_stop_the_move(self):
+        self.pull_once()
+        notes, names = ".claude/advisor", ("handoff.md", "carry-forward.md", "rulings.md")
+        before = {name: (self.new / notes / name).read_text() for name in names}
+        self.prepares("".join(f"echo prepared >> {self.repo}/{notes}/{name}\n" for name in names))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        for name in names:
+            self.assertEqual((self.new / notes / name).read_text(), before[name] + "prepared\n")
+            self.assertEqual((self.here / "code/acme.before-pull" / notes / name).read_text(), before[name])
+
+    def test_a_note_that_changes_here_during_the_wait_closes_nothing(self):
+        self.pull_once()
+        self.prepares(f"echo prepared >> {self.repo}/.claude/advisor/handoff.md; echo mine >> {self.new}/.claude/advisor/handoff.md\n")
+        result = self.start()
+        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assertIn("Nothing was closed", result.stderr)
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_note_that_changes_here_during_the_copy_puts_nothing_in_place(self):
+        self.pull_once()
+        self.prepares(f"echo prepared >> {self.repo}/.claude/advisor/handoff.md\n")
+        self.after_rsync(f'case "$*" in */code/acme/*) echo mine >> {self.new}/.claude/advisor/handoff.md;; esac')
+        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+        self.assertTrue((self.new / ".claude/advisor/handoff.md").read_text().endswith("mine\n"))
+
+    def test_a_note_that_was_not_the_same_before_the_message_sends_nothing(self):
+        self.pull_once()
+        self.write(self.repo / ".claude/advisor/handoff.md", "newer\n")
+        result = self.start()
+        self.assert_work_here_stops_it(result, "/handoff.md")
+        self.assert_sends_nothing(result)
+
+    def test_a_file_that_is_no_note_closes_nothing(self):
+        others = ".claude/advisor/tasks.md", ".claude/advisor/reports/handoff.md", "plans/handoff.md"
+        for name in others:
+            self.write(self.repo / name, "first\n")
+        self.pull_once()
+        for name in others:
+            with self.subTest(name):
+                self.write(self.repo / name, "first\n")
+                self.prepares(f"echo later >> {self.repo}/{name}\n")
+                result = self.start()
+                self.assert_work_here_stops_it(result, name)
+                self.assertIn("Nothing was closed", result.stderr)
+                self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+            self.write(self.repo / name, "first\n")
+
+    def test_an_older_note_stops_it_when_no_message_goes_out(self):
+        """Only the message makes sure that the one there is the newer one."""
+        self.pull_once()
+        self.write(self.repo / ".claude/advisor/handoff.md", "newer\n")
+        self.open_there()
+        for start in (self.pull, self.start):
+            with self.subTest(start.__name__):
+                result = start()
+                self.assert_work_here_stops_it(result, "/handoff.md")
+                self.assertEqual((self.typed(), self.beads()), ([], []))
+
+    def test_a_note_that_changes_there_later_stops_it_when_no_message_went_out(self):
+        """It was the same when wf-pull first looked. The profile is copied twice: for the checks, and for the move."""
+        self.pull_once()
+        self.open_there()
+        self.after_rsync(f'case "$*" in *{self.profile}/*) [ ! -e {self.tmp}/once ] || echo later >> {self.repo}/.claude/advisor/handoff.md; touch {self.tmp}/once;; esac')
+        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+
+    def test_a_note_that_changed_here_after_the_message_is_not_old_later_either(self):
+        """It is the same as the one there when wf-pull looks before the question, and then the one there changes once more."""
+        self.pull_once()
+        self.prepares("".join(f"echo both >> {repo}/.claude/advisor/handoff.md\n" for repo in (self.repo, self.new)))
+        self.after_rsync(f'case "$*" in *{self.profile}/*) [ ! -e {self.tmp}/once ] || echo later >> {self.repo}/.claude/advisor/handoff.md; touch {self.tmp}/once;; esac')
+        self.assert_work_here_stops_it(self.start(), "/handoff.md")
+
+    def test_a_new_worktree_there_whose_place_here_has_work_closes_nothing(self):
+        self.write(self.here / "code/acme-added/mine.txt", "only here\n")
+        self.prepares(f"git -C {self.repo} worktree add -q -b added {self.there}/code/acme-added\n")
+        result = self.start()
+        self.assert_work_here_stops_it(result, "mine.txt")
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_session_that_opens_here_during_the_wait_closes_nothing(self):
+        self.write(self.state / "opens", json.dumps([{"name": "acme-advisor", "cwd": "/"}]))
+        self.prepares(f"cp {self.state}/opens {self.here}/.claude-addy/running.json\n")
+        self.assert_stopped(self.start(), "acme is open on this machine")
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
     # What the move itself does now, with --start
 
     def test_never_closes_the_sessions_of_this_computer(self):
@@ -503,6 +601,18 @@ class StartTest(Moving):
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn(str(self.new_profile), (self.here / ".config/pdlc/profiles.toml").read_text())
         self.assertEqual(self.typed("here"), [])
+
+    def test_a_session_in_a_worktree_that_was_removed_is_still_open(self):
+        """Only the folder says that it is a session of the project."""
+        gone = self.there / "code/acme-old"
+        self.git(self.repo, "worktree", "add", "-q", "--detach", str(gone))
+        self.open_there(**{"acme-coordinator": [IDLE], "evals-build": [IDLE]})
+        running = self.there / ".claude-addy/running.json"
+        running.write_text(running.read_text().replace(f'"name": "evals-build", "cwd": "{self.repo}"', f'"name": "evals-build", "cwd": "{gone}"'))
+        self.assertIn(str(gone), running.read_text())
+        self.prepares(f"git -C {self.repo} worktree remove {gone}\n")
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual(self.closed(), ["id-evals-build", "id-acme-coordinator"])
 
     def test_says_that_the_project_is_in_place_when_wf_start_fails(self):
         self.open_there()

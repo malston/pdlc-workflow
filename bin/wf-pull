@@ -350,6 +350,9 @@ class Pull:
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
         self.outside = []  # the worktrees outside the home folder there, which stay
+        self.searched = {}  # where a session there can be open. A session can outlive its worktree, so each one stays in here
+        self.same_notes = {}  # each note here that was the same there when check_here last looked, as it was
+        self.old_notes = {}  # those of the moment when the message of --start went out: see is_old_note
         self.told = set()  # what say_once said something about, since a second look finds it again
 
     def written(self, path):
@@ -603,7 +606,8 @@ class Pull:
 
     def open_there(self, project, every):
         """The open sessions there. One in a worktree outside the home folder changes the same repo."""
-        return self.open_sessions(self.there, project.name, [*every, *self.outside])
+        self.searched.update(dict.fromkeys([*every, *self.outside]))
+        return self.open_sessions(self.there, project.name, list(self.searched))
 
     def git_here(self, folder, *args, stdin=""):
         result = subprocess.run(["git", "-C", str(folder), *args], input=stdin, capture_output=True, text=True, errors="surrogateescape")
@@ -618,7 +622,7 @@ class Pull:
         """What the folder on this machine has that the other machine's does not.
 
         A file counts as there when the same file is there, or when the repo there has its content in some commit.
-        A note that wf-init made here, and that nobody changed, is no work.
+        A note that wf-init made here, and that nobody changed, is no work. Nor is a note that is_old_note.
         """
         place = self.local(folder)
         names, whole = self.rules[folder]
@@ -629,9 +633,19 @@ class Pull:
             kind, value = theirs.get(name, ("", ""))
             return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
 
+        def is_note(name):
+            path = place / name
+            return path.parent == self.state_folder and path.name in STATE_NOTES
+
+        def is_old_note(name):
+            """Whether this note was the same there until the message of --start had the coordinator there update it, and did not change here."""
+            return is_note(name) and self.old_notes.get(place / name) == ours[name]
+
+        self.same_notes.update({place / name: ours[name] for name in ours if is_note(name) and is_there(name)})
+
         def is_from_wf_init(name):
             path = place / name
-            return path.parent == self.state_folder and path.name in STATE_NOTES and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
+            return is_note(name) and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
 
         # Each folder with a file in it, at any depth, that is not the same there, .git included.
         changed = {parent for name in {*ours, *theirs} if ours.get(name) != theirs.get(name) for parent in Path(name).parents}
@@ -647,7 +661,7 @@ class Pull:
         inside = {repo: [] for repo in repos}
         found = []
         for name in ours:
-            if ".git" in Path(name).parts or is_there(name) or is_from_wf_init(name):
+            if ".git" in Path(name).parts or is_there(name) or is_from_wf_init(name) or is_old_note(name):
                 continue
             repo = next((repo for repo in repos if (place / name).is_relative_to(repo)), None)
             if repo:
@@ -695,6 +709,7 @@ class Pull:
     def check_here(self, folders, every):
         """Refuse to replace a folder that has work of its own."""
         expected = {self.local(folder).resolve() for folder in every}
+        self.same_notes = {}
         for folder in folders:
             place = self.local(folder)
             if place.is_symlink() or (place.exists() and not place.is_dir()):
@@ -749,7 +764,7 @@ class Pull:
             )
         return sorted(dict.fromkeys(name for name, _ in open_now), key=lambda name: name.endswith("-coordinator"))
 
-    def close_there(self, look, dry_run):
+    def close_there(self, wanted, look, dry_run):
         """Have the coordinator there write everything down. Once the owner agrees, close the project's sessions and sync the task list.
 
         All that can refuse the move by now does so before the message goes out. Work that is only here comes last.
@@ -782,7 +797,17 @@ class Pull:
             return
         told = bool(names)
         if told:
+            self.old_notes = self.same_notes
             self.write_down_there(project, names, coordinator, schedules, done)
+            project, folders, every, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
+            self.check_closed_here(project, every)
+            try:
+                self.check_here(folders, every)
+            except PullError as exc:
+                raise PullError(
+                    f"{exc}\nNothing was closed. The coordinator on {self.there.name} has just written everything down, so a file here can "
+                    "be the older one now. Compare the two before you copy it."
+                ) from exc
             open_now = self.open_there(project, every)
             names = self.names_in_rex(open_now)
             tasks = self.find_tasks(project)  # it can have written down the first issue of the project
@@ -1288,8 +1313,8 @@ class Pull:
         self.check_two_machines()
         look = self.look(wanted)
         if start:
-            self.close_there(look, dry_run)
-            if not dry_run:  # the coordinator may have changed the worktrees
+            self.close_there(wanted, look, dry_run)
+            if not dry_run:
                 look = self.look(wanted)
         project, folders, every, config_there, config, schedules = look
         if not (start and dry_run):
