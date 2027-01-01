@@ -28,6 +28,7 @@ import termios  # noqa: E402
 import time  # noqa: E402
 import tomllib  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
+from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -70,8 +71,9 @@ is written down. It shows a question that a session asks there, and never answer
 one. Then it lists the sessions and asks you once before it closes them. If your
 beads task list there has issues of the project, the same yes runs `bd dolt pull` and
 `bd dolt push` there, which sends the changes of your other projects too, and `bd
-dolt pull` here. Changes that are only in the list here are not sent. Then it copies,
-and runs wf-start here. When something stops it after the yes, the sessions there can
+dolt pull` here. Changes that are only in the list here are not sent. It stops when an
+issue of the project did not arrive here, or when the list has no remote. Then it
+copies, and runs wf-start here. When something stops it after the yes, the sessions there can
 be closed already. Nothing is lost then: run it again.
 
 It copies, into the same place under your home folder here:
@@ -824,7 +826,7 @@ class Pull:
         for name in names:
             self.close(name, lambda: self.open_there(project, every))
         if tasks:
-            self.sync_tasks(*tasks)
+            self.sync_tasks(project, *tasks)
 
     def ask(self, names, tasks, told):
         """Ask the owner once, about all that the yes does there."""
@@ -913,8 +915,27 @@ class Pull:
         except PullError as exc:
             raise PullError(f"the task list was not brought up to date, so nothing was moved: `bd {' '.join(args)}`: {exc}. Fix that. Run wf-pull again.") from exc
 
+    def bd_list(self, machine, tasks, *args, read):
+        """What `read` takes from each entry of a list that bd prints."""
+        printed = self.bd(machine, tasks, *args, "--json")
+        try:
+            return [read(entry) for entry in json.loads(printed) or []]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PullError(f"cannot read what bd prints on {machine.name}, so nothing was moved: {exc}") from exc
+
+    def issues(self, machine, tasks, *labels):
+        """When each issue in a task list last changed, the closed ones too: those with one of the labels, or all without one."""
+        found = {}
+        for which in [("--label", label) for label in labels] or [()]:
+            found.update(self.bd_list(machine, tasks, "list", *which, "--all", "--limit", "0",
+                                      read=lambda issue: (issue["id"], datetime.fromisoformat(issue["updated_at"]).timestamp())))
+        return found
+
     def find_tasks(self, project):
-        """The folder of the beads task list there and the one here, or None if there is no list with issues of this project."""
+        """The folder of the beads task list there, the one here, and the project's labels. None if the list there has no issue of it.
+
+        Stops when the two cannot be synced, as far as bd can tell beforehand.
+        """
         text = self.read_there(f"{self.there.home}/{Path(REGISTRY).with_name('inbox.toml')}")[0]
         try:
             tasks = tomllib.loads(text).get("tasks")
@@ -924,19 +945,36 @@ class Pull:
             self.say_once("the task list", "No task list is brought up to date: inbox.toml does not name one on both machines.")
             return None
         tasks = self.there.home + tasks[1:] if tasks.startswith("~/") else tasks
-        names = dict.fromkeys([project.name, Path(project.repo).name, Path(project.profile).name])
-        try:
-            if not any(json.loads(self.bd(self.there, tasks, "list", "--label", name, "--all", "--limit", "1", "--json")) for name in names):
-                return None
-        except ValueError as exc:
-            raise PullError(f"cannot read what bd prints on {self.there.name}, so nothing was moved: {exc}") from exc
-        return tasks, pdlc_inbox.load_settings().tasks
+        labels = dict.fromkeys([project.name, Path(project.repo).name, Path(project.profile).name])
+        if not self.issues(self.there, tasks, *labels):
+            return None
+        here = pdlc_inbox.load_settings().tasks
+        self.issues(self.here, here)  # sync_tasks reads it too, and by then the sessions are closed
+        for machine, folder in ((self.there, tasks), (self.here, here)):
+            if not self.bd_list(machine, folder, "dolt", "remote", "list", read=lambda remote: remote["name"]):
+                raise PullError(
+                    f"the beads task list on {machine.name} has no remote, so it cannot be brought up to date, and nothing was closed or "
+                    "moved. Add one there with `bd dolt remote add`, and run wf-pull again. The move works without --start too, and then "
+                    "the task list stays as it is."
+                )
+        return tasks, here, labels
 
-    def sync_tasks(self, there, here):
+    def sync_tasks(self, project, there, here, labels):
+        """Bring the list here up to date. bd can also exit 0 when it did not sync, and only print why, so this compares the two lists."""
         say(f"Pushing your beads task list on {self.there.name}, and pulling it here")
         self.bd(self.there, there, "dolt", "pull")
         self.bd(self.there, there, "dolt", "push")
         self.bd(self.here, here, "dolt", "pull")
+        theirs, ours = self.issues(self.there, there, *labels), self.issues(self.here, here)
+        behind = [f"{issue}, which is {'older' if issue in ours else 'missing'} here"
+                  for issue, changed in theirs.items() if issue not in ours or ours[issue] < changed]
+        if behind:
+            raise PullError(
+                f"the task list here did not get all that the one on {self.there.name} has, so nothing was copied. These issues of "
+                f"{project.name} did not arrive:\n{some(behind)}\nRun `bd dolt pull` and `bd dolt push` there and `bd dolt pull` here, and read "
+                "what they print: bd can skip a sync and only say so. Then run wf-pull again. The move works without --start too, and "
+                "then the task list stays as it is."
+            )
 
     # Copying
 

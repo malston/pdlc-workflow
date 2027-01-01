@@ -62,18 +62,43 @@ FAKE_BD = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
 where = "there" if os.environ.get("ON_OTHER") else "here"
-args = sys.argv[1:]
-assert args[0] == "-C" and Path(args[1]).is_dir(), args
+args, state = sys.argv[1:], Path(os.environ["FAKE_STATE"])
+
+def all_issues(where):
+    if where == "here":  # only a pull brings the issues from there
+        return (state / "pulled").read_text() if (state / "pulled").exists() else os.environ.get("FAKE_ISSUES_HERE", "[]")
+    # written there by what runs before the coordinator is ready
+    return (state / "issues").read_text() if (state / "issues").exists() else os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1", "updated_at": "2026-12-30T10:00:00Z"}}]')
+
+def listed(where):  # an issue that names no labels has every one
+    try:
+        issues = json.loads(all_issues(where))
+    except ValueError:
+        issues = None
+    if not isinstance(issues, list):
+        return all_issues(where)
+    label = args[args.index("--label") + 1] if "--label" in args else None
+    found = [i for i in issues if (label is None or label in i.get("labels", [label])) and ("--all" in args or i.get("status") != "closed")]
+    return json.dumps(found[:int(args[args.index("--limit") + 1]) or None])
+
+assert args[0] == "-C", args
+if not Path(args[1]).is_dir():
+    sys.exit("Error: cannot change to " + args[1])
 assert not [name for name in os.environ if name.startswith("GIT_") and name != "GIT_CONFIG_NOSYSTEM"], "wf-pull's own git settings"
-with Path(os.environ["FAKE_STATE"], "bd.log").open("a") as log:
+with (state / "bd.log").open("a") as log:
     log.write(" ".join([where, *args[2:]]) + "\\n")
 if " ".join([where, *args[2:]]) == os.environ.get("FAKE_BD_FAILS"):
     sys.exit("Error: merge conflict in issues")
 elif args[2] == "list":
     print("Warning: the list is a day old", file=sys.stderr)
-    issues = Path(os.environ["FAKE_STATE"], "issues")  # written there by what runs before the coordinator is ready
-    print(issues.read_text() if issues.exists() else os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1"}}]'))
+    print(listed(where))
+elif args[2:] == ["dolt", "remote", "list", "--json"]:
+    print(os.environ.get("FAKE_REMOTES_" + where.upper(), '[{{"name": "origin", "url": "https://example.com/tasks"}}]'))
+elif "FAKE_BD_NOTICE" in os.environ:  # as bd 1.4.0 does when it has no remote or may not use it, with exit 0
+    print(os.environ["FAKE_BD_NOTICE"])
 else:
+    if [where, *args[2:]] == ["here", "dolt", "pull"]:
+        (state / "pulled").write_text(all_issues("there"))
     print("Push complete." if args[-1] == "push" else "Pull complete.")
 """
 
@@ -223,7 +248,7 @@ class StartTest(Moving):
         self.assertEqual((self.typed(), self.beads(), len(self.typed("here"))), ([], [], 1))
 
     def test_finds_a_list_that_got_its_first_issue_of_the_project_while_it_waited(self):
-        self.prepares(f"""echo '[{{"id": "acme-1"}}]' > {self.state}/issues\n""")
+        self.prepares(f"""echo '[{{"id": "acme-1", "updated_at": "2026-12-30T10:00:00Z"}}]' > {self.state}/issues\n""")
         self.assert_stopped(self.start(answer="n\n", FAKE_ISSUES="[]"), "Close them, push your beads task list")
 
     def test_says_once_that_there_is_no_task_list(self):
@@ -338,7 +363,10 @@ class StartTest(Moving):
             "a session here": ("is open on this machine", lambda: self.open_session(self.here, "acme-advisor", self.new)),
             "a protected folder": ("protects a folder that the profile on other-mac does not", lambda: self.write(self.new_profile / "workflow.toml", sealed)),
             "a file where the profile has a folder": ("is not a folder on this machine", lambda: self.write(self.new_profile, "a file\n")),
-            "a list that bd cannot read there": ("merge conflict in issues", lambda: self.env.update(FAKE_BD_FAILS="there list --label acme --all --limit 1 --json")),
+            "a list that bd cannot read there": ("merge conflict in issues", lambda: self.env.update(FAKE_BD_FAILS="there list --label acme --all --limit 0 --json")),
+            "a list that bd cannot read here": ("merge conflict in issues", lambda: self.env.update(FAKE_BD_FAILS="here list --all --limit 0 --json")),
+            "no folder of the list here": ("code/tasks", lambda: (self.here / "code/tasks").rmdir()),
+            "an issue that does not say when it changed": ("cannot read what bd prints on other-mac", lambda: self.env.update(FAKE_ISSUES='[{"id": "acme-1"}]')),
             "a place for the done file": ("cannot copy", lambda: self.write(self.profile / "workflow.toml", workflow.replace('.claude/advisor"', 'my notes"'))),
         }
         workflow = (self.profile / "workflow.toml").read_text()
@@ -415,9 +443,60 @@ class StartTest(Moving):
                 self.assert_stopped(self.start(FAKE_BD_FAILS=step), "merge conflict in issues", "Run wf-pull again")
                 self.assertEqual(self.beads()[-1], step)
 
+    def issue(self, number, time="2026-12-30T10:00:00Z", **more):
+        return {"id": f"acme-{number}", "updated_at": time, **more}
+
+    def test_stops_when_the_task_list_here_is_not_up_to_date_after_the_sync(self):
+        """bd exits 0 when it did not sync, and only says so."""
+        there = json.dumps([self.issue(1), self.issue(2, status="closed"), self.issue(3, labels=["acme"])])
+        cases = {
+            "missing": ([self.issue(1), self.issue(3)], "acme-2, which is missing here"),
+            "older": ([self.issue(1, "2026-12-30T09:59:59.9Z"), self.issue(2), self.issue(3)], "acme-1, which is older here"),
+        }
+        for name, (here, shown) in cases.items():
+            with self.subTest(name):
+                self.open_there()
+                result = self.start(FAKE_BD_NOTICE="No remote is configured", FAKE_ISSUES=there, FAKE_ISSUES_HERE=json.dumps(here))
+                self.assert_stopped(result, f"\n  {shown}\n", "nothing was copied")
+                self.assertEqual(result.stderr.count(" here\n"), 1, result.stderr)
+                self.assertNotIn("Copying", result.stdout)
+
+    def test_finds_an_issue_under_each_name_of_the_project_that_did_not_arrive(self):
+        """The name of the repo's folder and that of the profile's folder count too."""
+        profile = self.profile.with_name("acme-rules")
+        self.profile.rename(profile)
+        self.register(self.there, (profile, self.repo))
+        there = [self.issue(1), self.issue(2, labels=["acme-rules"]), self.issue(3, labels=["recipes"])]
+        self.open_there()
+        result = self.start(FAKE_BD_NOTICE="skipping push", FAKE_ISSUES=json.dumps(there), FAKE_ISSUES_HERE=json.dumps([self.issue(1)]))
+        self.assert_stopped(result, "\n  acme-2, which is missing here\n")
+        self.assertNotIn("acme-3", result.stderr)
+
+    def test_a_task_list_here_that_is_newer_is_no_problem(self):
+        """Such as an issue that lost its label here, or a time that is written for another time zone."""
+        here = [self.issue(1, "2026-12-30T10:00:01Z", labels=[]), self.issue(2, "2026-12-30T05:00:00-05:00"), self.issue(3)]
+        self.open_there()
+        result = self.start(FAKE_BD_NOTICE="No remote is configured", FAKE_ISSUES=json.dumps([self.issue(1), self.issue(2)]), FAKE_ISSUES_HERE=json.dumps(here))
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+
+    def test_a_task_list_with_no_remote_sends_nothing(self):
+        for where, name in (("THERE", "on other-mac"), ("HERE", "on this machine")):
+            for remotes in ("[]", "null"):
+                for more in ((), ("--dry-run",)):
+                    with self.subTest(where, remotes=remotes, more=more):
+                        result = self.start(*more, **{f"FAKE_REMOTES_{where}": remotes})
+                        self.assert_sends_nothing(result, f"the beads task list {name} has no remote", "without --start")
+
+    def test_a_list_that_is_not_synced_needs_no_remote(self):
+        self.open_there()
+        result = self.start(FAKE_ISSUES="[]", FAKE_REMOTES_THERE="[]", FAKE_REMOTES_HERE="[]", FAKE_BD_FAILS="here list --all --limit 0 --json")
+        self.assertEqual((result.returncode, self.beads()), (0, []), result.stderr)
+
     def test_stops_when_beads_prints_something_else(self):
         self.open_there()
-        self.assert_stopped(self.start(FAKE_ISSUES="No issues"), "cannot read what bd prints on other-mac", "nothing was moved")
+        for printed in ("No issues", '{"data": []}'):
+            with self.subTest(printed):
+                self.assert_stopped(self.start(FAKE_ISSUES=printed), "cannot read what bd prints on other-mac", "nothing was moved")
 
     def test_stops_when_inbox_toml_there_cannot_be_read(self):
         self.open_there()
@@ -428,7 +507,7 @@ class StartTest(Moving):
         self.open_there()
         self.assertEqual(self.start(FAKE_ISSUES="[]").returncode, 0)
         self.assertEqual(self.beads(), [])
-        self.assertIn("there list --label acme --all --limit 1 --json", (self.state / "bd.log").read_text())
+        self.assertIn("there list --label acme --all --limit 0 --json", (self.state / "bd.log").read_text())
 
     def test_no_task_list_on_a_machine_is_no_problem(self):
         for home in (self.there, self.here):

@@ -351,7 +351,7 @@ wf-pull <project> --from <old machine> --start
 
 It has the coordinator there write everything down, shows you the open sessions, and asks once before it closes them. Then it copies the project, compares every file and starts it here. If a session there asks something, it shows you the question: answer it on the old machine. This needs Rex on both machines.
 
-If your beads task list on the old machine has issues of the project, the question names that too. After your yes, `wf-pull` runs `bd dolt pull` and `bd dolt push` there, which sends your other projects' changes too, and `bd dolt pull` here. It does not send changes that are only in the list on the new machine.
+If your beads task list on the old machine has issues of the project, the question names that too. After your yes, `wf-pull` runs `bd dolt pull` and `bd dolt push` there, which sends your other projects' changes too, and `bd dolt pull` here. It does not send changes that are only in the list on the new machine. Both lists need a remote: without one, `wf-pull` stops before it sends the message. After the sync it compares the two lists. If an issue of the project did not arrive, it names it and copies nothing. To move the project without the task list, leave out `--start`.
 
 What would stop the move is checked before it sends the message, as far as it can be. Some things show only later, such as a task list that does not sync, a lost connection or a full disk. The sessions on the old machine can be closed by then. Nothing is lost: run the same command again.
 
