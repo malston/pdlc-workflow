@@ -668,7 +668,9 @@ class StartTest(Moving):
         self.assertFalse((self.here / "code/acme-old").exists())
         self.assertNotIn("acme-old", result.stdout)
         self.assertTrue((self.here / ".config/pdlc/acme-2/workflow.toml").exists())
-        for named in (f"the worktree {outside}", f"Passed over {self.there}/code/acme-gone", f"{self.repo}/.venv/src/tool"):
+        # The worktree outside got its changes during the wait, so what the first look said of it was not all.
+        for named in (f"the worktree {outside}, which is outside the home folder.\n",
+                      f"the worktree {outside}, which is outside the home folder, and has changes that are not committed.\n", f"Passed over {self.there}/code/acme-gone", f"{self.repo}/.venv/src/tool"):
             self.assertEqual(result.stdout.count(named), 1, result.stdout)
 
     def assert_in_place(self, result, *shown):

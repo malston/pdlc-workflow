@@ -361,7 +361,7 @@ class Pull:
         self.searched = {}  # where a session there can be open. A session can outlive its worktree, so each one stays in here
         self.same_notes = {}  # each note here that was the same there when check_here last looked, as it was
         self.old_notes = {}  # those of the moment when the message of --start went out: see is_old_note
-        self.told = set()  # what say_once said something about, since a second look finds it again
+        self.told = set()  # what say_once said, since a second look finds most of it again
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -457,14 +457,14 @@ class Pull:
             if kind == "missing":
                 if folder == project.repo:
                     raise PullError(f"product_repo {folder} is not a folder on {self.there.name}.")
-                self.say_once(folder, f"Passed over {folder}: it is not on {self.there.name}.")
+                self.say_once(f"Passed over {folder}: it is not on {self.there.name}.")
                 project.roots.remove(folder)
         folders = [folder for kind, folder in lines if kind == "folder"]
         self.state_folder = (self.local(project.repo) / project.state_dir).resolve()  # the repo must have a place here, so it is none of those outside
         self.outside = [f for f in folders if not is_in(f, self.there.home) and f not in project.roots]
         for folder, (_, *changes) in self.status(self.there, self.outside).items():
             lost = ", and has changes that are not committed" if changes else ""
-            self.say_once(folder, f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
+            self.say_once(f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
         folders = [f for f in folders if f not in self.outside]
         for folder in folders:
             self.local(folder)
@@ -488,9 +488,9 @@ class Pull:
             self.not_copied += not_copied
         return outer, folders
 
-    def say_once(self, about, text):
-        if about not in self.told:
-            self.told.add(about)
+    def say_once(self, text):
+        if text not in self.told:
+            self.told.add(text)
             say(text)
 
     def tracked(self, machine, folders):
@@ -942,7 +942,7 @@ class Pull:
         except tomllib.TOMLDecodeError as exc:
             raise PullError(f"{self.there.name}:~/.config/pdlc/inbox.toml cannot be read: {exc}") from exc
         if not isinstance(tasks, str) or not pdlc_inbox.settings_path().exists():
-            self.say_once("the task list", "No task list is brought up to date: inbox.toml does not name one on both machines.")
+            self.say_once("No task list is brought up to date: inbox.toml does not name one on both machines.")
             return None
         tasks = self.there.home + tasks[1:] if tasks.startswith("~/") else tasks
         labels = dict.fromkeys([project.name, Path(project.repo).name, Path(project.profile).name])
