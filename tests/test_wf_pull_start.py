@@ -658,7 +658,8 @@ class StartTest(Moving):
                     self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
                     self.write(self.there / ".claude-addy/running.json", json.dumps([
                         {"name": "acme-coordinator", "cwd": str(self.repo), "status": "idle", "pid": 101}, {"name": "acme-advisor", "cwd": str(self.repo), **process}]))
-                    self.assert_sends_nothing(self.start(*more), f"process:\n  acme-advisor, in {self.repo}\n", "with /exit")
+                    self.assert_sends_nothing(self.start(*more), f"process:\n  acme-advisor, in {self.repo}\n",
+                                              "For each one, close it there with /exit, or with /stop if it runs in the background. Then run wf-pull again.")
 
     def test_a_link_to_a_config_folder_there_does_not_make_two_of_each_session(self):
         (self.there / ".claude-second").symlink_to(self.there / ".claude-addy")

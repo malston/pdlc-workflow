@@ -89,7 +89,8 @@ pull` and `bd dolt push` there, which sends the changes of your other projects t
 and `bd dolt pull` here. Changes that are only in the list here are not sent. A list
 with no remote stops it before the message. After the sync, it stops when an issue of
 the project did not arrive here. It cannot see that for a new label, comment or link
-between issues, so read what bd prints, such as "skipping push".
+between issues, or for an issue that was changed here later than there, so read what
+bd prints, such as "skipping push".
 
 Then it copies, and runs wf-start here. When something stops it after the yes, the
 sessions there can be closed already. Nothing is lost then: run it again. --start
@@ -681,7 +682,7 @@ class Pull:
         The one place that decides this. Each is of the project's own roles, and its process is in front in the one Rex session with its
         name. `known` has those of an earlier look: one with another process is another session, and `new` says what is wrong with it.
         """
-        def stop_for(problem, these, advice="For each one, close it there with /exit."):
+        def stop_for(problem, these, advice="For each one, close it there with /exit, or with /stop if it runs in the background."):
             if these:
                 done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
                 raise PullError(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
