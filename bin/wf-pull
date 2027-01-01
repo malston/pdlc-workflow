@@ -24,6 +24,7 @@ import shutil  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import termios  # noqa: E402
 import time  # noqa: E402
 import tomllib  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
@@ -774,6 +775,8 @@ class Pull:
         names = self.names_in_rex(open_now)
         if names:
             say(f"Everything is written down. These sessions are open on {self.there.name}:\n{sessions(open_now)}")
+            # wf-pull may have shown a question of a session there, and what was typed here since then is no answer to this one.
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
             try:
                 answer = input("Close them, and move the project here? [y/N] ")
             except EOFError:

@@ -7,8 +7,11 @@ machine, which it reaches as `REX_SERVER=ssh://other-mac`, and logs what is type
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -72,6 +75,7 @@ else:
     print("Push complete." if args[-1] == "push" else "Pull complete.")
 """
 
+QUESTION = "[y/N] "
 IDLE, BUSY, PROMPT = "> \n", "* Working... (esc to interrupt)\n", " Do you want to proceed?\n 1. Yes\n esc to cancel\n"
 
 
@@ -104,17 +108,44 @@ class StartTest(Moving):
             {"name": name, "cwd": str(self.repo), "status": "idle", "pid": 7} for name in sessions]))
         (self.state / "rex.json").write_text(json.dumps(sessions))
 
-    def start(self, *more, answer="y\n", **env):
-        """Run it in a terminal where the owner types the answer."""
+    def start(self, *more, answer="y\n", earlier=(), **env):
+        """Run it in a terminal where the owner types the answer once the question is on the screen.
+
+        `earlier` has what comes before that: pairs of a text to wait for, and what the owner types then, or a signal.
+        """
+        cues = [*earlier, (QUESTION, answer)]
         owner, terminal = os.openpty()
-        try:
-            os.write(owner, answer.encode())
-            return subprocess.run(
-                [sys.executable, str(REPO / "bin/wf-pull"), "acme", "--from", "other-mac", "--start", *more],
-                env={**self.env, **env}, cwd=self.here, stdin=terminal, capture_output=True, text=True, timeout=120)
-        finally:
-            os.close(owner)
-            os.close(terminal)
+        shown = ""
+
+        def signals():  # a test run in the background ignores some of them, and wf-pull would inherit that
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(number, signal.SIG_DFL)
+
+        with tempfile.TemporaryFile("w+") as errors:
+            command = [sys.executable, str(REPO / "bin/wf-pull"), "acme", "--from", "other-mac", "--start", *more]
+            process = subprocess.Popen(command, env={**self.env, **env}, cwd=self.here, stdin=terminal, stdout=subprocess.PIPE, stderr=errors, preexec_fn=signals)
+            late = threading.Timer(120, process.kill)
+            late.start()
+            try:
+                while text := os.read(process.stdout.fileno(), 4096):
+                    shown += text.decode()
+                    while cues and cues[0][0] in shown:
+                        _, now = cues.pop(0)
+                        if isinstance(now, str):
+                            os.write(owner, now.encode())
+                        else:
+                            process.send_signal(now)
+                    if shown.count(QUESTION) > 1:  # a second question gets no answer, or it would wait for ever
+                        os.write(owner, b"\x04")
+                process.wait()
+            finally:
+                late.cancel()
+                process.stdout.close()
+                os.close(owner)
+                os.close(terminal)
+            errors.seek(0)
+            self.asked = shown.count(QUESTION)
+            return subprocess.CompletedProcess(command, process.returncode, shown, errors.read())
 
     def prepares(self, script):
         """What the coordinator there does before it says that it is ready."""
@@ -158,8 +189,8 @@ class StartTest(Moving):
 
     def test_with_nothing_open_it_sends_nothing_and_asks_nothing(self):
         self.open_there()
-        result = self.start(answer="")
-        self.assertEqual((result.returncode, self.typed()), (0, []), result.stderr)
+        result = self.start()
+        self.assertEqual((result.returncode, self.typed(), self.asked), (0, [], 0), result.stderr)
         self.assertEqual(len(self.typed("here")), 1)
 
     def test_closes_nothing_without_a_yes(self):
@@ -168,6 +199,27 @@ class StartTest(Moving):
                 result = self.start(answer=answer)
                 self.assert_stopped(result, "acme-advisor", "Nothing was closed")
                 self.assertEqual(self.closed(), [])
+
+    def test_what_was_typed_before_the_question_is_no_answer(self):
+        """Such as the answer to a question of a session there, which wf-pull shows while it waits."""
+        for early in ("y\n", "y"):  # the terminal holds a line with no end back, and the Enter that comes later would end it
+            with self.subTest(early):
+                self.open_there(**{"acme-coordinator": [IDLE, IDLE, PROMPT, PROMPT, IDLE], "acme-advisor": [IDLE]})
+                result = self.start(earlier=[("asks something", early)], answer="\n")
+                self.assertIn(PROMPT, result.stdout)
+                self.assert_stopped(result, "Nothing was closed")
+                self.assertEqual((self.closed(), self.asked), ([], 1))
+
+    def test_a_signal_stops_it_at_once_while_it_waits_and_while_it_asks(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            for moment in ("write everything down", QUESTION):
+                with self.subTest(number.name, moment=moment):
+                    (self.state / "answer").unlink(missing_ok=True)
+                    if moment == QUESTION:
+                        (self.state / "answer").write_text("ready\n")
+                    result = self.start(earlier=[(moment, number)], answer="")
+                    self.assert_stopped(result, "wf-pull: stopped\n")
+                    self.assertEqual((self.closed(), self.beads()), ([], []))
 
     def test_shows_what_the_coordinator_still_needs(self):
         (self.state / "answer").write_text("Shall I commit the logo?\n")
@@ -267,11 +319,11 @@ class StartTest(Moving):
                 (home / "inbox.kept").rename(home / ".config/pdlc/inbox.toml")
 
     def test_a_dry_run_says_what_it_would_do_and_does_none_of_it(self):
-        result = self.start("--dry-run", answer="")
+        result = self.start("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         for text in ("acme-advisor", "acme-coordinator", "task list", "Would copy"):
             self.assertIn(text, result.stdout)
-        self.assertEqual((self.typed(), self.beads(), self.typed("here")), ([], [], []))
+        self.assertEqual((self.typed(), self.beads(), self.typed("here"), self.asked), ([], [], [], 0))
         self.assertFalse(self.new.exists())
 
     def test_does_not_start_a_project_that_wf_check_finds_wrong(self):
