@@ -75,9 +75,10 @@ one is at work, or when one is open that the question did not name.
 
 It closes only the sessions of the project's own roles: the name starts with the
 project's prefix and a dash, and the folder is in the project. Any other open session
-that has one of the two stops it, and so does a name that is there twice. So does a
-session that does not run in the Rex session with its name. Close those yourself. A new
-session with the name of one that was closed counts as another one.
+that has one of the two stops it, such as one of a project that is registered in a
+folder inside this one. So does a name that is there twice, and a session that does not
+run in the Rex session with its name. Close those yourself. A new session with the name
+of one that was closed counts as another one.
 
 If your beads task list there has issues of the project, the same yes runs `bd dolt
 pull` and `bd dolt push` there, which sends the changes of your other projects too,
@@ -276,6 +277,7 @@ class Project:
     state_dir: str  # the folder of the notes, in the repo
     kit: str
     registered: tuple[str, ...]  # every root in the registry there, those that are gone included
+    others: list[tuple[str | None, list[str]]]  # the prefix and the roots of each other project there, with no prefix when its profile is broken
 
 
 @dataclass(frozen=True)
@@ -285,7 +287,7 @@ class Session:
     folder: str
     process: int | None
     counts: bool  # whether it has the project's prefix or is in one of its folders
-    own: bool  # whether both are so
+    own: bool  # whether both are so, and it is not of another project that is registered there
 
 
 def say(text):
@@ -448,7 +450,7 @@ class Pull:
                 raise PullError(f"{self.there.name} has no pdlc projects: there is no ~/{REGISTRY}, or it is empty.")
             profiles = [(expand(entry["path"]), [expand(root) for root in entry["roots"]]) for entry in entries]
             texts = self.read_there(*(f"{profile}/workflow.toml" for profile, _ in profiles))
-            known, found = set(), []
+            known, found, prefixes = set(), [], {}
             for (profile, roots), text in zip(profiles, texts):
                 names = {Path(roots[0]).name, Path(profile).name}
                 Path(temp, "workflow.toml").write_text(text, encoding="utf-8")
@@ -458,6 +460,7 @@ class Pull:
                 except pdlc_profile.ProfileError as exc:  # another project's broken profile must not stop this one
                     problem = str(exc).replace(temp, f"{self.there.name}:{profile}")
                 prefix = workflow.get("session_prefix")
+                prefixes[profile] = prefix if isinstance(prefix, str) else None
                 names |= {prefix} if isinstance(prefix, str) else set()
                 known.add(prefix if isinstance(prefix, str) else Path(roots[0]).name)
                 if wanted in names:
@@ -473,7 +476,8 @@ class Pull:
             if not isinstance(value, str) or not value or value.startswith("<"):
                 raise PullError(f"{self.there.name}:{profile}/workflow.toml has no {key} yet. Finish the setup there first.")
         repo = expand(values["product_repo"])
-        return Project(values["session_prefix"], profile, roots, repo, values["state_dir"], values["kit"], tuple(roots))
+        others = [(prefixes[other], theirs) for other, theirs in profiles if other != profile]
+        return Project(values["session_prefix"], profile, roots, repo, values["state_dir"], values["kit"], tuple(roots), others)
 
     def find_folders(self, project):
         """The folders to copy, those of its worktrees included, and all the worktrees."""
@@ -623,8 +627,12 @@ class Pull:
         machine.kits = list(kits.values())
         return kits[kit]
 
-    def find_sessions(self, machine, name, folders):
-        """Every open session. `name` and `folders` are the project's."""
+    def find_sessions(self, machine, project, folders):
+        """Every open session. `folders` are the project's on that machine. `own` holds only for the other machine, where its `others` are."""
+
+        def depth(place, folders):
+            return max((len(Path(folder).parts) for folder in folders if is_in(place, folder)), default=0)
+
         try:
             lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits).split("\0")[:-1]]
             # One that waits for an answer and has no process does nothing until someone opens it again.
@@ -633,17 +641,21 @@ class Pull:
             # Claude Code can name a folder with or without the links above it, and so can the registry.
             folders = {*map(str, folders), *machine.real(*folders)}
             places = machine.real(*(str(session.get("cwd") or "/") for session in running))
+            others = machine.real(*(root for _, roots in project.others for root in roots))
+            longer = tuple(f"{prefix}-" for prefix, _ in project.others if prefix and len(prefix) > len(project.name))
             found = []
             for session, place in zip(running, places, strict=True):
-                signs = str(session.get("name") or "").startswith(f"{name}-"), any(is_in(place, folder) for folder in folders)
-                found.append(Session(str(session.get("name") or "a session with no name"), str(session.get("cwd")), session.get("pid"), any(signs), all(signs)))
+                name, inside = str(session.get("name") or ""), depth(place, folders)
+                signs = name.startswith(f"{project.name}-"), inside > 0
+                own = all(signs) and not name.startswith(longer) and depth(place, others) <= inside
+                found.append(Session(name or "a session with no name", str(session.get("cwd")), session.get("pid"), any(signs), own))
             return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
 
-    def open_sessions(self, machine, name, folders):
+    def open_sessions(self, machine, project, folders):
         """The open sessions that count as the project's. Two with one name and folder are named once."""
-        found = self.find_sessions(machine, name, folders)
+        found = self.find_sessions(machine, project, folders)
         return list({(session.name, session.folder): session for session in found if session.counts}.values())
 
     def search_there(self, every):
@@ -652,7 +664,7 @@ class Pull:
         return list(self.searched)
 
     def open_there(self, project, every):
-        return self.open_sessions(self.there, project.name, self.search_there(every))
+        return self.open_sessions(self.there, project, self.search_there(every))
 
     def sessions_to_close(self, project, every, known=None, new=""):
         """The open sessions there, the coordinator last, when --start may close each of them. Stops and names those that it may not.
@@ -666,11 +678,11 @@ class Pull:
                 raise PullError(f"{problem}:\n{sessions(these)}\n{done} {advice} Then run wf-pull again.")
 
         there = self.there.name
-        found = [session for session in self.find_sessions(self.there, project.name, self.search_there(every)) if session.counts]
+        found = [session for session in self.find_sessions(self.there, project, self.search_there(every)) if session.counts]
         found = list({session.process or session: session for session in found}.values())  # twice when a config folder is a link to another one
         stop_for(
             f"{project.name} cannot move while these sessions are open on {there}, and wf-pull does not close them. It closes only "
-            f"those whose name starts with {project.name}- and whose folder is in the project", [session for session in found if not session.own])
+            f"those whose name starts with {project.name}- and whose folder is in the project, and none of another project that is registered there", [session for session in found if not session.own])
         stop_for(f"Claude Code on {there} does not say that these sessions have a process", [session for session in found if not session.process])
         names = [session.name for session in found]
         stop_for(f"there is more than one session with the same name on {there}, and wf-pull closes a session by its name",
@@ -827,7 +839,7 @@ class Pull:
             )
 
     def check_closed_here(self, project, every):
-        here = self.open_sessions(self.here, project.name, [self.local(folder) for folder in every])
+        here = self.open_sessions(self.here, project, [self.local(folder) for folder in every])
         if here:
             raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{sessions(here)}")
 
@@ -904,7 +916,7 @@ class Pull:
                 return self.sessions_to_close(project, every, open_now, "are ones that the question did not name")
 
             for session in self.look_after_the_yes(look_again):
-                self.close(session, look_again, lambda: self.find_sessions(self.there, project.name, self.search_there(every)))
+                self.close(session, look_again, lambda: self.find_sessions(self.there, project, self.search_there(every)))
         if tasks:
             self.sync_tasks(project, *tasks)
 

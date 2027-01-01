@@ -172,7 +172,7 @@ class StartTest(Moving):
         """Such a command: the session is closed, and a new one with its name is open."""
         return self.now_open(lambda entries: [{**s, "pid": 999} if s["name"] == name else s for s in entries if s["name"] not in without])
 
-    def start(self, *more, answer="y\n", earlier=(), **env):
+    def start(self, *more, project="acme", answer="y\n", earlier=(), **env):
         """Run it in a terminal where the owner types the answer once the question is on the screen.
 
         `earlier` has what comes before that: pairs of a text to wait for, and what the owner types then, a signal, or a function.
@@ -186,7 +186,7 @@ class StartTest(Moving):
                 signal.signal(number, signal.SIG_DFL)
 
         with tempfile.TemporaryFile("w+") as errors:
-            command = [sys.executable, str(REPO / "bin/wf-pull"), "acme", "--from", "other-mac", "--start", *more]
+            command = [sys.executable, str(REPO / "bin/wf-pull"), project, "--from", "other-mac", "--start", *more]
             process = subprocess.Popen(command, env={**self.env, **env}, cwd=self.here, stdin=terminal, stdout=subprocess.PIPE, stderr=errors, preexec_fn=signals)
             late = threading.Timer(120, process.kill)
             late.start()
@@ -616,6 +616,71 @@ class StartTest(Moving):
                 self.also_open(session, during_the_wait=True)
                 self.assert_stopped(self.start(), f":\n  {session[0]}, in {session[1]}\n", "wf-pull does not close")
                 self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    # Another project can be registered in a folder inside this one
+
+    def acme_web(self, prefix="acme-web", root=None):
+        """The project acme-web, in the folder web of acme, which a link names too."""
+        web, profile = self.repo / "web", self.there / ".config/pdlc/acme-web"
+        web.mkdir(exist_ok=True)
+        self.make_profile(profile, prefix)
+        self.register(self.there, (self.profile, self.repo), (profile, root or web))
+        return web
+
+    def test_a_session_of_a_project_inside_this_one_is_left_to_the_owner(self):
+        web, linked = self.acme_web(), self.there / "linked"
+        linked.symlink_to(web)
+        cases = {
+            "its coordinator": ("acme-web-coordinator", web, web),
+            "this prefix, in its folder": ("acme-build-1", web, web),
+            "its prefix, in this project's own folder": ("acme-web-build-1", self.repo, web),
+            "its root is registered through a link": ("acme-build-1", web, linked),
+        }
+        for name, (session, folder, root) in cases.items():
+            for more in ((), ("--dry-run",)):
+                with self.subTest(name, more=more):
+                    self.acme_web(root=root)
+                    self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                    self.also_open((session, folder))
+                    self.assert_sends_nothing(self.start(*more), f":\n  {session}, in {folder}\n", "wf-pull does not close")
+
+    def test_a_session_of_a_project_inside_this_one_that_opens_during_the_wait_closes_nothing(self):
+        web = self.acme_web()
+        self.also_open(("acme-web-coordinator", web), during_the_wait=True)
+        self.assert_stopped(self.start(), f":\n  acme-web-coordinator, in {web}\n", "wf-pull does not close")
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_broken_profile_of_a_project_inside_this_one_leaves_its_roots(self):
+        web = self.acme_web()
+        self.write(self.there / ".config/pdlc/acme-web/workflow.toml", "session_prefix = \n")
+        self.assertEqual(self.start("--dry-run").returncode, 0)
+        self.also_open(("acme-build-1", web))
+        self.assert_sends_nothing(self.start(), f":\n  acme-build-1, in {web}\n", "wf-pull does not close")
+
+    def test_another_project_around_this_one_changes_nothing(self):
+        """Nor does one inside it that holds a worktree of this project: the folder that is closest to the session counts."""
+        inner = self.acme_web() / "fix"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "fix", str(inner))
+        around = self.there / ".config/pdlc/all"
+        self.make_profile(around, "ac")
+        with (self.there / ".config/pdlc/profiles.toml").open("a") as out:
+            out.write(f'[[profile]]\npath = "{around}"\nroots = ["{self.there}/code"]\n')
+        self.also_open(("acme-build-1", self.build), ("acme-build-2", inner))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-build-1", "id-acme-build-2", "id-acme-coordinator"])
+
+    def test_a_project_with_a_shorter_prefix_around_this_one_changes_nothing(self):
+        """Each name of acme-web starts with acme- too."""
+        workflow = self.profile / "workflow.toml"
+        workflow.write_text(workflow.read_text().replace('"acme"', '"acme-web"'))
+        around = self.there / ".config/pdlc/all"
+        self.make_profile(around, "acme")
+        self.register(self.there, (self.profile, self.repo), (around, self.there / "code"))
+        self.open_there(**{"acme-web-coordinator": [IDLE], "acme-web-advisor": [IDLE]})
+        result = self.start("--dry-run", project="acme-web")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertIn(f"close:\n  acme-web-advisor, in {self.repo}\n  acme-web-coordinator, in {self.repo}\n", result.stdout)
 
     def test_a_name_that_is_there_twice_sends_nothing(self):
         for name, folder in (("in one folder", self.repo), ("in two", self.build)):
