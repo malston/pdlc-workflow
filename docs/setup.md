@@ -343,14 +343,30 @@ To go on with a project on another machine, run `wf-pull` there. It copies the r
 
 The new machine needs pdlc, set up with steps 1 and 2 above, the kit the project uses, and `ssh` to the old machine with no password prompt. A startup file there, such as `~/.zshenv`, must print nothing when no terminal is open. Both machines need `claude-kit` with that kit. Its folder can differ. A command over `ssh` gets a short `PATH`, so `wf-pull` also looks for `claude-kit` in `~/bin`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
 
+Run this on the new machine, in a terminal, with the name `ssh` knows the old machine by:
+
+```sh
+wf-pull <project> --from <old machine> --start
+```
+
+It has the coordinator there write everything down, shows you the open sessions, and asks once before it closes them. After your yes it looks at them again: if one is at work, or a new one is open, it closes nothing and says so. Then it copies the project, compares every file and starts it here. It closes only the sessions of the project's own roles: the name starts with the project's prefix and a dash, and the folder is in the project. If another session is open in the project's folders, or has a name that starts the same way, such as one of a project in a folder inside this one, it names that one and stops. It does the same when a session does not run in the Rex session with its name, or when Claude Code does not say whether it is at work. Close it yourself, and run the command again. If a session there asks something, it shows you the question, or only names the session when `wf-pull` does not see the question on its screen: answer it on the old machine. This needs Rex on both machines.
+
+If your beads task list on the old machine has issues of the project, the question names that too. After your yes, `wf-pull` runs `bd dolt pull` and `bd dolt push` there, which sends your other projects' changes too, and `bd dolt pull` here. It does not send changes that are only in the list on the new machine. Both lists need a remote: without one, `wf-pull` stops before it sends the message. It shows what `bd` prints, so look for a line such as "skipping push". After the sync it compares the two lists. If an issue of the project did not arrive, it names it and copies nothing. It cannot see that a new label, comment or link between issues did not arrive, nor a change to an issue that was changed later on the new machine. To move the project without the task list, leave out `--start`.
+
+What would stop the move is checked before it sends the message, as far as it can be. Some things show only later, such as a task list that does not sync, a lost connection or a full disk. The sessions on the old machine can be closed by then. Nothing is lost: run the same command again.
+
+If you moved the project away from the new machine before, the coordinator's Rex session can still be open there, with only a shell in it: `--start` ends no Rex session. Then `wf-start` opens nothing at the end. It names that session and the command to run in it, `wf-start <project> --resume --here`.
+
+To do the steps yourself, leave out `--start`:
+
 1. On the new machine, run `wf-pull <project> --from <old machine>`, with the name `ssh` knows the old machine by. If you run it on the old machine by mistake, it says so and changes nothing. While the project is open there, it copies nothing and prints a message. A session in any of the project's worktrees counts, also in one outside the home folder.
 2. Paste that message into the project's coordinator on the old machine. It writes everything down, and says which sessions to close. Close them with `/exit`.
 3. Run the same command again. It copies the project, compares every file and prints the `wf-start` command to go on with.
 
-Go on with the project on the new machine only. `wf-pull` changes nothing on the old one, so the old copy stays until you delete it.
+Go on with the project on the new machine only. The old copy stays until you delete it.
 
-- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. If you do not need them, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
-- **If it stops, or you stop it.** Until the project's folders are in place, everything on the new machine stays as it was, or is put back. That holds for Ctrl+C and a closed window too. After that, `wf-pull` says what is in place, which old folders it kept and what is missing. Nothing protects the project until it is registered, so start no session in it. In both cases, run the same command again. It also stops when something on the old machine changes while it copies. It names what changed, and the next run brings the new version.
+- **A folder that is already there.** `wf-pull` keeps it as `<name>.before-pull`. If it has commits or files that the old machine does not have, `wf-pull` names them and stops. An older version of your notes counts too. So when it names `handoff.md`, `carry-forward.md` or `rulings.md`, compare the two before you copy yours to the old machine: yours can be the older one. There is one exception. With `--start`, the coordinator on the old machine updates `handoff.md`, `carry-forward.md` and `rulings.md` during the move. If yours were the same until then, and you did not change them since, they do not stop it, and they stay in the kept folder. If a run stops after that update, the next one cannot tell, and your older notes stop it. If you do not need what it names, rename the folder and run `wf-pull` again. If the profile protects a folder, the kept folder may hold a copy of it that your Read deny rule does not cover. `wf-pull` then says so: add a rule for the kept folder ([step 4](#4-add-the-read-deny-rule-by-hand)), or delete it from a plain terminal.
+- **If it stops, or you stop it.** Until the project's folders are in place, everything on the new machine stays as it was, or is put back. That holds for Ctrl+C and a closed window too. Only your task list is not put back: with `--start` it can be up to date on the new machine already, and it stays so. Once the folders are in place, `wf-pull` says what is in place, which old folders it kept and what is missing. Nothing protects the project until it is registered, so start no session in it. In both cases, run the same command again. It also stops when something on the old machine changes while it copies. It names what changed, and the next run brings the new version.
 - **Another project on the new machine.** `wf-pull` stops when the profile's folder there belongs to another project, or when a folder of the project already has another profile. It names both, and gives the `wf-init --remove` command for an entry you do not need.
 - **A link in the profile.** If a folder in the profile on the new machine is a link, `wf-pull` does not write through it. Put a folder in its place. It also stops when there is a file where the profile's folder goes: rename that file.
 - **A git remote.** Its address stays as it is. Only a remote that is a folder in the old home folder gets the new home folder.
@@ -360,7 +376,7 @@ Go on with the project on the new machine only. `wf-pull` changes nothing on the
 - **The rules.** Read `workflow-rules.md` after the move. `wf-pull` corrects the home folder in it, but a rule about the old machine may not be true on the new one.
 - **Two folders it refuses.** The one pdlc runs from, and the one with your beads task list. Every project uses them, so bring them up to date with git and beads.
 
-To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied.
+To see what it would copy, add `--dry-run`. It copies nothing. A real run checks more, so it can still stop: at a file in the profile, at a conversation that went on in both places, or at something that changed while it copied. With `--start`, it also lists the sessions it would close, and closes none.
 
 ## Upgrades
 

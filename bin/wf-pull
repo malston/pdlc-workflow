@@ -3,8 +3,9 @@
 
 Use it to go on with a project here, such as when the other machine is too
 busy. It copies the repo with its worktrees and notes, the profile and the
-coordinator's conversation, and changes nothing on the other machine. Run
-`wf-pull --help` for the options, and see SPEC.md ("Moving a project").
+coordinator's conversation. With --start it also prepares and closes the
+sessions on the other machine first, and starts the project here at the end.
+Run `wf-pull --help` for the options, and see SPEC.md ("Moving a project").
 """
 
 import sys
@@ -23,7 +24,11 @@ import shutil  # noqa: E402
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import termios  # noqa: E402
+import time  # noqa: E402
+import tomllib  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
+from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -31,6 +36,7 @@ sys.path.insert(0, str(PLUGIN / "lib"))
 from pdlc_conversation import has_name, read_conversation  # noqa: E402
 import pdlc_inbox  # noqa: E402
 import pdlc_profile  # noqa: E402
+import pdlc_rex  # noqa: E402
 
 REGISTRY = ".config/pdlc/profiles.toml"
 PARTIAL = ".wf-pull-partial"
@@ -45,7 +51,12 @@ HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_.@+/-]+")  # rsync gives a path to a shell on the other machine
 # What can stand between host: and a path on it, as in host:"/path" or host:{/one,/two}. A quote can have a backslash, as in TOML.
 OPENING = re.compile(r"""(?<=:)((\\*['"{])+|(\\*['"])*\\*\{[^\s{}]*,(\\*['"])*)\Z""")
+NUMBER = re.compile(r"\b\d\w*([.,:]\d\w*)*")  # with its unit, as in 59s, 1m 0s or 1.2k
 SHOWN = 10
+# How often it looks at the sessions there, how long they get to prepare, and how long one gets to close.
+POLL_SECONDS = float(os.environ.get("WF_PULL_POLL_SECONDS", 5))
+WAIT_SECONDS = float(os.environ.get("WF_PULL_WAIT_SECONDS", 3600))
+CLOSE_SECONDS = float(os.environ.get("WF_PULL_CLOSE_SECONDS", 60))
 
 DESCRIPTION = """\
 Move one project from another machine to this one, over ssh."""
@@ -54,6 +65,38 @@ First it stops if the other machine is this one. Then it looks for open sessions
 the project there, in all its worktrees. If there are any, it copies nothing, and
 prints a message to paste into the coordinator there, so that everything is written
 down. Close the sessions, then run it again.
+
+With --start it does those steps for you. First it checks all that it can before it
+copies the project, and a move that it refuses then sends nothing and closes nothing.
+It sends the message to the coordinator there through Rex and waits until that one
+says that everything is written down. It shows each question that a session asks
+there, or names the session when wf-pull does not see the question on its screen, and
+never answers one. A session is idle only when Claude Code and its screen both say so.
+Then it lists the sessions and asks you once before it closes them. After your yes it
+looks at all of them again, and closes nothing when one is at work, or when one is open
+that the question did not name.
+
+It closes only the sessions of the project's own roles: the name starts with the
+project's prefix and a dash, and the folder is in the project. Any other open session
+that has one of the two stops it, such as one of a project that is registered in a
+folder inside this one. So does a name that is there twice, a session that does not
+run in the Rex session with its name, and one of which Claude Code does not say whether
+it is at work. Close those yourself. A new session with the name of one that was
+closed counts as another one.
+
+If your beads task list there has issues of the project, the same yes runs `bd dolt
+pull` and `bd dolt push` there, which sends the changes of your other projects too,
+and `bd dolt pull` here. Changes that are only in the list here are not sent. A list
+with no remote stops it before the message. After the sync, it stops when an issue of
+the project did not arrive here. It cannot see that for a new label, comment or link
+between issues, or for an issue that was changed here later than there, so read what
+bd prints, such as "skipping push".
+
+Then it copies, and runs wf-start here. When something stops it after the yes, the
+sessions there can be closed already. Nothing is lost then: run it again. --start
+ends no Rex session, so after an earlier move away one with the coordinator's name
+can still be here. Then wf-start opens nothing, and names that session and the
+command to run in it.
 
 It copies, into the same place under your home folder here:
   - each folder of the project with its git worktrees, work that is not committed,
@@ -70,9 +113,14 @@ file it copied, and stops if something there changed since it was copied. It
 registers the project last, and runs wf-check.
 
 A folder that is already here is kept as <name>.before-pull. If it has work the
-other machine does not have, wf-pull names it and stops. A kept folder may hold a
-copy of a protected folder, and then wf-pull says so. It changes nothing on the
-other machine, so the project is then in two places: go on in one of them only.
+other machine does not have, wf-pull names it and stops. An older note counts too, so
+compare it with the one there before you copy it.
+Only with --start, a handoff.md, carry-forward.md or rulings.md here does not count
+when it was the same as there until the message went out. If a run stops after that,
+an older note here stops the next one: rename the folder here. A kept folder may
+hold a copy of a protected folder, and then wf-pull says so. The copy on the other
+machine stays, so the project is then in two places: go on in one of them only.
+Without --start, nothing on the other machine changes.
 
 It also stops when the profile's folder here belongs to another project, when a
 folder of the project already has another profile here, and when it would write
@@ -80,11 +128,12 @@ through a link in the profile. It refuses the folder pdlc runs from and the one
 with your beads task list.
 
 You can stop it with Ctrl+C at any time, or close the window. Until the folders are
-in place, everything here stays as it was, or is put back. After that, it says what
-is missing. Run it again to go on.
+in place, everything here stays as it was, or is put back. Only the task list is not:
+with --start it can be up to date here already, and it stays so. Once the folders are
+in place, it says what is missing. Run it again to go on.
 
 It needs ssh to the other machine with no password prompt, and rsync, git, claude
-and claude-kit on both, with the project's kit.
+and claude-kit on both, with the project's kit. With --start it needs Rex on both too.
 """
 
 
@@ -114,7 +163,7 @@ class Stops:
             raise KeyboardInterrupt
 
 
-# Each script runs under sh, on either machine. They only read, and git must not write either: a status
+# Each script runs under sh, on either machine. All but BEADS only read, and git must not write either: a status
 # would refresh the index and start a file monitor, and a partial clone would fetch what it does not have.
 GIT_ONLY_READS = """
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
@@ -190,6 +239,11 @@ LOGS = 'for log in "$1"/plugins/data/pdlc-*/session-start.log; do [ -f "$log" ] 
 SUM = 'cksum <"$1"'
 TRANSCRIPT = 'for file in "$1"/projects/*/"$2.jsonl"; do [ -f "$file" ] && echo "$file"; done; true'
 
+# The one that writes. So it runs without GIT_ONLY_READS, which is not for the git that beads uses.
+BEADS = FIND_TOOLS + """
+tasks=$1; shift
+bd -C "$tasks" "$@" </dev/null"""
+
 
 class Machine:
     """Runs scripts here, or over ssh on the other machine."""
@@ -207,13 +261,17 @@ class Machine:
         return [path.removesuffix("\n") for path in self.run(REAL, *paths).split("\0")[:-1]]
 
     def run(self, script, *args, stdin=""):
-        command = ["sh", "-c", GIT_ONLY_READS + script, "sh", *map(str, args)]
+        """Run a script that only reads."""
+        return self.run_as_it_is(GIT_ONLY_READS + script, *args, stdin=stdin).stdout
+
+    def run_as_it_is(self, script, *args, stdin=""):
+        command = ["sh", "-c", script, "sh", *map(str, args)]
         if self.host:
             command = ["ssh", "-o", "BatchMode=yes", self.host, shlex.join(command)]
         result = subprocess.run(command, input=stdin, capture_output=True, text=True, errors="surrogateescape")
         if result.returncode != 0:
             raise PullError(f"a command on {self.name} failed: {' '.join(result.stderr.split()) or f'exit {result.returncode}'}")
-        return result.stdout
+        return result
 
 
 @dataclass
@@ -225,6 +283,19 @@ class Project:
     state_dir: str  # the folder of the notes, in the repo
     kit: str
     registered: tuple[str, ...]  # every root in the registry there, those that are gone included
+    others: list[tuple[str | None, list[str]]]  # the prefix and the roots of each other project there, with no prefix when its profile is broken
+
+
+@dataclass(frozen=True)
+class Session:
+    """An open Claude Code session. Its process tells it from another one with the same name."""
+    name: str
+    folder: str
+    process: int | None
+    status: str | None  # what Claude Code says while the process is alive: busy, waiting or idle
+    waits_for: str  # with waiting, what it waits for, such as a permission prompt
+    counts: bool  # whether it has the project's prefix or is in one of its folders
+    own: bool  # whether both are so, and it is not of another project that is registered there
 
 
 def say(text):
@@ -241,6 +312,10 @@ def differing(theirs, ours):
 
 def content(path):
     return os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+
+
+def is_longer(path, other):
+    return path.exists() and path.stat().st_size > other.stat().st_size
 
 
 def listed(names):
@@ -316,6 +391,12 @@ class Pull:
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
         self.outside = []  # the worktrees outside the home folder there, which stay
+        self.searched = {}  # where a session there can be open. A session can outlive its worktree, so each one stays in here
+        self.same_notes = {}  # each note here that was the same there when check_here last looked, as it was
+        self.old_notes = {}  # those of the moment when the message of --start went out: see is_old_note
+        self.told = set()  # what say_once said, since a second look finds most of it again
+        self.start = False  # whether --start is given
+        self.closed = []  # the names of the sessions there that --start closed
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -374,7 +455,7 @@ class Pull:
                 raise PullError(f"{self.there.name} has no pdlc projects: there is no ~/{REGISTRY}, or it is empty.")
             profiles = [(expand(entry["path"]), [expand(root) for root in entry["roots"]]) for entry in entries]
             texts = self.read_there(*(f"{profile}/workflow.toml" for profile, _ in profiles))
-            known, found = set(), []
+            known, found, prefixes = set(), [], {}
             for (profile, roots), text in zip(profiles, texts):
                 names = {Path(roots[0]).name, Path(profile).name}
                 Path(temp, "workflow.toml").write_text(text, encoding="utf-8")
@@ -384,6 +465,7 @@ class Pull:
                 except pdlc_profile.ProfileError as exc:  # another project's broken profile must not stop this one
                     problem = str(exc).replace(temp, f"{self.there.name}:{profile}")
                 prefix = workflow.get("session_prefix")
+                prefixes[profile] = prefix if isinstance(prefix, str) else None
                 names |= {prefix} if isinstance(prefix, str) else set()
                 known.add(prefix if isinstance(prefix, str) else Path(roots[0]).name)
                 if wanted in names:
@@ -399,10 +481,12 @@ class Pull:
             if not isinstance(value, str) or not value or value.startswith("<"):
                 raise PullError(f"{self.there.name}:{profile}/workflow.toml has no {key} yet. Finish the setup there first.")
         repo = expand(values["product_repo"])
-        return Project(values["session_prefix"], profile, roots, repo, values["state_dir"], values["kit"], tuple(roots))
+        others = [(prefixes[other], theirs) for other, theirs in profiles if other != profile]
+        return Project(values["session_prefix"], profile, roots, repo, values["state_dir"], values["kit"], tuple(roots), others)
 
     def find_folders(self, project):
         """The folders to copy, those of its worktrees included, and all the worktrees."""
+        self.rules, self.not_copied, self.copied = {}, [], {}
         lines = [line.split(" ", 1) for line in dict.fromkeys(self.there.run(FOLDERS, *project.roots, project.repo).splitlines())]
         for kind, folder in lines:
             if kind == "inside":
@@ -410,14 +494,14 @@ class Pull:
             if kind == "missing":
                 if folder == project.repo:
                     raise PullError(f"product_repo {folder} is not a folder on {self.there.name}.")
-                say(f"Passed over {folder}: it is not on {self.there.name}.")
+                self.say_once(f"Passed over {folder}: it is not on {self.there.name}.")
                 project.roots.remove(folder)
         folders = [folder for kind, folder in lines if kind == "folder"]
         self.state_folder = (self.local(project.repo) / project.state_dir).resolve()  # the repo must have a place here, so it is none of those outside
         self.outside = [f for f in folders if not is_in(f, self.there.home) and f not in project.roots]
         for folder, (_, *changes) in self.status(self.there, self.outside).items():
             lost = ", and has changes that are not committed" if changes else ""
-            say(f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
+            self.say_once(f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
         folders = [f for f in folders if f not in self.outside]
         for folder in folders:
             self.local(folder)
@@ -440,6 +524,11 @@ class Pull:
             self.rules[folder] = names, [*repos, *git]
             self.not_copied += not_copied
         return outer, folders
+
+    def say_once(self, text):
+        if text not in self.told:
+            self.told.add(text)
+            say(text)
 
     def tracked(self, machine, folders):
         """The names that git tracks in each folder."""
@@ -543,7 +632,12 @@ class Pull:
         machine.kits = list(kits.values())
         return kits[kit]
 
-    def open_sessions(self, machine, name, folders):
+    def find_sessions(self, machine, project, folders):
+        """Every open session. `folders` are the project's on that machine. `own` holds only for the other machine, where its `others` are."""
+
+        def depth(place, folders):
+            return max((len(Path(folder).parts) for folder in folders if is_in(place, folder)), default=0)
+
         try:
             lists = [json.loads(text) for text in machine.run(SESSIONS, *machine.kits).split("\0")[:-1]]
             # One that waits for an answer and has no process does nothing until someone opens it again.
@@ -552,13 +646,85 @@ class Pull:
             # Claude Code can name a folder with or without the links above it, and so can the registry.
             folders = {*map(str, folders), *machine.real(*folders)}
             places = machine.real(*(str(session.get("cwd") or "/") for session in running))
-            return list(dict.fromkeys(
-                f"{session.get('name') or 'a session with no name'}, in {session.get('cwd')}"
-                for session, place in zip(running, places, strict=True)
-                if str(session.get("name") or "").startswith(f"{name}-") or any(is_in(place, folder) for folder in folders)
-            ))
+            others = machine.real(*(root for _, roots in project.others for root in roots))
+            longer = tuple(f"{prefix}-" for prefix, _ in project.others if prefix and len(prefix) > len(project.name))
+            found = []
+            for session, place in zip(running, places, strict=True):
+                name, inside = str(session.get("name") or ""), depth(place, folders)
+                signs = name.startswith(f"{project.name}-"), inside > 0
+                own = all(signs) and not name.startswith(longer) and depth(place, others) <= inside
+                found.append(Session(name or "a session with no name", str(session.get("cwd")), session.get("pid"), session.get("status"),
+                                     str(session.get("waitingFor") or "an answer"), any(signs), own))
+            return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
             raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
+
+    def open_sessions(self, machine, project, folders):
+        """The open sessions that count as the project's. Two with one name and folder are named once."""
+        found = self.find_sessions(machine, project, folders)
+        return list({(session.name, session.folder): session for session in found if session.counts}.values())
+
+    def search_there(self, every):
+        """The folders there to look for sessions in. One in a worktree outside the home folder changes the same repo."""
+        self.searched.update(dict.fromkeys([*every, *self.outside]))
+        return list(self.searched)
+
+    def sessions(self, found):
+        """A list of sessions. With --start it names each one, since the yes closes them all."""
+        return (listed if self.start else some)(f"{session.name}, in {session.folder}" for session in found)
+
+    def open_there(self, project, every):
+        return self.open_sessions(self.there, project, self.search_there(every))
+
+    def sessions_to_close(self, project, every, known=None, new=""):
+        """The open sessions there, the coordinator last, when --start may close each of them. Stops and names those that it may not.
+
+        The one place that decides this. Each is of the project's own roles, and its process is in front in the one Rex session with its
+        name. `known` has those of an earlier look: one with another process is another session, and `new` says what is wrong with it.
+        """
+        def stop_for(problem, these, advice="For each one, close it there with /exit, or with /stop if it runs in the background."):
+            if these:
+                done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
+                raise PullError(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
+
+        there = self.there.name
+        found = [session for session in self.find_sessions(self.there, project, self.search_there(every)) if session.counts]
+        found = list({session.process or session: session for session in found}.values())  # twice when a config folder is a link to another one
+        stop_for(
+            f"{project.name} cannot move while these sessions are open on {there}, and wf-pull does not close them. It closes only "
+            f"those whose name starts with {project.name}- and whose folder is in the project, and none of another project that is registered there", [session for session in found if not session.own])
+        stop_for(f"Claude Code on {there} does not say that these sessions have a process", [session for session in found if not session.process])
+        stop_for(f"Claude Code on {there} does not say whether these sessions are at work",
+                 [session for session in found if session.status not in ("busy", "waiting", "idle")])
+        names = [session.name for session in found]
+        stop_for(f"there is more than one session with the same name on {there}, and wf-pull closes a session by its name",
+                 [session for session in found if names.count(session.name) > 1])
+        if known is not None:
+            processes = [session.process for session in known]
+            stop_for(f"these sessions on {there} {new}", [session for session in found if session.process not in processes],
+                     "Nobody told them to write anything down. Look at them there.")
+        if not found:
+            return []
+        in_rex = json.loads(self.rex_there("rex", "session", "ls", "--json"))
+        in_rex = (in_rex.get("sessions") if isinstance(in_rex, dict) else in_rex) or []  # null when there are none
+        ids = {name: [one.get("session_id") for one in in_rex if one.get("label") == name] for name in names}
+        stop_for(f"wf-pull cannot reach these sessions on {there}, since Rex has none with that name", [session for session in found if not ids[session.name]])
+        stop_for(f"Rex on {there} has more than one session with the name of each of these, so wf-pull cannot tell which one it would close",
+                 [session for session in found if len(ids[session.name]) > 1])
+        stop_for(f"Rex on {there} does not show that these sessions are in front in the Rex session with their name, so wf-pull could close something else",
+                 [session for session in found if session.process not in self.in_front_there(*ids[session.name])])
+        return sorted(found, key=lambda session: session.name == f"{project.name}-coordinator")
+
+    def in_front_there(self, rex_session):
+        """The process in front in each terminal of a Rex session there. None for one where Rex does not say."""
+        def ask(*args, read):
+            try:
+                return read(json.loads(self.rex_there("rex", "block", *args)))
+            except (PullError, ValueError, KeyError, TypeError):
+                return None
+
+        terminals = ask("ls", "-s", rex_session, "--json", read=lambda said: [b["block_id"] for b in said["blocks"] if b["flavor"] == pdlc_rex.TERMINAL])
+        return [ask("call", "-s", rex_session, "-b", block, "process", read=lambda said: said["foreground"]["pid"]) for block in terminals or []]
 
     def git_here(self, folder, *args, stdin=""):
         result = subprocess.run(["git", "-C", str(folder), *args], input=stdin, capture_output=True, text=True, errors="surrogateescape")
@@ -569,11 +735,14 @@ class Pull:
             )
         return result.stdout
 
+    def is_note(self, path):
+        return path.parent == self.state_folder and path.name in STATE_NOTES
+
     def own_work(self, folder, expected):
         """What the folder on this machine has that the other machine's does not.
 
         A file counts as there when the same file is there, or when the repo there has its content in some commit.
-        A note that wf-init made here, and that nobody changed, is no work.
+        A note that wf-init made here, and that nobody changed, is no work. Nor is a note that is_old_note.
         """
         place = self.local(folder)
         names, whole = self.rules[folder]
@@ -584,9 +753,15 @@ class Pull:
             kind, value = theirs.get(name, ("", ""))
             return ours[name] in ((kind, value), (kind, self.correct(value)))  # as an earlier pull left the links
 
+        def is_old_note(name):
+            """Whether this note was the same there until the message of --start had the coordinator there update it, and did not change here."""
+            return self.is_note(place / name) and self.old_notes.get(place / name) == ours[name]
+
+        self.same_notes.update({place / name: ours[name] for name in ours if self.is_note(place / name) and is_there(name)})
+
         def is_from_wf_init(name):
             path = place / name
-            return path.parent == self.state_folder and path.name in STATE_NOTES and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
+            return self.is_note(path) and content(path) == (PLUGIN / "templates" / path.name).read_bytes()
 
         # Each folder with a file in it, at any depth, that is not the same there, .git included.
         changed = {parent for name in {*ours, *theirs} if ours.get(name) != theirs.get(name) for parent in Path(name).parents}
@@ -602,7 +777,7 @@ class Pull:
         inside = {repo: [] for repo in repos}
         found = []
         for name in ours:
-            if ".git" in Path(name).parts or is_there(name) or is_from_wf_init(name):
+            if ".git" in Path(name).parts or is_there(name) or is_from_wf_init(name) or is_old_note(name):
                 continue
             repo = next((repo for repo in repos if (place / name).is_relative_to(repo)), None)
             if repo:
@@ -647,32 +822,321 @@ class Pull:
             found += [f"the worktree {tree}" for tree in trees if tree.is_dir() and tree not in expected and tree not in every_repo]
         return found
 
-    def check_here(self, folders, every):
-        """Refuse to replace a folder that has work of its own."""
+    def check_here(self, folders, every, compare=True):
+        """Refuse to replace a folder that has work of its own. `compare` is whether to say that a note here can be the older one."""
         expected = {self.local(folder).resolve() for folder in every}
+        self.same_notes = {}
         for folder in folders:
             place = self.local(folder)
             if place.is_symlink() or (place.exists() and not place.is_dir()):
                 raise PullError(f"{place} is a link or a file. Move it away, then run wf-pull again.")
             found = self.own_work(folder, expected) if place.exists() else []
             if found:
+                notes = sorted(Path(entry).name for entry in found if self.is_note(place / entry.removeprefix("the file ")))
+                older = f" A note here can be older than the one there ({', '.join(notes)}), so compare the two before you copy it." if notes and compare else ""
                 raise PullError(
                     f"{place} has work that is only on this machine:\n{some(found)}\nNo project was changed. Push it or copy it "
-                    f"to {self.there.name}. If you do not need it, rename the folder. Then run wf-pull again."
+                    f"to {self.there.name}.{older} If you do not need it, rename the folder. Then run wf-pull again."
                 )
         self.tracked_here = self.tracked(self.here, [place for place in map(self.local, every) if place.is_dir()])
 
-    def check_closed(self, project, every, schedules):
-        there = self.open_sessions(self.there, project.name, [*every, *self.outside])  # a session there changes the same repo
+    def check_closed_there(self, project, every, schedules, start):
+        there = self.open_there(project, every)
         if there:
+            offer = "" if start or not all(session.own for session in there) else " Or add --start, and wf-pull does all of that."
             raise PullError(
-                f"{project.name} is still open on {self.there.name}, so it was not moved:\n{some(there)}\n\n"
-                f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again.\n\n"
-                f"{self.prepare_message(project, schedules)}"
+                f"{project.name} is still open on {self.there.name}, so it was not moved:\n{self.sessions(there)}\n\n"
+                f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again.{offer}\n\n"
+                + "\n".join([*self.prepare_message(project, schedules), "4. Tell me when everything is written down and which sessions I can close. Then stop."])
             )
-        here = self.open_sessions(self.here, project.name, [self.local(folder) for folder in every])
+
+    def check_closed_here(self, project, every):
+        here = self.open_sessions(self.here, project, [self.local(folder) for folder in every])
         if here:
-            raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{some(here)}")
+            raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{self.sessions(here)}")
+
+    # Closing it there
+
+    def rex_there(self, *command):
+        """Run a command that uses Rex, on the Rex of the other machine."""
+        env = {**os.environ, "REX_SERVER": f"ssh://{self.there.host}"}
+        result = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace")
+        if result.returncode != 0:
+            raise PullError(f"on {self.there.name}: {result.stderr.strip().removeprefix('wf-session: ')}")
+        return result.stdout
+
+    def session_there(self, *args):
+        return self.rex_there(str(PLUGIN / "bin/wf-session"), *args)
+
+    def close_there(self, wanted, look, dry_run):
+        """Have the coordinator there write everything down. Once the owner agrees, close the project's sessions and sync the task list.
+
+        All that can refuse the move by now does so before the message goes out. Work that is only here comes last.
+        """
+        project, folders, every, config_there, config, schedules = look
+        self.check_closed_here(project, every)
+        coordinator = f"{project.name}-coordinator"
+
+        def look_there(*known):
+            open_now = self.sessions_to_close(project, every, *known)
+            if open_now and open_now[-1].name != coordinator:
+                raise PullError(
+                    f"{coordinator} is not open on {self.there.name}, so nobody there can write down what these sessions do. "
+                    f"Start it there, or close them with /exit. Then run wf-pull again:\n{self.sessions(open_now)}"
+                )
+            if open_now and open_now[-1].status == "waiting":  # the Enter of the message could choose an answer
+                raise PullError(
+                    f"{coordinator} on {self.there.name} waits for you ({open_now[-1].waits_for}), so nothing was sent, closed or moved. "
+                    "Answer it there, then run wf-pull again."
+                )
+            return open_now
+
+        open_now = look_there()
+        for session in open_now:
+            self.session_there("state", session.name, "1")  # stops when Rex cannot read its screen
+        tasks = self.find_tasks(project)
+        done = f"{os.path.join(project.repo, project.state_dir)}/reports/move-{time.strftime('%Y%m%d-%H%M%S')}.done"
+        check_plain(done)
+        if not dry_run:
+            if (open_now or tasks) and not sys.stdin.isatty():
+                raise PullError("--start needs a terminal, since it asks before it closes the sessions there or pushes your task list. Run it in one.")
+            self.check_what_it_will_copy(project, config, self.find_conversation(project, config_there), bool(open_now))
+        self.check_here(folders, every)
+        if dry_run:
+            if open_now:
+                say(f"Would have {coordinator} on {self.there.name} write everything down, then ask you, and close:\n{self.sessions(open_now)}")
+            if tasks:
+                say(f"Would push your beads task list on {self.there.name}, after asking you, and pull it here.")
+            return
+        open_now = look_there(open_now, "opened before the message could go out")
+
+        def every_session():
+            return self.find_sessions(self.there, project, self.search_there(every))
+
+        told = bool(open_now)
+        if told:
+            self.old_notes = self.same_notes
+            self.write_down_there(project, open_now, every_session, coordinator, schedules, done)
+            project, folders, every, *_ = self.look(wanted)  # the coordinator may have changed the worktrees
+            self.check_closed_here(project, every)
+            try:
+                self.check_here(folders, every, compare=False)
+            except PullError as exc:
+                raise PullError(
+                    f"{exc}\nNothing was closed. The coordinator on {self.there.name} has just written everything down, so a file here can "
+                    "be the older one now. Compare the two before you copy it."
+                ) from exc
+            open_now = self.sessions_to_close(project, every, open_now, "opened after the message went out")
+            tasks = self.find_tasks(project)  # it can have written down the first issue of the project
+        if open_now:
+            say(f"{coordinator} on {self.there.name} says that everything is written down. These sessions are open there:\n{self.sessions(open_now)}")
+        if open_now or tasks:
+            self.ask(open_now, tasks, told)
+
+            def look_again():
+                return self.sessions_to_close(project, every, open_now, "are ones that the question did not name")
+
+            for session in self.look_after_the_yes(look_again):
+                self.close(session, look_again, every_session)
+        if tasks:
+            self.sync_tasks(project, *tasks)
+
+    def ask(self, open_now, tasks, told):
+        """Ask the owner once, about all that the yes does there."""
+        does = ["close them"] if open_now else []
+        if tasks:
+            does.append(f"push your beads task list on {self.there.name}, with the changes of your other projects")
+        question = ", ".join([*does, "and move the project here? [y/N] "])
+        # wf-pull may have shown a question of a session there, and what was typed here since then is no answer to this one.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+        try:
+            answer = input(question[0].upper() + question[1:])
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            expects = f" The coordinator on {self.there.name} expects a move, so tell it if there is none." if told else ""
+            raise PullError(f"stopped, as you asked. Nothing was closed, pushed or moved.{expects}")
+
+    def check_what_it_will_copy(self, project, config, conversation, message):
+        """Refuse a profile or a conversation that could not be put in place later. It copies each to check it, and leaves no copy."""
+        partial, _ = self.copy_profile(project)
+        shutil.rmtree(partial)
+        if not conversation:
+            return
+        partial, place = self.fetch_transcript(project, config, conversation)
+        goes_on = message and is_longer(place, partial)
+        partial.unlink()
+        if goes_on:
+            raise PullError(
+                f"the coordinator's conversation {conversation[0].session} is longer on this machine, and the message of --start would make the "
+                f"one on {self.there.name} go on too. Then neither would hold all of it, so nothing was sent, closed or moved. To take the one "
+                f"from {self.there.name}, rename {place}. Then run wf-pull again."
+            )
+
+    def write_down_there(self, project, sessions, every_session, coordinator, schedules, done):
+        # One line, since a new line could send the message before its end.
+        self.session_there("send", coordinator, " ".join(line.strip() for line in [
+            *self.prepare_message(project, schedules),
+            f"4. As your last step, create the file {done} with the one word ready in it. If you need something from me first, "
+            "write what you need in it instead. Leave the sessions open: wf-pull closes them. Then stop.",
+        ]))
+        say(f"Asked {coordinator} on {self.there.name} to write everything down. This can take minutes. Ctrl+C stops wf-pull, and closes nothing.")
+        self.wait_until_ready(sessions, every_session, coordinator, done)
+
+    def wait_until_ready(self, sessions, every_session, coordinator, done):
+        end = time.monotonic() + WAIT_SECONDS
+        asked, told, quiet = {}, set(), 0  # asked has the question that each session asks now, and the one of it that was shown
+        unseen = {}  # at how many looks in a row a session waits while its screen shows no question
+        while quiet < 2:  # a working session can look idle for a moment
+            answer = self.read_there(done)[0].strip()
+            if answer and answer.rstrip(".").lower() != "ready":
+                raise PullError(f"{coordinator} on {self.there.name} needs something from you first:\n\n{answer}\n\nNothing was closed or moved. Answer it there, then run wf-pull again.")
+            waiting = [] if answer else [f"{coordinator} has not said that it is ready"]
+            now = {session.process: session for session in every_session()}
+            for session in sessions:
+                name, status = session.name, now[session.process].status if session.process in now else None  # none when it is gone
+                looks = unseen.pop(name, 0)
+                state, _, screen = self.session_there("state", name, "15").partition("\n")
+                before, shown = asked.pop(name, (None, None))
+                if state == "prompt":
+                    waiting.append(f"{name} asks something")
+                    # The mark moves when the owner goes from one answer to the next, and a line above the question can count seconds.
+                    question = "".join(NUMBER.sub("", screen.replace("\u276f", " ")).split())
+                    # Another question must stay for two looks, or a line above it that always changes would show it each time.
+                    if before and (not shown or question == before != shown):
+                        shown = question
+                        say(f"\n{name} asks something on {self.there.name}. Answer it there, and wf-pull goes on. Its screen ends with:\n{screen}")
+                    asked[name] = question, shown
+                elif status == "waiting":
+                    what = now[session.process].waits_for
+                    waiting.append(f"{name} waits for you ({what})")
+                    unseen[name] = looks + 1
+                    if looks == 1:  # not at the first look, since the owner can answer after the status and before the screen is read
+                        say(f"\n{name} waits for you on {self.there.name} ({what}), and wf-pull does not see the question on its screen. Answer it there, and wf-pull goes on.")
+                elif "busy" in (state, status):
+                    waiting.append(f"{name} is still working")
+                    if answer and name not in told:
+                        told.add(name)
+                        say(f"{name} is still working on {self.there.name}. Waiting for it.")
+            quiet = 0 if waiting else quiet + 1
+            if waiting and time.monotonic() > end:
+                raise PullError(f"{', and '.join(waiting)}, after {WAIT_SECONDS / 60:.0f} minutes. Nothing was closed or moved. Look at it on {self.there.name}, then run wf-pull again.")
+            time.sleep(POLL_SECONDS)
+
+    def look_after_the_yes(self, look_again):
+        """The sessions that are still open there, the coordinator last. Stops if one was not in the question, or works.
+
+        The owner can have taken minutes to answer. So this looks at all of them before the first one is closed.
+        """
+        for look in range(2):  # a working session can look idle for a moment
+            if look:
+                time.sleep(POLL_SECONDS)
+            open_now = look_again()
+            for session in open_now:
+                if not self.is_idle(session):
+                    raise PullError(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
+        return open_now
+
+    def is_idle(self, session):
+        """Whether Claude Code says so, and the screen too. A screen that is scrolled up reads as idle while the session works."""
+        return session.status == "idle" and self.session_there("state", session.name, "15").split("\n")[0] == "idle"
+
+    def close(self, session, look_again, every_session):
+        name = session.name
+
+        def now(found):
+            return next((other for other in found if other.process == session.process), None)
+
+        last = now(look_again())  # first, since its Rex session can be gone with it, and then it has no screen
+        idle = last and self.is_idle(last)
+        if idle:
+            last = now(look_again())  # right before the text goes in
+        if not last:
+            return
+        if not idle or last.status != "idle":
+            raise PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
+        say(f"Closing {name} on {self.there.name}")
+        self.session_there("send", name, "/exit")
+        end = time.monotonic() + CLOSE_SECONDS
+        while now(every_session()):
+            if time.monotonic() > end:
+                raise PullError(f"{name} did not close on {self.there.name}, so nothing was moved. Close it there, then run wf-pull again.")
+            time.sleep(POLL_SECONDS)
+        self.closed.append(name)
+
+    # The task list
+
+    def bd(self, machine, tasks, *args):
+        try:
+            return machine.run_as_it_is(BEADS, tasks, *args)
+        except PullError as exc:
+            raise PullError(f"the task list was not brought up to date, so nothing was moved: `bd {' '.join(args)}`: {exc}. Fix that. Run wf-pull again.") from exc
+
+    def bd_list(self, machine, tasks, *args, read):
+        """What `read` takes from each entry of a list that bd prints."""
+        printed = self.bd(machine, tasks, *args, "--json").stdout
+        try:
+            return [read(entry) for entry in json.loads(printed) or []]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PullError(f"cannot read what bd prints on {machine.name}, so nothing was moved: {exc}") from exc
+
+    def issues(self, machine, tasks, *labels):
+        """When each issue in a task list last changed, the closed ones too: those with one of the labels, or all without one."""
+        found = {}
+        for which in [("--label", label) for label in labels] or [()]:
+            found.update(self.bd_list(machine, tasks, "list", *which, "--all", "--limit", "0",
+                                      read=lambda issue: (issue["id"], datetime.fromisoformat(issue["updated_at"]).timestamp())))
+        return found
+
+    def find_tasks(self, project):
+        """The folder of the beads task list there, the one here, and the project's labels. None if the list there has no issue of it.
+
+        Stops when the two cannot be synced, as far as bd can tell beforehand.
+        """
+        text = self.read_there(f"{self.there.home}/{Path(REGISTRY).with_name('inbox.toml')}")[0]
+        try:
+            tasks = tomllib.loads(text).get("tasks")
+        except tomllib.TOMLDecodeError as exc:
+            raise PullError(f"{self.there.name}:~/.config/pdlc/inbox.toml cannot be read: {exc}") from exc
+        if not isinstance(tasks, str) or not pdlc_inbox.settings_path().exists():
+            self.say_once("No task list is brought up to date: inbox.toml does not name one on both machines.")
+            return None
+        tasks = self.there.home + tasks[1:] if tasks.startswith("~/") else tasks
+        labels = dict.fromkeys([project.name, Path(project.repo).name, Path(project.profile).name])
+        if not self.issues(self.there, tasks, *labels):
+            return None
+        here = pdlc_inbox.load_settings().tasks
+        self.issues(self.here, here)  # sync_tasks reads it too, and by then the sessions are closed
+        for machine, folder in ((self.there, tasks), (self.here, here)):
+            if not self.bd_list(machine, folder, "dolt", "remote", "list", read=lambda remote: remote["name"]):
+                raise PullError(
+                    f"the beads task list on {machine.name} has no remote, so it cannot be brought up to date, and nothing was closed or "
+                    "moved. Add one there with `bd dolt remote add`, and run wf-pull again. The move works without --start too, and then "
+                    "the task list stays as it is."
+                )
+        return tasks, here, labels
+
+    def sync_tasks(self, project, there, here, labels):
+        """Bring the list here up to date. bd can also exit 0 when it did not sync, and only print why.
+
+        So this shows what it prints, and compares the two lists. The compare does not see what leaves updated_at as it is, such as a label.
+        """
+        say(f"Pushing your beads task list on {self.there.name}, and pulling it here")
+        for machine, tasks, command in ((self.there, there, "pull"), (self.there, there, "push"), (self.here, here, "pull")):
+            result = self.bd(machine, tasks, "dolt", command)
+            printed = (result.stdout + result.stderr).splitlines()
+            if printed:
+                say(f"`bd dolt {command}` on {machine.name} printed:\n{listed(printed)}")
+        theirs, ours = self.issues(self.there, there, *labels), self.issues(self.here, here)
+        behind = [f"{issue}, which is {'older' if issue in ours else 'missing'} here"
+                  for issue, changed in theirs.items() if issue not in ours or ours[issue] < changed]
+        if behind:
+            raise PullError(
+                f"the task list here did not get all that the one on {self.there.name} has, so nothing was copied. These issues of "
+                f"{project.name} did not arrive:\n{some(behind)}\nRun `bd dolt pull` and `bd dolt push` there and `bd dolt pull` here, and read "
+                "what they print: bd can skip a sync and only say so. Then run wf-pull again. The move works without --start too, and "
+                "then the task list stays as it is."
+            )
 
     # Copying
 
@@ -954,11 +1418,8 @@ class Pull:
                 return conversation, transcripts[0], log, line
         return None
 
-    def fetch_conversation(self, project, config, found):
-        """Copy the transcript and the files beside it, each beside its place, and check it against one that is here.
-
-        Returns the copy, its place and the copy of the files, or None if it has none.
-        """
+    def fetch_transcript(self, project, config, found):
+        """Copy the transcript beside its place, and check it against one that is here. Returns the copy and its place."""
         conversation, source, _, _ = found
         folder = config / "projects" / re.sub("[^A-Za-z0-9]", "-", str(self.local(project.repo)))
         place = folder / f"{conversation.session}.jsonl"
@@ -972,6 +1433,15 @@ class Pull:
             partial.unlink()
             raise PullError(f"the coordinator's conversation {conversation.session} went on in both places, so nothing was moved. "
                             f"To take the one from {self.there.name}, rename {place}. Then run wf-pull again.")
+        return partial, place
+
+    def fetch_conversation(self, project, config, found):
+        """Copy the transcript and the files beside it, each beside its place.
+
+        Returns the copy, its place and the copy of the files, or None if it has none.
+        """
+        partial, place = self.fetch_transcript(project, config, found)
+        source = found[1]
         beside = source.removesuffix(".jsonl")
         if not self.there.run('[ ! -d "$1" ] || echo yes', beside):
             return partial, place, None
@@ -981,7 +1451,7 @@ class Pull:
 
     def place_conversation(self, found, config, partial, place, files):
         _, _, log, line = found
-        longer_here = place.exists() and place.stat().st_size > partial.stat().st_size  # it went on here after an earlier pull
+        longer_here = is_longer(place, partial)  # it went on here after an earlier pull
         if longer_here:
             partial.unlink()
         else:
@@ -1028,10 +1498,10 @@ class Pull:
         ]
         if schedules:
             lines.append(f'   "The scheduled job did not move. It still runs on {self.there.name}. Never start it on the new computer."')
-        return "\n".join([*lines, "4. Tell me when everything is written down and which sessions I can close. Then stop."])
+        return lines
 
-    def move(self, wanted, dry_run):
-        self.check_two_machines()
+    def look(self, wanted):
+        """What to move, once its place on this machine is free for it. With --start the project can change there, so this runs again."""
         project = self.find_project(wanted)
         folders, every = self.find_folders(project)
         self.check_place(project, folders)
@@ -1043,7 +1513,20 @@ class Pull:
             )
         config = Path(os.path.realpath(self.kit_folder(self.here, project.kit)))
         schedules = self.there.run(SCHEDULES, *folders).splitlines()
-        self.check_closed(project, every, schedules)
+        return project, folders, every, config_there, config, schedules
+
+    def move(self, wanted, dry_run, start):
+        self.start = start
+        self.check_two_machines()
+        look = self.look(wanted)
+        if start:
+            self.close_there(wanted, look, dry_run)
+            if not dry_run:
+                look = self.look(wanted)
+        project, folders, every, config_there, config, schedules = look
+        if not (start and dry_run):
+            self.check_closed_there(project, every, schedules, start)
+        self.check_closed_here(project, every)
         self.check_here(folders, every)
         conversation = self.find_conversation(project, config_there)
         if dry_run:
@@ -1072,7 +1555,8 @@ class Pull:
             raise
         status = self.status(self.there, every)
         self.check_same_there(project, config_there, conversation, transcript)
-        self.check_closed(project, every, schedules)
+        self.check_closed_there(project, every, schedules, start)
+        self.check_closed_here(project, every)
         kept = self.swap(folders, every, status)
 
         ready = []
@@ -1089,9 +1573,24 @@ class Pull:
         if conversation:
             steps = {"the conversation": lambda: self.place_conversation(conversation, config, *transcript), **steps}
         self.finish(project, folders, kept, protects, steps)
-        say(f"\n{project.name} is here, and every file matches. Start it with:\n  wf-start {project.name}{' --resume' if conversation else ''}\n"
+        command = ["wf-start", project.name, *(["--resume"] if conversation else [])]
+        by_hand = f"Start it with:\n  {shlex.join(command)}"
+        start = start and ready[0]
+        say(f"\n{project.name} is here, and every file matches.{'' if start else f' {by_hand}'}\n"
             f"Go on with it only here. The copy on {self.there.name} is still there.")
+        if start:
+            self.start_here(project, command, by_hand)
         return ready[0]
+
+    def start_here(self, project, command, by_hand):
+        # No signal raises any more: see swap.
+        if self.stops.came:
+            problem = "wf-pull was stopped before it started it"
+        elif subprocess.run([sys.executable, str(PLUGIN / "bin" / command[0]), *command[1:]]).returncode != 0:
+            problem = "wf-start did not start it"
+        else:
+            return
+        raise PullError(f"{project.name} is in place on this machine, but {problem}. {by_hand}")
 
     def finish(self, project, folders, kept, protects, steps):
         """Do each step that comes after the swap. If one fails, say what is in place and what is not."""
@@ -1170,8 +1669,11 @@ def main():
     parser.add_argument("--from", dest="host", metavar="HOST", required=True, help="the other machine, as ssh knows it")
     parser.add_argument("--dry-run", action="store_true", help=(
         "look for open sessions and for work that is only here, say what would be copied, and copy nothing. A real run checks more: the "
-        "files of the profile, the conversation, and what changed while it copied"
+        "files of the profile, the conversation, and what changed while it copied. With --start it also says which sessions it would "
+        "close, and sends, closes and pushes nothing. Since it copies nothing, it cannot check the profile or the conversation then either"
     ))
+    parser.add_argument("--start", action="store_true",
+                        help="also prepare and close its sessions there, after asking you, and start it here at the end")
     args = parser.parse_args()
     for name in [name for name in os.environ if name.startswith("GIT_") and not name.startswith("GIT_CONFIG")]:
         del os.environ[name]  # GIT_DIR and friends would make git describe some other repo
@@ -1179,14 +1681,14 @@ def main():
     try:
         if not HOST.fullmatch(args.host):
             raise PullError(f"{args.host} is not the name of a machine that ssh knows.")
-        for tool in ("ssh", "rsync", "git"):
+        for tool in ("ssh", "rsync", "git", *(("rex",) if args.start else ())):
             if not shutil.which(tool):
                 raise PullError(f"cannot find {tool} on PATH.")
         pull = Pull(args.host, stops)
-        return 0 if pull.move(args.project, args.dry_run) else 1
+        return 0 if pull.move(args.project, args.dry_run, args.start) else 1
     except (PullError, pdlc_profile.ProfileError, OSError, shutil.Error, KeyboardInterrupt) as exc:
         sys.stderr.write(f"wf-pull: {'stopped' if isinstance(exc, KeyboardInterrupt) else exc}\n")
-        left = [str(partial) for partial in pull.partials if partial.exists()] if pull else []
+        left = [str(partial) for partial in dict.fromkeys(pull.partials) if partial.exists()] if pull else []
         if left:
             sys.stderr.write(f"What was copied so far is here, any .env files too. The next run goes on from them, or you can delete them:\n{some(left)}\n")
         return 1

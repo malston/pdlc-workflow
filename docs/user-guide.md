@@ -108,11 +108,11 @@ The new computer needs pdlc, and it must be able to reach the old one over the n
 1. On the **new** computer, run this in any terminal, with your own project's name and the old computer's name:
 
    ```sh
-   wf-pull coderay --from old-laptop
+   wf-pull coderay --from old-laptop --start
    ```
 
-2. If the project is still open on the old computer, nothing is copied yet. You get a message to paste into the coordinator there. It writes everything down, and tells you which sessions to close. Close each with `/exit`.
-3. Run the same command again. When it's done, it shows the command that starts the coordinator on the new computer.
+2. It asks the coordinator on the old computer to write everything down. If a session there has a question for you, `wf-pull` tells you. Answer it on the old computer.
+3. It shows which sessions are open and asks whether to close them. If one of them isn't the project's own, it stops before that and names it. Close that one yourself and run the command again. If you keep a task list, the question may say that it also sends that list, with the changes of your other projects. Type `y`. Then it copies the project and opens the coordinator on the new computer. If the project was on that computer before, the coordinator's old session may still be there, and you see which command to run in it.
 
 From then on, use the project on the new computer only. The old copy stays where it was, and two coordinators on one project get in each other's way.
 
