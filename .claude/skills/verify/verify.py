@@ -692,6 +692,12 @@ def check_wf_inbox(box):
     box.run("wf-inbox", has=["inbox.toml: `tasks` is missing", "no issue is listed", "# Issues: not known\n"], PDLC_REGISTRY=str(broken))
 
 
+def check_wf_pull(box):
+    # .invalid never resolves (RFC 2606), so this reaches no machine.
+    box.run("wf-pull", "acme", "--from", "acme.invalid", code=1, has=["wf-pull: a command on acme.invalid failed: ssh: "])
+    box.run("wf-pull", "acme", "--from=-oProxyCommand=ls", code=1, has=["is not the name of a machine"])
+
+
 # What each part needs: programs on PATH, and other parts that must have passed.
 STEPS = [
     Step("task list", ["git", "beads"], [], start_task_list),
@@ -704,6 +710,7 @@ STEPS = [
     Step("wf-stage", [], [], check_wf_stage),
     Step("clean_room_guard.py", [], ["wf-stage"], check_clean_room_guard),
     Step("wf-names", [], [], check_wf_names),
+    Step("wf-pull", ["git"], [], check_wf_pull),
     Step("Rex server", ["rex"], [], start_rex),
     Step("wf-start", ["claude-kit", "claude", "rex"], ["wf-init", "Rex server"], check_wf_start),
     Step("wf-session", ["rex"], ["Rex server"], check_wf_session),

@@ -44,7 +44,7 @@ Read the spec files, `<state_dir>/rulings.md` or `carry-forward.md` when a decis
 
 # Setting up a project
 
-If no profile covers this folder, tell the owner and offer to set the project up. If they say no, stop. If the profile still holds template placeholders, setup was cut short: say so, and offer to finish it. After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` in this order:
+If no profile covers this folder, tell the owner and offer to set the project up. If they say no, stop. If the folder already has a `.claude/advisor/handoff.md`, first ask whether the project is set up on another machine: a new setup here would lose its rules, decisions and protected folders. If it is, tell the owner to quit you and run `wf-pull <project> --from <machine>`, and stop. If the profile still holds template placeholders, setup was cut short: say so, and offer to finish it. After their yes, follow steps 3 to 5 of `${CLAUDE_PLUGIN_ROOT}/docs/setup.md` in this order:
 
 1. Before you read anything in the repo, ask whether it has folders no session may open. If it does, run `wf-init --profile`, give the owner the exact steps to add each `[[protected]]` entry and its Read deny rule, and wait until they say it is done.
 2. Work out what you can from the repo, and ask for the rest one question at a time. Suggest the repo folder's name as `session_prefix`; no other profile may use the same one.
