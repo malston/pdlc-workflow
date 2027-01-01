@@ -507,6 +507,18 @@ class StartTest(Moving):
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
         self.assertEqual(self.closed(), ["id-acme-coordinator"])
 
+    def test_a_session_that_is_gone_with_its_rex_session_while_another_one_closes_gets_nothing(self):
+        """The eighth reading of the advisor's screen comes once /exit is typed there."""
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE], "acme-build-1": [IDLE]})
+        closes = self.now_open(lambda entries: entries[:1])
+        self.write(self.state / "rex.later", json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE]}))
+        closes += f"; cp {self.state}/rex.later {self.state}/rex.json"
+        (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 7 + [[closes, IDLE]], "acme-build-1": [IDLE]}))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+        self.assertNotIn("Closing acme-build-1", result.stdout)
+
     def test_a_session_that_changed_its_folder_in_the_project_is_the_same_one(self):
         move = self.now_open(lambda entries: [{**s, "cwd": str(self.build)} for s in entries])
         result = self.start(earlier=[(QUESTION, lambda: subprocess.run(move.split(), check=True))])

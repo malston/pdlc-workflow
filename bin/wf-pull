@@ -1042,18 +1042,18 @@ class Pull:
 
     def close(self, session, look_again, every_session):
         name = session.name
-        not_idle = PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
-        if not self.is_idle(session):
-            raise not_idle
 
         def now(found):
             return next((other for other in found if other.process == session.process), None)
 
-        last = now(look_again())  # right before the text goes in
+        last = now(look_again())  # first, since its Rex session can be gone with it, and then it has no screen
+        idle = last and self.is_idle(last)
+        if idle:
+            last = now(look_again())  # right before the text goes in
         if not last:
             return
-        if last.status != "idle":
-            raise not_idle
+        if not idle or last.status != "idle":
+            raise PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
         say(f"Closing {name} on {self.there.name}")
         self.session_there("send", name, "/exit")
         end = time.monotonic() + CLOSE_SECONDS
