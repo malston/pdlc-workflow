@@ -887,6 +887,50 @@ class StartTest(Moving):
         self.assertEqual((self.typed(), self.beads(), self.typed("here"), self.asked), ([], [], [], 0))
         self.assertFalse(self.new.exists())
 
+    # A yes closes every session, and the owner closes those of the other messages by hand. So each one is named, however many there are
+
+    def assert_names_all(self, text, names, folder):
+        for name in names:
+            self.assertEqual(text.count(f"\n  {name}, in {folder}\n"), 1, text)
+
+    def test_names_every_session_that_the_yes_closes(self):
+        names = ["acme-coordinator", "acme-advisor", *(f"acme-build-{n}" for n in range(11))]
+        self.open_there(**{name: [IDLE] for name in names})
+        for more in (("--dry-run",), ()):
+            with self.subTest(more=more):
+                self.assert_names_all(self.start(*more, answer="n\n").stdout, names, self.repo)
+        self.assertEqual(self.asked, 1)
+        plain = self.pull()
+        self.assertEqual((plain.returncode, plain.stderr.count(f", in {self.repo}\n"), plain.stderr.count("  and 3 more\n")), (1, 10, 1), plain.stderr)
+
+    def test_names_every_session_that_the_owner_has_to_close(self):
+        own, others = [f"acme-build-{n}" for n in range(12)], [f"review-{n}" for n in range(12)]
+        cases = {
+            "not of its own roles": (others, lambda: None, {}, "wf-pull does not close"),
+            "no coordinator": (own, lambda: None, {}, "acme-coordinator is not open"),
+            "not in Rex": (own, lambda: None, {"FAKE_REX_NULL": "1"}, "Rex has none with that name"),
+            "another one in front": (own, lambda: self.in_front(**{name: ["a shell"] for name in own}), {}, "in front"),
+        }
+        for name, (names, prepare, env, shown) in cases.items():
+            with self.subTest(name):
+                self.open_there(**{name: [IDLE] for name in names})
+                prepare()
+                result = self.start(**env)
+                self.assert_sends_nothing(result, shown)
+                self.assert_names_all(result.stderr + "\n", names, self.repo)
+
+    def test_names_every_session_that_is_open_here_or_opens_there_during_the_copy(self):
+        names = [f"acme-build-{n}" for n in range(12)]
+        self.write(self.state / "many", json.dumps([{"name": name, "cwd": "/"} for name in names]))
+        self.after_rsync(f'case "$*" in */code/acme/*) cp {self.state}/many {self.there}/.claude-addy/running.json;; esac')
+        result = self.start()
+        self.assert_stopped(result, "acme is still open on other-mac")
+        self.assert_names_all(result.stderr, names, "/")
+        shutil.copy(self.state / "many", self.here / ".claude-addy/running.json")
+        result = self.start()
+        self.assert_stopped(result, "acme is open on this machine")
+        self.assert_names_all(result.stderr, names, "/")
+
     def test_does_not_start_a_project_that_wf_check_finds_wrong(self):
         self.open_there()
         (self.here / ".claude/settings.json").unlink()

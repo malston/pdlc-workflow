@@ -320,10 +320,6 @@ def some(names):
     return listed(names[:SHOWN] + more)
 
 
-def sessions(found):
-    return some(f"{session.name}, in {session.folder}" for session in found)
-
-
 def is_in(path, folder):
     return Path(path).is_relative_to(folder)
 
@@ -391,6 +387,7 @@ class Pull:
         self.same_notes = {}  # each note here that was the same there when check_here last looked, as it was
         self.old_notes = {}  # those of the moment when the message of --start went out: see is_old_note
         self.told = set()  # what say_once said, since a second look finds most of it again
+        self.start = False  # whether --start is given
         self.closed = []  # the names of the sessions there that --start closed
 
     def written(self, path):
@@ -663,6 +660,10 @@ class Pull:
         self.searched.update(dict.fromkeys([*every, *self.outside]))
         return list(self.searched)
 
+    def sessions(self, found):
+        """A list of sessions. With --start it names each one, since the yes closes them all."""
+        return (listed if self.start else some)(f"{session.name}, in {session.folder}" for session in found)
+
     def open_there(self, project, every):
         return self.open_sessions(self.there, project, self.search_there(every))
 
@@ -675,7 +676,7 @@ class Pull:
         def stop_for(problem, these, advice="For each one, close it there with /exit."):
             if these:
                 done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
-                raise PullError(f"{problem}:\n{sessions(these)}\n{done} {advice} Then run wf-pull again.")
+                raise PullError(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
 
         there = self.there.name
         found = [session for session in self.find_sessions(self.there, project, self.search_there(every)) if session.counts]
@@ -832,7 +833,7 @@ class Pull:
         there = self.open_there(project, every)
         if there:
             raise PullError(
-                f"{project.name} is still open on {self.there.name}, so it was not moved:\n{sessions(there)}\n\n"
+                f"{project.name} is still open on {self.there.name}, so it was not moved:\n{self.sessions(there)}\n\n"
                 f"Paste this into its coordinator there. When it is done, close these sessions with /exit and run wf-pull again."
                 f"{'' if start else ' Or add --start, and wf-pull does all of that.'}\n\n"
                 + "\n".join([*self.prepare_message(project, schedules), "4. Tell me when everything is written down and which sessions I can close. Then stop."])
@@ -841,7 +842,7 @@ class Pull:
     def check_closed_here(self, project, every):
         here = self.open_sessions(self.here, project, [self.local(folder) for folder in every])
         if here:
-            raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{sessions(here)}")
+            raise PullError(f"{project.name} is open on this machine, so it was not moved. Close these first, with /exit:\n{self.sessions(here)}")
 
     # Closing it there
 
@@ -870,7 +871,7 @@ class Pull:
             if open_now and open_now[-1].name != coordinator:
                 raise PullError(
                     f"{coordinator} is not open on {self.there.name}, so nobody there can write down what these sessions do. "
-                    f"Start it there, or close them with /exit. Then run wf-pull again:\n{sessions(open_now)}"
+                    f"Start it there, or close them with /exit. Then run wf-pull again:\n{self.sessions(open_now)}"
                 )
             return open_now
 
@@ -887,7 +888,7 @@ class Pull:
         self.check_here(folders, every)
         if dry_run:
             if open_now:
-                say(f"Would have {coordinator} on {self.there.name} write everything down, then ask you, and close:\n{sessions(open_now)}")
+                say(f"Would have {coordinator} on {self.there.name} write everything down, then ask you, and close:\n{self.sessions(open_now)}")
             if tasks:
                 say(f"Would push your beads task list on {self.there.name}, after asking you, and pull it here.")
             return
@@ -908,7 +909,7 @@ class Pull:
             open_now = self.sessions_to_close(project, every, open_now, "opened after the message went out")
             tasks = self.find_tasks(project)  # it can have written down the first issue of the project
         if open_now:
-            say(f"{coordinator} on {self.there.name} says that everything is written down. These sessions are open there:\n{sessions(open_now)}")
+            say(f"{coordinator} on {self.there.name} says that everything is written down. These sessions are open there:\n{self.sessions(open_now)}")
         if open_now or tasks:
             self.ask(open_now, tasks, told)
 
@@ -1474,6 +1475,7 @@ class Pull:
         return project, folders, every, config_there, config, schedules
 
     def move(self, wanted, dry_run, start):
+        self.start = start
         self.check_two_machines()
         look = self.look(wanted)
         if start:
