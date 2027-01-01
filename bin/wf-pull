@@ -350,7 +350,7 @@ class Pull:
         self.tracked_there = self.tracked_here = {}  # for each repo and worktree, the names that git tracks
         self.not_copied = []  # other repos in a folder that is left out
         self.outside = []  # the worktrees outside the home folder there, which stay
-        self.named = set()  # the folders it said something about, since a second look finds them again
+        self.told = set()  # what say_once said something about, since a second look finds it again
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -446,14 +446,14 @@ class Pull:
             if kind == "missing":
                 if folder == project.repo:
                     raise PullError(f"product_repo {folder} is not a folder on {self.there.name}.")
-                self.name_once(folder, f"Passed over {folder}: it is not on {self.there.name}.")
+                self.say_once(folder, f"Passed over {folder}: it is not on {self.there.name}.")
                 project.roots.remove(folder)
         folders = [folder for kind, folder in lines if kind == "folder"]
         self.state_folder = (self.local(project.repo) / project.state_dir).resolve()  # the repo must have a place here, so it is none of those outside
         self.outside = [f for f in folders if not is_in(f, self.there.home) and f not in project.roots]
         for folder, (_, *changes) in self.status(self.there, self.outside).items():
             lost = ", and has changes that are not committed" if changes else ""
-            self.name_once(folder, f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
+            self.say_once(folder, f"Not copied: the worktree {folder}, which is outside the home folder{lost}.")
         folders = [f for f in folders if f not in self.outside]
         for folder in folders:
             self.local(folder)
@@ -477,9 +477,9 @@ class Pull:
             self.not_copied += not_copied
         return outer, folders
 
-    def name_once(self, folder, text):
-        if folder not in self.named:
-            self.named.add(folder)
+    def say_once(self, about, text):
+        if about not in self.told:
+            self.told.add(about)
             say(text)
 
     def tracked(self, machine, folders):
@@ -770,34 +770,46 @@ class Pull:
         done = f"{os.path.join(project.repo, project.state_dir)}/reports/move-{time.strftime('%Y%m%d-%H%M%S')}.done"
         check_plain(done)
         if not dry_run:
-            if names and not sys.stdin.isatty():
-                raise PullError("--start needs a terminal, since it asks before it closes the sessions there. Run it in one.")
+            if (names or tasks) and not sys.stdin.isatty():
+                raise PullError("--start needs a terminal, since it asks before it closes the sessions there or pushes your task list. Run it in one.")
             self.check_what_it_will_copy(project, config, self.find_conversation(project, config_there), bool(names))
         self.check_here(folders, every)
         if dry_run:
             if names:
                 say(f"Would have {coordinator} on {self.there.name} write everything down, then ask you, and close:\n{sessions(open_now)}")
             if tasks:
-                say("Would bring the beads task list up to date on both machines.")
+                say(f"Would push your beads task list on {self.there.name}, after asking you, and pull it here.")
             return
-        if names:
+        told = bool(names)
+        if told:
             self.write_down_there(project, names, coordinator, schedules, done)
             open_now = self.open_there(project, every)
             names = self.names_in_rex(open_now)
+            tasks = self.find_tasks(project)  # it can have written down the first issue of the project
         if names:
             say(f"Everything is written down. These sessions are open on {self.there.name}:\n{sessions(open_now)}")
-            # wf-pull may have shown a question of a session there, and what was typed here since then is no answer to this one.
-            termios.tcflush(sys.stdin, termios.TCIFLUSH)
-            try:
-                answer = input("Close them, and move the project here? [y/N] ")
-            except EOFError:
-                answer = ""
-            if answer.strip().lower() not in ("y", "yes"):
-                raise PullError(f"stopped, as you asked. Nothing was closed or moved. The coordinator on {self.there.name} expects a move, so tell it if there is none.")
+        if names or tasks:
+            self.ask(names, tasks, told)
         for name in names:
             self.close(name, lambda: self.open_there(project, every))
         if tasks:
             self.sync_tasks(*tasks)
+
+    def ask(self, names, tasks, told):
+        """Ask the owner once, about all that the yes does there."""
+        does = ["close them"] if names else []
+        if tasks:
+            does.append(f"push your beads task list on {self.there.name}, with the changes of your other projects")
+        question = ", ".join([*does, "and move the project here? [y/N] "])
+        # wf-pull may have shown a question of a session there, and what was typed here since then is no answer to this one.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+        try:
+            answer = input(question[0].upper() + question[1:])
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            expects = f" The coordinator on {self.there.name} expects a move, so tell it if there is none." if told else ""
+            raise PullError(f"stopped, as you asked. Nothing was closed, pushed or moved.{expects}")
 
     def check_what_it_will_copy(self, project, config, conversation, message):
         """Refuse a profile or a conversation that could not be put in place later. It copies each to check it, and leaves no copy."""
@@ -878,7 +890,7 @@ class Pull:
         except tomllib.TOMLDecodeError as exc:
             raise PullError(f"{self.there.name}:~/.config/pdlc/inbox.toml cannot be read: {exc}") from exc
         if not isinstance(tasks, str) or not pdlc_inbox.settings_path().exists():
-            say("No task list is brought up to date: inbox.toml does not name one on both machines.")
+            self.say_once("the task list", "No task list is brought up to date: inbox.toml does not name one on both machines.")
             return None
         tasks = self.there.home + tasks[1:] if tasks.startswith("~/") else tasks
         names = dict.fromkeys([project.name, Path(project.repo).name, Path(project.profile).name])
@@ -890,7 +902,7 @@ class Pull:
         return tasks, pdlc_inbox.load_settings().tasks
 
     def sync_tasks(self, there, here):
-        say("Bringing the beads task list up to date on both machines")
+        say(f"Pushing your beads task list on {self.there.name}, and pulling it here")
         self.bd(self.there, there, "dolt", "pull")
         self.bd(self.there, there, "dolt", "push")
         self.bd(self.here, here, "dolt", "pull")

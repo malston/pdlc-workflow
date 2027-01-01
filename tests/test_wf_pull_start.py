@@ -71,7 +71,8 @@ if " ".join([where, *args[2:]]) == os.environ.get("FAKE_BD_FAILS"):
     sys.exit("Error: merge conflict in issues")
 elif args[2] == "list":
     print("Warning: the list is a day old", file=sys.stderr)
-    print(os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1"}}]'))
+    issues = Path(os.environ["FAKE_STATE"], "issues")  # written there by what runs before the coordinator is ready
+    print(issues.read_text() if issues.exists() else os.environ.get("FAKE_ISSUES", '[{{"id": "acme-1"}}]'))
 else:
     print("Push complete." if args[-1] == "push" else "Pull complete.")
 """
@@ -188,11 +189,54 @@ class StartTest(Moving):
         self.assertIn("Started" if "Started" in result.stdout else "Resumed", result.stdout)
         self.assertNotIn("Start it with", result.stdout)
 
-    def test_with_nothing_open_it_sends_nothing_and_asks_nothing(self):
+    def test_the_question_names_all_that_the_yes_does(self):
+        """The list holds the owner's other projects too, and the push sends their changes."""
+        both, push = {"acme-coordinator": [IDLE], "acme-advisor": [IDLE]}, "Push your beads task list on other-mac, with the changes of your other projects"
+        cases = {
+            "open, and a list": (both, {}, "Close them, push your beads task list on other-mac, with the changes of your other projects, and move the project here? "),
+            "open, and no list": (both, {"FAKE_ISSUES": "[]"}, "Close them, and move the project here? "),
+            "a list, and nothing open": ({}, {}, f"{push}, and move the project here? "),
+        }
+        for name, (open_now, env, question) in cases.items():
+            with self.subTest(name):
+                self.open_there(**open_now)
+                for file in ("rex.log", "bd.log"):
+                    (self.state / file).unlink(missing_ok=True)
+                result = self.start(answer="n\n", **env)
+                self.assert_stopped(result, "Nothing was closed, pushed or moved.")
+                self.assertIn("\n" + question + QUESTION, "\n" + result.stdout)
+                self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 1))
+                self.assertEqual("expects a move" in result.stderr, bool(open_now))
+
+    def test_with_nothing_open_it_sends_nothing_and_asks_before_the_push(self):
         self.open_there()
         result = self.start()
-        self.assertEqual((result.returncode, self.typed(), self.asked), (0, [], 0), result.stderr)
+        self.assertEqual((result.returncode, self.typed(), self.asked), (0, [], 1), result.stderr)
+        self.assertEqual(self.beads(), ["there dolt pull", "there dolt push", "here dolt pull"])
         self.assertEqual(len(self.typed("here")), 1)
+
+    def test_with_nothing_to_close_or_push_it_asks_nothing_and_needs_no_terminal(self):
+        self.open_there()
+        result = self.pull("acme", "--from", "other-mac", "--start", FAKE_ISSUES="[]")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertNotIn(QUESTION, result.stdout)
+        self.assertEqual((self.typed(), self.beads(), len(self.typed("here"))), ([], [], 1))
+
+    def test_finds_a_list_that_got_its_first_issue_of_the_project_while_it_waited(self):
+        self.prepares(f"""echo '[{{"id": "acme-1"}}]' > {self.state}/issues\n""")
+        self.assert_stopped(self.start(answer="n\n", FAKE_ISSUES="[]"), "Close them, push your beads task list")
+
+    def test_says_once_that_there_is_no_task_list(self):
+        (self.here / ".config/pdlc/inbox.toml").unlink()
+        result = self.start()
+        self.assertEqual((result.returncode, self.beads()), (0, []), result.stderr)
+        self.assertEqual(result.stdout.count("No task list is brought up to date"), 1)
+
+    def test_asks_before_the_push_when_the_sessions_were_closed_by_hand(self):
+        self.prepares(f"echo '[]' > {self.there}/.claude-addy/running.json\n")
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "\nPush your beads task list on other-mac", "expects a move")
+        self.assertEqual((self.closed(), self.beads()), ([], []))
 
     def test_closes_nothing_without_a_yes(self):
         for answer in ("n\n", "\n", "\x04"):
@@ -352,9 +396,12 @@ class StartTest(Moving):
         self.assertEqual(result.stderr.count(f"{self.new_profile}.wf-pull-partial"), 1, result.stderr)
 
     def test_needs_a_terminal_only_when_it_has_to_ask(self):
-        result = self.pull("acme", "--from", "other-mac", "--start")
-        self.assert_stopped(result, "needs a terminal")
-        self.assertEqual(self.typed(), [])
+        for open_now in ({"acme-coordinator": [IDLE]}, {}):
+            with self.subTest(open_now):
+                self.open_there(**open_now)
+                result = self.pull("acme", "--from", "other-mac", "--start")
+                self.assert_stopped(result, "needs a terminal")
+                self.assertEqual((self.typed(), self.beads()), ([], []))
 
     def test_stops_when_the_task_list_does_not_sync(self):
         for step in ("there dolt pull", "there dolt push", "here dolt pull"):
