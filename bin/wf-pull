@@ -97,11 +97,11 @@ between issues, or for an issue that was changed here later than there, so read 
 bd prints, such as "skipping push".
 
 Then it copies, and runs wf-start here. When something stops it after the yes, the
-sessions there can be closed already. If it stops while it closes them, it says which
-ones are, and which one may have got /exit. Nothing is lost then: run it again.
---start ends no Rex session, so after an earlier move away one with the coordinator's
-name can still be here. Then wf-start opens nothing, and names that session and the
-command to run in it.
+sessions there can be closed already. If a failure stops it while it closes them, it
+says which ones are, and which one may have got /exit. Nothing is lost then: run it
+again. --start ends no Rex session, so after an earlier move away one with the
+coordinator's name can still be here. Then wf-start opens nothing, and names that
+session and the command to run in it.
 
 It copies, into the same place under your home folder here:
   - each folder of the project with its git worktrees, work that is not committed,
