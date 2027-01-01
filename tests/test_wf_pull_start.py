@@ -549,6 +549,7 @@ running = Path""", 1))
 
     def assert_closed_nothing(self, result, *shown):
         self.assert_stopped(result, *shown, "nothing was closed, pushed or moved")
+        self.assertEqual(result.stderr.lower().count("nothing was closed"), 1, result.stderr)
         self.assertEqual((self.closed(), self.beads()), ([], []))
 
     def test_a_coordinator_that_works_again_after_the_yes_closes_no_other_session(self):
@@ -573,6 +574,69 @@ running = Path""", 1))
         self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 5 + [BUSY]})
         self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more, so it was not closed")
         self.assertEqual((self.closed(), self.beads()), ([], []))
+
+    def assert_says_once_what_is_closed(self, result, said, *shown):
+        self.assert_stopped(result, *shown)
+        self.assertTrue(result.stderr.endswith(f"\n{said}\n"), result.stderr)
+        self.assertEqual(len(re.findall("closed already|nothing was closed|no other session was closed", result.stderr.lower())), 1, result.stderr)
+        self.assertEqual(self.beads(), [])
+
+    def test_a_lost_connection_before_the_first_close_closes_nothing(self):
+        for name, (tool, command) in {"the list of sessions": ("ssh", "agents --json"), "the list of Rex": ("rex", "session ls"), "a screen": ("rex", "capture")}.items():
+            with self.subTest(name):
+                self.lose_connection(tool, command, looks=())
+                result = self.start(earlier=[(QUESTION, lambda: self.lose_connection(tool, command))])
+                self.assert_says_once_what_is_closed(result, "Nothing was closed, pushed or moved.", "Network is unreachable")
+                self.assertEqual((self.closed(), self.asked), ([], 1))
+
+    def test_a_lost_connection_once_one_is_closed_names_it(self):
+        """The first list after an /exit shows that the session is gone. Two more come before the next /exit."""
+        cases = {
+            "the list of sessions": ("ssh", "agents --json", (2,)), "the list right before the text goes in": ("ssh", "agents --json", (3,)),
+            "the screen of the next one": ("rex", "capture -s id-acme-coordinator", (1,)),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.lose_connection(*case, since="/exit")
+                result = self.start()
+                self.assert_says_once_what_is_closed(result, "Nothing was moved. Closed already: acme-advisor.", "Network is unreachable")
+                self.assertEqual(self.closed(), ["id-acme-advisor"])
+
+    def test_a_lost_connection_right_after_an_exit_says_what_it_knows(self):
+        """wf-session reads the screen once more after it types, and the fourth list comes after the /exit of the coordinator."""
+        unseen = "{} may have got /exit, and wf-pull did not see it close. "
+        first, second = unseen.format("acme-advisor") + "No other session was closed, and nothing was moved.", unseen.format("acme-coordinator") + "Nothing was moved. Closed already: acme-advisor."
+        cases = {
+            "the list of sessions": ("ssh", "agents --json", (1,), first), "the screen": ("rex", "capture -s id-acme-advisor", (1,), first),
+            "the list, after one is closed": ("ssh", "agents --json", (4,), second),
+        }
+        for name, (*case, said) in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.lose_connection(*case, since="/exit")
+                self.assert_says_once_what_is_closed(self.start(), said, "Network is unreachable")
+                self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"][:1 + (said == second)])
+
+    def test_an_exit_that_was_not_typed_is_not_named_as_one_that_may_have_come(self):
+        """A screen is read for the seventh time right before /exit is typed there."""
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 6 + [PROMPT]})
+        self.assert_says_once_what_is_closed(self.start(), "Nothing was closed, pushed or moved.", "a prompt is open in acme-advisor, so nothing was typed")
+        self.assertEqual(self.closed(), [])
+
+    def test_names_what_is_closed_when_the_next_one_works_or_does_not_close(self):
+        """The screen of the coordinator is read for the eighth time right before its /exit."""
+        cases = {
+            "it works": ([IDLE] * 7 + [BUSY], {}, "acme-coordinator on other-mac is not idle any more, so it was not closed", ""),
+            "it does not close": ([IDLE], {"FAKE_STAYS_OPEN": "acme-coordinator", "WF_PULL_CLOSE_SECONDS": "0.5"}, "acme-coordinator did not close on other-mac within ",
+                                  "acme-coordinator may have got /exit, and wf-pull did not see it close. "),
+        }
+        for name, (screens, env, shown, unseen) in cases.items():
+            with self.subTest(name):
+                self.open_there(**{"acme-coordinator": screens, "acme-advisor": [IDLE]})
+                self.assert_says_once_what_is_closed(self.start(**env), f"{unseen}Nothing was moved. Closed already: acme-advisor.", shown)
 
     def test_a_session_that_opens_while_it_asks_closes_nothing(self):
         cases = {"one of its roles": ("acme-build-1", "the question did not name"), "another one": ("review", "wf-pull does not close")}
@@ -646,7 +710,9 @@ running = Path""", 1))
         self.open_there(**names)
         replace = self.replaced("acme-advisor", without=["acme-build-1"])
         (self.state / "rex.json").write_text(json.dumps({**names, "acme-advisor": [IDLE] * 5 + [[replace, IDLE], IDLE]}))
-        self.assert_stopped(self.start(), f":\n  acme-advisor, in {self.repo}\n", "Nothing was moved. Closed already: acme-build-1.")
+        result = self.start()
+        self.assert_stopped(result, f":\n  acme-advisor, in {self.repo}\n", "Nothing was moved. Closed already: acme-build-1.")
+        self.assertEqual(result.stderr.count("Closed already"), 1)
         self.assertEqual((self.closed(), self.beads()), (["id-acme-build-1"], []))
 
     def test_a_session_that_is_gone_right_before_its_exit_gets_nothing(self):

@@ -97,9 +97,10 @@ between issues, or for an issue that was changed here later than there, so read 
 bd prints, such as "skipping push".
 
 Then it copies, and runs wf-start here. When something stops it after the yes, the
-sessions there can be closed already. Nothing is lost then: run it again. --start
-ends no Rex session, so after an earlier move away one with the coordinator's name
-can still be here. Then wf-start opens nothing, and names that session and the
+sessions there can be closed already. If it stops while it closes them, it says which
+ones are, and which one may have got /exit. Nothing is lost then: run it again.
+--start ends no Rex session, so after an earlier move away one with the coordinator's
+name can still be here. Then wf-start opens nothing, and names that session and the
 command to run in it.
 
 It copies, into the same place under your home folder here:
@@ -152,6 +153,10 @@ class PullError(Exception):
 
 class LookFailed(PullError):
     """A look at the other machine that can work at the next try, such as after a lost connection. Only wait_until_ready tries again."""
+
+
+class ClosedIsNamed(PullError):
+    """It says already which sessions there --start closed."""
 
 
 class Stops:
@@ -412,6 +417,7 @@ class Pull:
         self.told = set()  # what say_once said, since a second look finds most of it again
         self.start = False  # whether --start is given
         self.closed = []  # the names of the sessions there that --start closed
+        self.leaving = None  # the one that may have got /exit, until it is seen to be gone
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -701,7 +707,7 @@ class Pull:
         def stop_for(problem, these, advice="For each one, close it there with /exit, or with /stop if it runs in the background."):
             if these:
                 done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
-                raise PullError(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
+                raise ClosedIsNamed(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
 
         there = self.there.name
         found = [session for session in self.find_sessions(self.there, project, self.search_there(every)) if session.counts]
@@ -954,8 +960,17 @@ class Pull:
             def look_again():
                 return self.sessions_to_close(project, every, open_now, "are ones that the question did not name")
 
-            for session in self.look_after_the_yes(look_again):
-                self.close(session, look_again, every_session)
+            try:
+                for session in self.look_after_the_yes(look_again):
+                    self.close(session, look_again, every_session)
+            except ClosedIsNamed:
+                raise
+            except PullError as exc:
+                done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
+                if self.leaving and "nothing was typed" not in str(exc):  # as wf-session says when it did not type /exit
+                    others = done if self.closed else "No other session was closed, and nothing was moved."
+                    done = f"{self.leaving} may have got /exit, and wf-pull did not see it close. {others}"
+                raise PullError(f"{exc}\n{done}") from exc
         if tasks:
             self.sync_tasks(project, *tasks)
 
@@ -1067,7 +1082,7 @@ class Pull:
             open_now = look_again()
             for session in open_now:
                 if not self.is_idle(session):
-                    raise PullError(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
+                    raise ClosedIsNamed(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
         return open_now
 
     def is_idle(self, session):
@@ -1089,13 +1104,15 @@ class Pull:
         if not idle or last.status != "idle":
             raise PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
         say(f"Closing {name} on {self.there.name}")
+        self.leaving = name
         self.session_there("send", name, "/exit")
         end = time.monotonic() + CLOSE_SECONDS
         while now(every_session()):
             if time.monotonic() > end:
-                raise PullError(f"{name} did not close on {self.there.name}, so nothing was moved. Close it there, then run wf-pull again.")
+                raise PullError(f"{name} did not close on {self.there.name} within {CLOSE_SECONDS:.0f} seconds, so nothing was moved. If it is still open there, close it. Then run wf-pull again.")
             time.sleep(POLL_SECONDS)
         self.closed.append(name)
+        self.leaving = None
 
     # The task list
 
