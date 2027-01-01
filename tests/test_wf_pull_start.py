@@ -36,7 +36,9 @@ elif args[:2] == ["block", "call"]:
     print(json.dumps({{"foreground": {{"name": "claude", "argv0": "claude"}}}} if there else {{}}))
 elif args[0] == "capture":
     screens = sessions[name] or sys.exit("rex: cannot read the screen")
-    print(screens[0])
+    if isinstance(screens[0], list):  # what happens there while this screen is read, and the screen
+        subprocess.run(["sh", "-e", "-c", screens[0][0]], check=True)
+    print(screens[0][1] if isinstance(screens[0], list) else screens[0])
     if len(screens) > 1:
         sessions[name] = screens[1:]
         (state / "rex.json").write_text(json.dumps(sessions))
@@ -151,7 +153,7 @@ class StartTest(Moving):
     def start(self, *more, answer="y\n", earlier=(), **env):
         """Run it in a terminal where the owner types the answer once the question is on the screen.
 
-        `earlier` has what comes before that: pairs of a text to wait for, and what the owner types then, or a signal.
+        `earlier` has what comes before that: pairs of a text to wait for, and what the owner types then, a signal, or a function.
         """
         cues = [*earlier, (QUESTION, answer)]
         owner, terminal = os.openpty()
@@ -173,6 +175,8 @@ class StartTest(Moving):
                         _, now = cues.pop(0)
                         if isinstance(now, str):
                             os.write(owner, now.encode())
+                        elif callable(now):
+                            now()
                         else:
                             process.send_signal(now)
                     if shown.count(QUESTION) > 1:  # a second question gets no answer, or it would wait for ever
@@ -356,11 +360,84 @@ class StartTest(Moving):
         self.assert_stopped(self.start(), "a prompt is open in acme-coordinator")
         self.assertEqual(self.typed(), [])
 
-    def test_a_session_that_goes_back_to_work_is_not_closed(self):
-        # Idle before the message and for the two looks after it, and busy once the owner has said yes.
-        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, IDLE, IDLE, BUSY]})
-        self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more")
-        self.assertEqual(self.closed(), [])
+    # After the yes. A session is read once before the message, and twice after it. The coordinator is read twice more when the message goes out.
+
+    def assert_closed_nothing(self, result, *shown):
+        self.assert_stopped(result, *shown, "nothing was closed, pushed or moved")
+        self.assertEqual((self.closed(), self.beads()), ([], []))
+
+    def test_a_coordinator_that_works_again_after_the_yes_closes_no_other_session(self):
+        self.open_there(**{"acme-coordinator": [IDLE] * 5 + [BUSY], "acme-advisor": [IDLE], "acme-build-1": [IDLE]})
+        self.assert_closed_nothing(self.start(), "acme-coordinator on other-mac is not idle any more")
+        self.assertEqual(self.asked, 1)
+
+    def test_a_session_that_looks_idle_for_a_moment_after_the_yes_is_not_closed(self):
+        for state, screen in (("busy", BUSY), ("prompt", PROMPT)):
+            with self.subTest(state):
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 4 + [screen]})
+                self.assert_closed_nothing(self.start(), "acme-advisor on other-mac is not idle any more")
+
+    def test_waits_between_the_two_looks_after_the_yes(self):
+        look = [f"python3 -c 'import time; print(time.time())' >> {self.state}/looks", IDLE]
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [look, look, IDLE]})
+        self.assertEqual(self.start(WF_PULL_POLL_SECONDS="2").returncode, 0)
+        first, second = map(float, (self.state / "looks").read_text().split())
+        self.assertGreaterEqual(second - first, 2)
+
+    def test_a_session_that_works_again_right_before_it_is_closed_stays_open(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 5 + [BUSY]})
+        self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more, so it was not closed")
+        self.assertEqual((self.closed(), self.beads()), ([], []))
+
+    def test_a_session_that_opens_while_it_asks_closes_nothing(self):
+        cases = {"one of its roles": ("acme-build-1", "the question did not name"), "another one": ("review", "wf-pull does not close")}
+        for name, (session, shown) in cases.items():
+            for others in ({"acme-coordinator": [IDLE], "acme-advisor": [IDLE]}, {}):
+                with self.subTest(name, open_before=list(others)):
+                    self.open_there(**others)
+                    result = self.start(earlier=[(QUESTION, lambda: self.also_open((session, self.repo)))])
+                    self.assert_stopped(result, shown, f":\n  {session}, in {self.repo}\n")
+                    self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 1))
+
+    def test_a_session_that_opens_between_the_two_looks_after_the_yes_closes_nothing(self):
+        self.also_open(("acme-build-1", self.repo), during_the_wait=True)
+        (self.state / "prepares.sh").unlink()
+        opens = f"cp {self.state}/running.later {self.there}/.claude-addy/running.json"
+        names = {"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[opens, IDLE], IDLE], "acme-build-1": [IDLE]}
+        (self.state / "rex.json").write_text(json.dumps(names))
+        self.assert_closed_nothing(self.start(), f"that the question did not name:\n  acme-build-1, in {self.repo}\n")
+
+    def test_a_session_of_the_project_that_opens_during_the_wait_closes_nothing(self):
+        """Nobody told it to write anything down."""
+        for state, screen in (("idle", IDLE), ("busy", BUSY)):
+            with self.subTest(state):
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.also_open(("acme-build-1", self.repo), screens=[screen], during_the_wait=True)
+                result = self.start()
+                self.assert_stopped(result, f"after the message went out:\n  acme-build-1, in {self.repo}\n", "Nothing was closed")
+                self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_a_session_that_is_gone_after_the_yes_gets_nothing(self):
+        running = self.there / ".claude-addy/running.json"
+
+        def closes(name):
+            running.write_text(json.dumps([session for session in json.loads(running.read_text()) if session["name"] != name]))
+            names = json.loads((self.state / "rex.json").read_text())
+            (self.state / "rex.json").write_text(json.dumps({other: screens for other, screens in names.items() if other != name}))
+
+        result = self.start(earlier=[(QUESTION, lambda: closes("acme-advisor"))])
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-coordinator"])
+
+    def test_a_session_that_closes_between_the_two_looks_after_the_yes_gets_nothing(self):
+        closes = f"echo '{json.dumps([{'name': 'acme-coordinator', 'cwd': str(self.repo), 'pid': 7}])}' > {self.there}/.claude-addy/running.json"
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 3 + [[closes, IDLE]]})
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual(self.closed(), ["id-acme-coordinator"])
+
+    def test_says_who_said_that_everything_is_written_down(self):
+        result = self.start(answer="n\n")
+        self.assertIn("acme-coordinator on other-mac says that everything is written down. These sessions are open there:\n", result.stdout)
 
     def test_stops_when_a_session_does_not_close(self):
         self.assert_stopped(self.start(FAKE_STAYS_OPEN="acme-advisor", WF_PULL_CLOSE_SECONDS="0.5"), "did not close", "acme-advisor")
