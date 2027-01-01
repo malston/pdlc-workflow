@@ -872,7 +872,7 @@ class Pull:
 
     def wait_until_ready(self, names, coordinator, done):
         end = time.monotonic() + WAIT_SECONDS
-        asked, told, quiet = {}, set(), 0
+        asked, told, quiet = {}, set(), 0  # asked has the question that each session asks now, and the one of it that was shown
         while quiet < 2:  # a working session can look idle for a moment
             answer = self.read_there(done)[0].strip()
             if answer and answer.rstrip(".").lower() != "ready":
@@ -880,11 +880,15 @@ class Pull:
             waiting = [] if answer else [f"{coordinator} has not said that it is ready"]
             for name in names:
                 state, _, screen = self.session_there("state", name, "15").partition("\n")
-                asked[name] = asked.get(name, 0) + 1 if state == "prompt" else 0
-                if asked[name] == 2:
-                    say(f"\n{name} asks something on {self.there.name}. Answer it there, and wf-pull goes on. Its screen ends with:\n{screen}")
+                before, shown = asked.pop(name, (None, None))
                 if state == "prompt":
                     waiting.append(f"{name} asks something")
+                    question = screen.replace("\u276f", " ").split()  # the mark moves when the owner goes from one answer to the next
+                    # Another question must stay for two looks, or a line above it that always changes would show it each time.
+                    if before and (not shown or question == before != shown):
+                        shown = question
+                        say(f"\n{name} asks something on {self.there.name}. Answer it there, and wf-pull goes on. Its screen ends with:\n{screen}")
+                    asked[name] = question, shown
                 elif state == "busy":
                     waiting.append(f"{name} is still working")
                     if answer and name not in told:
