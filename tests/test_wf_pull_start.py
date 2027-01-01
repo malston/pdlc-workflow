@@ -16,7 +16,7 @@ import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_wf_pull import REPO, SESSION, WfPullTest as Moving  # noqa: E402
+from test_wf_pull import NEWER, REPO, SESSION, WfPullTest as Moving  # noqa: E402
 
 FAKE_REX = f"""#!{sys.executable}
 import json, os, re, subprocess, sys
@@ -910,6 +910,122 @@ class StartTest(Moving):
         self.open_there()
         self.assertEqual(self.start().returncode, 0)
         self.assertIn("went on here", here.read_text())
+
+    # The conversation that moves is that of the coordinator it closes
+
+    def test_a_newer_conversation_under_another_kit_sends_nothing(self):
+        self.open_there(**{"acme-coordinator": [IDLE]})
+        running = self.there / ".claude-addy/running.json"
+        running.rename(self.there / ".claude/running.json")
+        self.env["FAKE_KIT_FOLDER"] = ".claude"
+        self.converse()
+        for args in ((), ("--dry-run",)):
+            with self.subTest(args):
+                result = self.start(*args, TZ="UTC")
+                self.assert_sends_nothing(result)
+                self.assertEqual((result.stdout, result.stderr), ("", self.under_another_kit()))
+                self.assertFalse(self.new.exists())
+
+    def has_conversation(self, session):
+        """A shell command: from then on, the coordinator there has this conversation."""
+        return self.now_says("acme-coordinator", sessionId=session)
+
+    def other_one_is_open(self, *way, done="Nothing was sent, closed or moved."):
+        return (
+            f"wf-pull: acme-coordinator is open on other-mac with the conversation {NEWER}, which is not the one that wf-pull would move. {done}\n"
+            f"  wf-pull found under addy: {SESSION}, the conversation of acme-coordinator logged in {self.repo} on 2026-12-30 at 17:00\n"
+            "To move the one that it found, quit acme-coordinator there with /exit.\n"
+            + "".join(way) + "Then run wf-pull again.\n"
+        )
+
+    def resume_it(self, kit):
+        return (
+            "To move the open one, quit it with /exit, and start it there once more, so that it is the newest. Then quit it again:\n"
+            f"  cd {self.repo} && env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit {kit} --resume {NEWER} --agent pdlc:coordinator "
+            "--effort high --system-prompt-snapshot off -n acme-coordinator\n"
+        )
+
+    def test_an_open_coordinator_with_another_conversation_sends_nothing(self):
+        self.run_there(self.has_conversation(NEWER))
+        for kit, config in (("main", ".claude"), ("addy", ".claude-addy"), (None, None)):
+            saved = self.converse(time="2026-12-28T10:00:00-0700", config=config) if kit else None
+            for args in ((), ("--dry-run",)):
+                with self.subTest(kit=kit, args=args):
+                    result = self.start(*args, TZ="UTC")
+                    self.assert_sends_nothing(result)
+                    self.assertEqual((result.stdout, result.stderr), ("", self.other_one_is_open(*([self.resume_it(kit)] if kit else []))))
+                    self.assertFalse(self.new.exists())
+            if saved:
+                saved.unlink()
+
+    def test_an_open_coordinator_whose_conversation_was_not_found_sends_nothing(self):
+        self.log.unlink()
+        self.run_there(self.has_conversation(SESSION))
+        self.assert_sends_nothing(self.start(), f"with the conversation {SESSION}", "  wf-pull found under addy: no conversation\n", "To start fresh here, quit")
+
+    def test_moves_the_conversation_of_the_open_coordinator(self):
+        self.run_there(self.has_conversation(SESSION))
+        self.converse(time="2026-12-28T10:00:00-0700")
+        self.assertEqual(self.start("--dry-run").returncode, 0)
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+        self.assertEqual([path.name for path in self.here.rglob("*.jsonl")], [f"{SESSION}.jsonl"])
+
+    def test_moves_when_claude_code_gives_no_id_of_the_conversation(self):
+        for says in ({}, {"sessionId": None}):
+            with self.subTest(says):
+                self.run_there(self.now_says("acme-coordinator", **says))
+                result = self.start("--dry-run")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.start().returncode, 0)
+        self.assertEqual([path.name for path in self.here.rglob("*.jsonl")], [f"{SESSION}.jsonl"])
+
+    def test_the_conversation_of_another_role_does_not_matter(self):
+        self.run_there(self.now_says("acme-advisor", sessionId=NEWER))
+        self.assertEqual(self.start("--dry-run").returncode, 0)
+
+    def test_two_sessions_with_one_name_and_no_process_are_named_once(self):
+        """As before wf-pull read the id of their conversations."""
+        entry = {"name": "acme-build-1", "cwd": str(self.repo), "kind": "background", "state": "working"}
+        self.write(self.there / ".claude-addy/running.json", json.dumps([{**entry, "sessionId": session} for session in (SESSION, NEWER)]))
+        result = self.start("--dry-run")
+        self.assert_sends_nothing(result, "does not say that these sessions have a process")
+        self.assertEqual(result.stderr.count("acme-build-1, in"), 1)
+
+    def test_a_newer_conversation_that_begins_during_the_wait_closes_nothing(self):
+        """Under another kit, and in the project's own when the coordinator that is open has the older one."""
+        self.run_there(self.has_conversation(SESSION))
+        self.prepares(self.begins_later(self.converse) + "\n")
+        result = self.start(TZ="UTC")
+        self.assert_stopped(result)
+        self.assertEqual(result.stderr, self.under_another_kit())
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+        shutil.rmtree(self.there / ".claude")
+        self.write(self.tmp / "entry", self.entry(NEWER, "2026-12-31T10:00:00-0700"))
+        self.prepares(f"echo newer > {self.transcript.with_name(NEWER)}.jsonl; cat {self.tmp}/entry >> {self.log}\n")
+        result = self.start(TZ="UTC")
+        self.assert_stopped(result, f"with the conversation {SESSION}", f"found under addy: {NEWER}", "would move. Nothing was closed or moved.\n")
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_says_what_is_closed_when_a_newer_conversation_begins_after_the_question(self):
+        result = self.start(earlier=[(QUESTION, self.converse)], TZ="UTC")
+        self.assert_stopped(result, self.under_another_kit(done="Nothing was moved. Closed already: acme-advisor, acme-coordinator."))
+        self.assertNotIn("Copying", result.stdout)
+
+    def test_says_what_is_closed_when_a_newer_conversation_begins_during_the_copy(self):
+        begins = self.begins_later(self.converse)
+        self.after_rsync(f'case "$*" in */acme-build-logo/*) {begins};; esac')
+        result = self.start(TZ="UTC")
+        self.assert_stopped(result, self.under_another_kit(done="Nothing was moved. Closed already: acme-advisor, acme-coordinator."))
+
+    def test_gives_the_command_that_wf_start_gives(self):
+        self.converse()
+        self.log.unlink()
+        printed = subprocess.run([sys.executable, str(REPO / "bin/wf-start"), "acme", "--resume"],
+                                 env={**self.env, "HOME": str(self.there)}, capture_output=True, text=True).stderr
+        command, = [line for line in printed.splitlines() if "claude-kit move" in line]
+        self.assertIn(f"\n{command}\n", self.start().stderr)
 
     def test_a_session_that_rex_cannot_read_sends_nothing(self):
         (self.state / "rex.json").write_text(json.dumps({"acme-coordinator": [IDLE], "acme-advisor": []}))

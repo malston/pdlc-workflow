@@ -16,6 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SESSION = "00893aaf-19fa-41d2-8238-13269b9b3ca0"
+NEWER = "11111111-19fa-41d2-8238-13269b9b3ca0"
 
 FAKE_SSH = f"""#!{sys.executable}
 import os, sys
@@ -155,6 +156,14 @@ class WfPullTest(unittest.TestCase):
             "time": time, "source": "startup", "agent_type": "pdlc:coordinator", "cwd": str(self.repo), "session_id": session,
             "session_title": "acme-coordinator", "transcript_path": str(self.transcript.with_name(f"{session}.jsonl")), **changes,
         }) + "\n"
+
+    def converse(self, session=NEWER, time="2026-12-31T10:00:00-0700", config=".claude", **changes):
+        """Save a conversation there under another kit, and log it."""
+        transcript = self.there / config / "projects" / self.encoded(self.repo) / f"{session}.jsonl"
+        self.write(transcript, "newer\n")
+        log = self.there / config / "plugins/data/pdlc-pdlc-local/session-start.log"
+        self.write(log, (log.read_text() if log.exists() else "") + self.entry(session, time, **{"transcript_path": str(transcript), **changes}))
+        return transcript
 
     def register(self, home, *projects):
         self.write(home / ".config/pdlc/profiles.toml", "".join(
@@ -1578,6 +1587,169 @@ other = os.environ""", 1))
         moved = self.here / ".claude-addy/projects" / self.encoded(self.new)
         self.assertEqual((moved / f"{SESSION}.jsonl").read_text(), '{"said": "hello"}\n')
         self.assertEqual((moved / SESSION / "tool-results/one.txt").read_text(), "a long result\n")
+
+    # A newer conversation under another kit there
+
+    DRY_RUN = ("acme", "--from", "other-mac", "--dry-run")
+
+    def under_another_kit(self, *older, kit="main", session=NEWER, day="2026-12-31", done="Nothing was closed or moved."):
+        """The whole message, with UTC as the time zone. `older` is what it says of the project's own kit, and the first way to go on."""
+        found, way = older or (
+            f"the conversation of acme-coordinator logged in {self.repo} on 2026-12-30 at 17:00",
+            "To go on with the older one, start it there once more, so that it is the newest. Then quit it with /exit:\n  wf-start acme --resume\n",
+        )
+        return (
+            "wf-pull: the coordinator's newest conversation on other-mac is not under addy, the project's own kit. "
+            f"Only you can say which one to go on with. {done}\n"
+            f"  under {kit}: the conversation of acme-coordinator logged in {self.repo} on {day} at 17:00\n"
+            f"  under addy: {found}\n"
+            "Choose one of these ways. For each, first quit the coordinator on other-mac with /exit if it is open, and run the command there.\n"
+            f"{way}"
+            f'To go on with the newer one under {kit}, set kit = "{kit}" in {self.profile}/workflow.toml there.\n'
+            "To go on with a copy of the newer one under addy, run this. It sends the whole conversation to the Claude account of addy. "
+            "Then quit it with /exit:\n"
+            f"  env CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude-kit move addy {session} --agent pdlc:coordinator --effort high "
+            "--system-prompt-snapshot off -n acme-coordinator 'Run your restart procedure.'\n"
+            "Then run wf-pull again.\n"
+        )
+
+    NONE = ("no conversation was found", "To start a fresh one, run this. Then quit it with /exit:\n  wf-start acme\n")
+
+    def assert_names_both(self, message):
+        """With and without --dry-run, and in each order of the kits: this message, and nothing else."""
+        kits = (self.there / "kits.conf").read_text().splitlines()
+        for order in (kits, kits[::-1]):
+            self.write(self.there / "kits.conf", "\n".join(order) + "\n")
+            for args in ((), self.DRY_RUN):
+                with self.subTest(order=order, args=args):
+                    before = self.snapshot(self.here)
+                    result = self.pull(*args, TZ="UTC")
+                    self.assert_refused(result)
+                    self.assertEqual((result.stdout, result.stderr), ("", message))
+                    self.assertEqual(self.snapshot(self.here), before)
+
+    def test_stops_when_the_newest_conversation_is_under_another_kit(self):
+        self.converse()
+        self.assert_names_both(self.under_another_kit())
+
+    def test_stops_when_only_another_kit_has_a_conversation(self):
+        self.converse()
+        self.log.unlink()
+        self.assert_names_both(self.under_another_kit(*self.NONE))
+
+    def test_a_conversation_under_another_kit_comes_before_the_message_to_paste(self):
+        self.converse()
+        self.open_session(self.there, "acme-coordinator", self.repo, ".claude")
+        self.assert_names_both(self.under_another_kit())
+
+    def test_names_the_newest_of_two_other_kits(self):
+        third = "22222222-19fa-41d2-8238-13269b9b3ca0"
+        self.write(self.there / "kits.conf", "main .claude\naddy .claude-addy\nthird .kits/third\n")
+        self.converse()
+        self.converse(third, "2027-01-01T10:00:00-0700", ".kits/third")
+        self.assert_names_both(self.under_another_kit(kit="third", session=third, day="2027-01-01"))
+
+    def test_quotes_the_commands_for_the_shell(self):
+        workflow = self.profile / "workflow.toml"
+        workflow.write_text(workflow.read_text().replace('"acme"', '"my acme"'))
+        self.converse(session_title="my acme-coordinator")
+        stderr = self.pull("my acme", "--from", "other-mac").stderr
+        self.assertIn("\n  wf-start 'my acme' --resume\n", stderr)
+        self.assertIn(" -n 'my acme-coordinator' 'Run your", stderr)
+
+    def assert_moves_as_today(self, today, *kits):
+        """In each order of the kits, what a dry run prints is the same as with no other conversation there."""
+        kits = kits or ("main .claude", "addy .claude-addy")
+        for order in (kits, kits[::-1]):
+            self.write(self.there / "kits.conf", "\n".join(order) + "\n")
+            with self.subTest(order=order):
+                result = self.pull(*self.DRY_RUN)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), today)
+                self.assertTrue(self.other_is_the_same)
+
+    def dry_run(self):
+        result = self.pull(*self.DRY_RUN)
+        self.assertIn("the conversation of acme-coordinator", result.stdout)
+        return result.returncode, result.stdout, result.stderr
+
+    def assert_moves_the_one_of_the_project(self):
+        self.assert_moved(self.pull())
+        self.assertEqual([path.name for path in self.here.rglob("*.jsonl")], [f"{SESSION}.jsonl"])
+
+    def test_moves_an_older_conversation_that_was_resumed_there_again(self):
+        with self.log.open("a") as log:
+            log.write(self.entry(time="2027-01-01T09:00:00-0700", source="resume"))
+        today = self.dry_run()
+        self.converse()
+        self.assert_moves_as_today(today)
+        self.assert_moves_the_one_of_the_project()
+
+    def test_of_two_conversations_with_one_time_the_one_of_the_projects_kit_wins(self):
+        today = self.dry_run()
+        self.converse(time="2026-12-30T17:00:00+0000")
+        self.assert_moves_as_today(today)
+
+    def test_what_does_not_count_under_another_kit(self):
+        today = self.dry_run()
+        self.converse().unlink()
+        self.converse("22222222-19fa-41d2-8238-13269b9b3ca0", agent_type="pdlc:advisor")
+        self.converse("33333333-19fa-41d2-8238-13269b9b3ca0", session_title="wine-coordinator")
+        self.assert_moves_as_today(today)
+        self.assert_moves_the_one_of_the_project()
+
+    def test_two_kits_with_one_folder_count_as_one(self):
+        today = self.dry_run()
+        (self.there / ".claude-link").symlink_to(self.there / ".claude-addy")
+        self.assert_moves_as_today(today, "again .claude-addy", "addy .claude-addy", "link .claude-link")
+
+    def test_a_start_that_is_logged_while_it_looks_is_not_under_another_kit(self):
+        """It reads the log of the project's own kit once in each look."""
+        self.write(self.tmp / "again", self.entry(time="2026-12-31T10:00:00-0700", source="compact"))
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "session-start.log" in " ".join(args):
+    args.append("; cat {self.tmp}/again >> {self.log}")
+other = os.environ""", 1))
+        result = self.pull(*self.DRY_RUN, TZ="UTC")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertIn("on 2026-12-31 at 17:00", result.stdout)
+
+    def test_a_kit_there_that_cannot_be_read_does_not_stop_the_move(self):
+        """Its log has no read access while a command runs there, and gets it back, since `pull` reads every file too."""
+        today = self.dry_run()
+        self.converse()
+        log = self.there / ".claude/plugins/data/pdlc-pdlc-local/session-start.log"
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "session-start.log" in " ".join(args):
+    args = [args[0], "chmod 0 {log};", *args[1:], "; said=$?; chmod 600 {log}; exit $said"]
+other = os.environ""", 1))
+        self.assert_moves_as_today(today, "main .claude", "addy .claude-addy", "gone .kits/gone")
+        self.assert_moves_the_one_of_the_project()
+
+    def test_a_lost_connection_while_it_looks_under_another_kit_stops_it(self):
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("other = os.environ", f"""if "session-start.log" in " ".join(args) and " ".join(args).endswith("{self.there}/.claude"):
+    sys.exit("ssh: connection lost")
+other = os.environ""", 1))
+        self.assert_refused(self.pull(), "a command on other-mac failed: ssh: connection lost")
+
+    def begins_later(self, change):
+        """A shell command that puts in place there what `change` writes under the kit main."""
+        saved, kit = self.tmp / "later", self.there / ".claude"
+        shutil.copytree(kit, self.tmp / "before", symlinks=True)
+        change()
+        kit.rename(saved)
+        (self.tmp / "before").rename(kit)
+        return f"cp -R {saved}/. {kit}"
+
+    def test_stops_when_a_newer_one_begins_under_another_kit_during_the_copy(self):
+        begins = self.begins_later(self.converse)
+        before = self.files_here()
+        self.after_rsync(f'case "$*" in *{SESSION}.jsonl*) {begins};; esac')
+        result = self.pull(TZ="UTC")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(self.under_another_kit() + "What was copied so far is here", result.stderr)
+        self.assertIn(f"Copying {self.new}\n", result.stdout)
+        self.assertEqual(self.files_here(), before)
 
     def test_stops_when_it_cannot_tell_where_the_kits_are_there(self):
         kits = self.there / "kits.conf"
