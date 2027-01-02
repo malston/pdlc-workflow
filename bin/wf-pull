@@ -53,10 +53,11 @@ SAFE_PATH = re.compile(r"/[A-Za-z0-9_.@+/-]+")  # rsync gives a path to a shell 
 OPENING = re.compile(r"""(?<=:)((\\*['"{])+|(\\*['"])*\\*\{[^\s{}]*,(\\*['"])*)\Z""")
 NUMBER = re.compile(r"\b\d\w*([.,:]\d\w*)*")  # with its unit, as in 59s, 1m 0s or 1.2k
 SHOWN = 10
-# How often it looks at the sessions there, how long they get to prepare, and how long one gets to close.
+# How often it looks at the sessions there, how long they get to prepare, how long one gets to close, and for how long looks can fail.
 POLL_SECONDS = float(os.environ.get("WF_PULL_POLL_SECONDS", 5))
 WAIT_SECONDS = float(os.environ.get("WF_PULL_WAIT_SECONDS", 3600))
 CLOSE_SECONDS = float(os.environ.get("WF_PULL_CLOSE_SECONDS", 60))
+LOST_SECONDS = float(os.environ.get("WF_PULL_LOST_SECONDS", 60))
 
 DESCRIPTION = """\
 Move one project from another machine to this one, over ssh."""
@@ -72,6 +73,9 @@ It sends the message to the coordinator there through Rex and waits until that o
 says that everything is written down. It shows each question that a session asks
 there, or names the session when wf-pull does not see the question on its screen, and
 never answers one. A session is idle only when Claude Code and its screen both say so.
+When a look there fails in this wait, since ssh lost the connection or a screen cannot
+be read, it keeps trying for a minute from the first failed look. Any other failure, and
+each one outside the wait, stops it at once.
 Then it lists the sessions and asks you once before it closes them. After your yes it
 looks at all of them again, and closes nothing when one is at work, or when one is open
 that the question did not name.
@@ -93,10 +97,11 @@ between issues, or for an issue that was changed here later than there, so read 
 bd prints, such as "skipping push".
 
 Then it copies, and runs wf-start here. When something stops it after the yes, the
-sessions there can be closed already. Nothing is lost then: run it again. --start
-ends no Rex session, so after an earlier move away one with the coordinator's name
-can still be here. Then wf-start opens nothing, and names that session and the
-command to run in it.
+sessions there can be closed already. If a failure stops it while it closes them, it
+says which ones are, and which one may have got /exit. Nothing is lost then: run it
+again. --start ends no Rex session, so after an earlier move away one with the
+coordinator's name can still be here. Then wf-start opens nothing, and names that
+session and the command to run in it.
 
 It copies, into the same place under your home folder here:
   - each folder of the project with its git worktrees, work that is not committed,
@@ -144,6 +149,14 @@ and claude-kit on both, with the project's kit. With --start it needs Rex on bot
 
 class PullError(Exception):
     """Something the user can fix. The message says what."""
+
+
+class LookFailed(PullError):
+    """A look at the other machine that can work at the next try, such as after a lost connection. Only wait_until_ready tries again."""
+
+
+class ClosedIsNamed(PullError):
+    """It says already which sessions there --start closed."""
 
 
 class Stops:
@@ -275,7 +288,8 @@ class Machine:
             command = ["ssh", "-o", "BatchMode=yes", self.host, shlex.join(command)]
         result = subprocess.run(command, input=stdin, capture_output=True, text=True, errors="surrogateescape")
         if result.returncode != 0:
-            raise PullError(f"a command on {self.name} failed: {' '.join(result.stderr.split()) or f'exit {result.returncode}'}")
+            kind = LookFailed if result.returncode == 255 else PullError  # ssh ends with 255 for an error of its own
+            raise kind(f"a command on {self.name} failed: {' '.join(result.stderr.split()) or f'exit {result.returncode}'}")
         return result
 
 
@@ -403,6 +417,7 @@ class Pull:
         self.told = set()  # what say_once said, since a second look finds most of it again
         self.start = False  # whether --start is given
         self.closed = []  # the names of the sessions there that --start closed
+        self.leaving = None  # the one that may have got /exit, until it is seen to be gone
 
     def written(self, path):
         """Where a path of the other machine belongs on this one, as the corrected files name it."""
@@ -663,7 +678,8 @@ class Pull:
                                      str(session.get("waitingFor") or "an answer"), any(signs), own, session.get("sessionId")))
             return found
         except (PullError, ValueError, TypeError, AttributeError) as exc:
-            raise PullError(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
+            kind = LookFailed if isinstance(exc, LookFailed) else PullError
+            raise kind(f"cannot tell which sessions are open on {machine.name}, so nothing was put in place: {exc}") from exc
 
     def open_sessions(self, machine, project, folders):
         """The open sessions that count as the project's. Two with one name and folder are named once."""
@@ -691,7 +707,7 @@ class Pull:
         def stop_for(problem, these, advice="For each one, close it there with /exit, or with /stop if it runs in the background."):
             if these:
                 done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
-                raise PullError(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
+                raise ClosedIsNamed(f"{problem}:\n{self.sessions(these)}\n{done} {advice} Then run wf-pull again.")
 
         there = self.there.name
         found = [session for session in self.find_sessions(self.there, project, self.search_there(every)) if session.counts]
@@ -868,7 +884,7 @@ class Pull:
         env = {**os.environ, "REX_SERVER": f"ssh://{self.there.host}"}
         result = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace")
         if result.returncode != 0:
-            raise PullError(f"on {self.there.name}: {result.stderr.strip().removeprefix('wf-session: ')}")
+            raise LookFailed(f"on {self.there.name}: {result.stderr.strip().removeprefix('wf-session: ')}")
         return result.stdout
 
     def session_there(self, *args):
@@ -944,8 +960,17 @@ class Pull:
             def look_again():
                 return self.sessions_to_close(project, every, open_now, "are ones that the question did not name")
 
-            for session in self.look_after_the_yes(look_again):
-                self.close(session, look_again, every_session)
+            try:
+                for session in self.look_after_the_yes(look_again):
+                    self.close(session, look_again, every_session)
+            except ClosedIsNamed:
+                raise
+            except PullError as exc:
+                done = f"Nothing was moved. Closed already: {', '.join(self.closed)}." if self.closed else "Nothing was closed, pushed or moved."
+                if self.leaving and "nothing was typed" not in str(exc):  # as wf-session says when it did not type /exit
+                    others = done if self.closed else "No other session was closed, and nothing was moved."
+                    done = f"{self.leaving} may have got /exit, and wf-pull did not see it close. {others}"
+                raise PullError(f"{exc}\n{done}") from exc
         if tasks:
             self.sync_tasks(project, *tasks)
 
@@ -995,16 +1020,31 @@ class Pull:
         end = time.monotonic() + WAIT_SECONDS
         asked, told, quiet = {}, set(), 0  # asked has the question that each session asks now, and the one of it that was shown
         unseen = {}  # at how many looks in a row a session waits while its screen shows no question
+        failing = None  # when the first of the failed looks in a row had failed
         while quiet < 2:  # a working session can look idle for a moment
-            answer = self.read_there(done)[0].strip()
-            if answer and answer.rstrip(".").lower() != "ready":
-                raise PullError(f"{coordinator} on {self.there.name} needs something from you first:\n\n{answer}\n\nNothing was closed or moved. Answer it there, then run wf-pull again.")
-            waiting = [] if answer else [f"{coordinator} has not said that it is ready"]
-            now = {session.process: session for session in every_session()}
-            for session in sessions:
+            try:
+                answer = self.read_there(done)[0].strip()
+                if answer and answer.rstrip(".").lower() != "ready":
+                    raise PullError(f"{coordinator} on {self.there.name} needs something from you first:\n\n{answer}\n\nNothing was closed or moved. Answer it there, then run wf-pull again.")
+                now = {session.process: session for session in every_session()}
+                screens = [self.session_there("state", session.name, "15").partition("\n") for session in sessions]
+            except LookFailed as exc:
+                failed, reason = time.monotonic(), " ".join(str(exc).encode(errors="replace").decode().split())
+                if failing is None:
+                    failing = failed
+                    say(f"A look at {self.there.name} failed, and wf-pull keeps trying for up to {LOST_SECONDS:.0f} seconds. The reason: {reason}")
+                elif failed - failing >= LOST_SECONDS:
+                    raise PullError(
+                        f"{exc}\nThe looks at {self.there.name} failed for {failed - failing:.0f} seconds, so wf-pull gave up. Nothing was closed or "
+                        f"moved. Run wf-pull again when {self.there.name} can be reached."
+                    ) from exc
+                waiting, screens = [f"the last look at {self.there.name} failed ({reason})"], []  # what it did see counts for nothing
+            else:
+                failing = None
+                waiting = [] if answer else [f"{coordinator} has not said that it is ready"]
+            for session, (state, _, screen) in zip(sessions, screens):
                 name, status = session.name, now[session.process].status if session.process in now else None  # none when it is gone
                 looks = unseen.pop(name, 0)
-                state, _, screen = self.session_there("state", name, "15").partition("\n")
                 before, shown = asked.pop(name, (None, None))
                 if state == "prompt":
                     waiting.append(f"{name} asks something")
@@ -1042,7 +1082,7 @@ class Pull:
             open_now = look_again()
             for session in open_now:
                 if not self.is_idle(session):
-                    raise PullError(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
+                    raise ClosedIsNamed(f"{session.name} on {self.there.name} is not idle any more, so nothing was closed, pushed or moved. Look at it there, then run wf-pull again.")
         return open_now
 
     def is_idle(self, session):
@@ -1064,13 +1104,15 @@ class Pull:
         if not idle or last.status != "idle":
             raise PullError(f"{name} on {self.there.name} is not idle any more, so it was not closed, and nothing was moved. Look at it there, then run wf-pull again.")
         say(f"Closing {name} on {self.there.name}")
+        self.leaving = name
         self.session_there("send", name, "/exit")
         end = time.monotonic() + CLOSE_SECONDS
         while now(every_session()):
             if time.monotonic() > end:
-                raise PullError(f"{name} did not close on {self.there.name}, so nothing was moved. Close it there, then run wf-pull again.")
+                raise PullError(f"{name} did not close on {self.there.name} within {CLOSE_SECONDS:.0f} seconds, so nothing was moved. If it is still open there, close it. Then run wf-pull again.")
             time.sleep(POLL_SECONDS)
         self.closed.append(name)
+        self.leaving = None
 
     # The task list
 

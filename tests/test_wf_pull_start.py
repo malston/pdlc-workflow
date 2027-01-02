@@ -16,7 +16,7 @@ import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_wf_pull import NEWER, REPO, SESSION, WfPullTest as Moving  # noqa: E402
+from test_wf_pull import FAKE_SSH, NEWER, REPO, SESSION, WfPullTest as Moving  # noqa: E402
 
 FAKE_REX = f"""#!{sys.executable}
 import json, os, re, subprocess, sys
@@ -391,6 +391,155 @@ class StartTest(Moving):
         self.assert_stopped(self.start(WF_PULL_WAIT_SECONDS="1"), "acme-advisor is still working", "Nothing was closed")
         self.assertEqual(self.closed(), [])
 
+    # A look that fails while it waits. wf-pull looks again, for as long as WF_PULL_LOST_SECONDS says.
+
+    TRIES = "A look at other-mac failed, and wf-pull keeps trying for up to "
+
+    def lose_connection(self, tool, command, looks=(1,), since=""):
+        """ssh or rex, and no longer the other one, loses the connection at these of its calls with this command, and says what the real one says then.
+
+        It counts the calls from when a text with `since` in it was typed there. Each one adds a letter to the file that this gives back.
+        """
+        count, log = self.state / "calls", self.state / "rex.log"
+        count.write_text("")
+        log.touch()
+        unreachable = "ssh: connect to host other-mac port 22: Network is unreachable"
+        code, says, before = {
+            "ssh": (255, unreachable, "other = os.environ"),
+            "rex": (4, f"Error: REX_SERVER: connecting to Rex server ssh://other-mac: ssh could not connect to the host (ssh://other-mac): {unreachable}", "running = Path("),
+        }[tool]
+        fakes = {"ssh": FAKE_SSH, "rex": FAKE_REX}
+        fakes[tool] = fakes[tool].replace(before, f"""if {command!r} in " ".join(sys.argv) and (not {since!r} or {since!r} in open({str(log)!r}).read()):
+    with open({str(count)!r}, "a") as calls:
+        calls.write("x")
+    if os.path.getsize({str(count)!r}) in {looks!r}:
+        print({says!r}, file=sys.stderr)
+        sys.exit({code})
+{before}""", 1)
+        for name, text in fakes.items():
+            (self.tmp / "tools" / name).write_text(text)
+        return count
+
+    def lose_in_the_wait(self, looks):
+        """At the done file, which wf-pull reads once in each look, and only while it waits."""
+        return self.lose_connection("ssh", "/reports/move-", looks)
+
+    def assert_gave_up(self, result, *shown):
+        self.assert_stopped(result, *shown, "Nothing was closed or moved.")
+        self.assertEqual((self.closed(), self.beads(), self.asked), ([], [], 0))
+
+    def test_goes_on_after_a_lost_connection_while_it_waits(self):
+        cases = {
+            "the done file": ("ssh", "/reports/move-"), "the list of sessions": ("ssh", "agents --json"),
+            "the list of Rex": ("rex", "session ls"), "a screen": ("rex", "capture -s id-acme-advisor"),
+        }
+        for name, (tool, command) in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.lose_connection(tool, command, since="create the file")
+                result = self.start(answer="n\n")
+                self.assert_stopped(result, "stopped, as you asked")
+                line, = [line for line in result.stdout.splitlines() if "failed" in line]
+                self.assertTrue(line.startswith(f"{self.TRIES}60 seconds. The reason: "), line)
+                self.assertIn("ssh: connect to host other-mac port 22: Network is unreachable", line)
+
+    def test_moves_after_a_lost_connection_while_it_waits(self):
+        self.lose_in_the_wait((1, 2, 3))
+        result = self.start()
+        self.assertEqual((result.returncode, result.stderr, result.stdout.count(self.TRIES)), (0, "", 1), result.stdout[-1500:])
+        self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"])
+
+    def test_shows_a_reason_that_is_not_utf_8(self):
+        self.lose_in_the_wait((1,))
+        ssh = self.tmp / "tools/ssh"
+        ssh.write_text(ssh.read_text().replace("        sys.exit(255)", '        os.write(2, b"caf\\xe9 is closed\\n")\n        sys.exit(255)'))
+        result = self.start(answer="n\n", PYTHONIOENCODING="utf-8:strict")  # as in a terminal
+        self.assert_stopped(result, "stopped, as you asked", "Network is unreachable caf? is closed\n")
+
+    def test_gives_up_when_the_looks_fail_for_too_long(self):
+        self.lose_in_the_wait(range(1, 10**6))
+        result = self.start(WF_PULL_LOST_SECONDS="0.5")
+        self.assert_gave_up(result)
+        self.assertRegex(result.stderr, (
+            r"\Awf-pull: a command on other-mac failed: ssh: connect to host other-mac port 22: Network is unreachable\n"
+            r"The looks at other-mac failed for \d+ seconds, so wf-pull gave up\. Nothing was closed or moved\. "
+            r"Run wf-pull again when other-mac can be reached\.\n\Z"))
+        self.assertEqual(result.stdout.count(self.TRIES), 1, result.stdout)
+
+    def test_gives_up_with_the_reason_when_the_rex_session_is_gone(self):
+        """wf-session ends with 1 then too, as for a lost connection."""
+        self.write(self.state / "rex.later", json.dumps({"acme-coordinator": [IDLE]}))
+        self.prepares(f"cp {self.state}/rex.later {self.state}/rex.json\n")
+        self.assert_gave_up(self.start(WF_PULL_LOST_SECONDS="0"), "no Rex session labelled acme-advisor", self.TRIES)
+
+    def test_a_look_that_works_starts_the_limit_again(self):
+        """With a limit of 0, the second failed look in a row ends it, however fast the looks are."""
+        for looks, lines in (((1,), 1), ((1, 3), 2), ((1, 2), None)):
+            with self.subTest(looks=looks):
+                count = self.lose_in_the_wait(looks)
+                result = self.start(answer="n\n", WF_PULL_LOST_SECONDS="0")
+                if lines:
+                    self.assert_stopped(result, "stopped, as you asked")
+                    self.assertEqual(result.stdout.count(self.TRIES), lines, result.stdout)
+                else:
+                    self.assert_gave_up(result, "so wf-pull gave up")
+                    self.assertEqual(count.read_text(), "xx")
+
+    def test_two_idle_looks_in_a_row_come_after_a_failed_one(self):
+        count = self.lose_in_the_wait((2,))
+        self.assert_stopped(self.start(answer="n\n"), "stopped, as you asked")
+        self.assertEqual(count.read_text(), "xxxx")  # idle, failed, idle, idle
+
+    def test_a_failed_look_shows_no_question_again(self):
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, *[PROMPT] * 5, IDLE]})
+        self.lose_in_the_wait((3, 5))
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "stopped, as you asked")
+        self.assertEqual((result.stdout.count(self.TRIES), result.stdout.count("acme-advisor asks something")), (2, 1), result.stdout)
+
+    def test_a_question_that_a_failed_look_saw_counts_for_nothing(self):
+        """A question is shown at the second look at it. The coordinator is the last one in each look, and the message reads its screen once more."""
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE, PROMPT, PROMPT, IDLE]})
+        self.lose_connection("rex", "capture -s id-acme-coordinator", (2,), since="create the file")
+        result = self.start(answer="n\n")
+        self.assert_stopped(result, "stopped, as you asked")
+        self.assertEqual((result.stdout.count(self.TRIES), result.stdout.count("asks something")), (1, 0), result.stdout)
+
+    def test_the_time_limit_holds_while_looks_fail(self):
+        for name, looks in {"every second one": range(1, 10**6, 2), "all": range(1, 10**6)}.items():
+            with self.subTest(name):
+                self.lose_in_the_wait(looks)
+                result = self.start(WF_PULL_WAIT_SECONDS="1")
+                self.assert_gave_up(result, "the last look at other-mac failed (", "Network is unreachable), after 0 minutes.")
+
+    def test_another_failure_while_it_waits_stops_it_at_once(self):
+        self.prepares(f"touch {self.state}/told\n")
+        claude = self.tmp / "tools/claude"
+        claude.write_text(claude.read_text().replace("running = Path", f"""if "ON_OTHER" in os.environ and os.path.exists({str(self.state / 'told')!r}):
+    os.unlink({str(self.state / 'told')!r})
+    sys.exit("agents: broken")
+running = Path""", 1))
+        result = self.start()
+        self.assert_stopped(result, "cannot tell which sessions are open on other-mac", "agents: broken")
+        self.assertEqual((result.stdout.count(self.TRIES), self.closed(), self.asked), (0, [], 0))
+
+    def test_what_the_coordinator_needs_stops_it_before_a_look_can_fail(self):
+        (self.state / "answer").write_text("Shall I commit the logo?\n")
+        self.lose_connection("ssh", "agents --json", since="create the file")
+        result = self.start()
+        self.assert_gave_up(result, "Shall I commit the logo?")
+        self.assertNotIn(self.TRIES, result.stdout)
+
+    def test_a_lost_connection_outside_the_wait_stops_it_at_once(self):
+        cases = {"while the message is sent": ("rex", "capture -s id-acme-coordinator"), "between the wait and the question": ("ssh", "claude-kit kits")}
+        for name, (tool, command) in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.lose_connection(tool, command, since="create the file")
+                result = self.start()
+                self.assert_stopped(result, "Network is unreachable")
+                self.assertEqual((result.stdout.count(self.TRIES), self.closed(), self.asked), (0, [], 0))
+
     def test_types_nothing_into_a_coordinator_that_asks_something(self):
         self.open_there(**{"acme-coordinator": [PROMPT]})
         self.assert_stopped(self.start(), "a prompt is open in acme-coordinator")
@@ -400,6 +549,7 @@ class StartTest(Moving):
 
     def assert_closed_nothing(self, result, *shown):
         self.assert_stopped(result, *shown, "nothing was closed, pushed or moved")
+        self.assertEqual(result.stderr.lower().count("nothing was closed"), 1, result.stderr)
         self.assertEqual((self.closed(), self.beads()), ([], []))
 
     def test_a_coordinator_that_works_again_after_the_yes_closes_no_other_session(self):
@@ -424,6 +574,69 @@ class StartTest(Moving):
         self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 5 + [BUSY]})
         self.assert_stopped(self.start(), "acme-advisor on other-mac is not idle any more, so it was not closed")
         self.assertEqual((self.closed(), self.beads()), ([], []))
+
+    def assert_says_once_what_is_closed(self, result, said, *shown):
+        self.assert_stopped(result, *shown)
+        self.assertTrue(result.stderr.endswith(f"\n{said}\n"), result.stderr)
+        self.assertEqual(len(re.findall("closed already|nothing was closed|no other session was closed", result.stderr.lower())), 1, result.stderr)
+        self.assertEqual(self.beads(), [])
+
+    def test_a_lost_connection_before_the_first_close_closes_nothing(self):
+        for name, (tool, command) in {"the list of sessions": ("ssh", "agents --json"), "the list of Rex": ("rex", "session ls"), "a screen": ("rex", "capture")}.items():
+            with self.subTest(name):
+                self.lose_connection(tool, command, looks=())
+                result = self.start(earlier=[(QUESTION, lambda: self.lose_connection(tool, command))])
+                self.assert_says_once_what_is_closed(result, "Nothing was closed, pushed or moved.", "Network is unreachable")
+                self.assertEqual((self.closed(), self.asked), ([], 1))
+
+    def test_a_lost_connection_once_one_is_closed_names_it(self):
+        """The first list after an /exit shows that the session is gone. Two more come before the next /exit."""
+        cases = {
+            "the list of sessions": ("ssh", "agents --json", (2,)), "the list right before the text goes in": ("ssh", "agents --json", (3,)),
+            "the screen of the next one": ("rex", "capture -s id-acme-coordinator", (1,)),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.lose_connection(*case, since="/exit")
+                result = self.start()
+                self.assert_says_once_what_is_closed(result, "Nothing was moved. Closed already: acme-advisor.", "Network is unreachable")
+                self.assertEqual(self.closed(), ["id-acme-advisor"])
+
+    def test_a_lost_connection_right_after_an_exit_says_what_it_knows(self):
+        """wf-session reads the screen once more after it types, and the fourth list comes after the /exit of the coordinator."""
+        unseen = "{} may have got /exit, and wf-pull did not see it close. "
+        first, second = unseen.format("acme-advisor") + "No other session was closed, and nothing was moved.", unseen.format("acme-coordinator") + "Nothing was moved. Closed already: acme-advisor."
+        cases = {
+            "the list of sessions": ("ssh", "agents --json", (1,), first), "the screen": ("rex", "capture -s id-acme-advisor", (1,), first),
+            "the list, after one is closed": ("ssh", "agents --json", (4,), second),
+        }
+        for name, (*case, said) in cases.items():
+            with self.subTest(name):
+                (self.state / "rex.log").unlink(missing_ok=True)
+                self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE]})
+                self.lose_connection(*case, since="/exit")
+                self.assert_says_once_what_is_closed(self.start(), said, "Network is unreachable")
+                self.assertEqual(self.closed(), ["id-acme-advisor", "id-acme-coordinator"][:1 + (said == second)])
+
+    def test_an_exit_that_was_not_typed_is_not_named_as_one_that_may_have_come(self):
+        """A screen is read for the seventh time right before /exit is typed there."""
+        self.open_there(**{"acme-coordinator": [IDLE], "acme-advisor": [IDLE] * 6 + [PROMPT]})
+        self.assert_says_once_what_is_closed(self.start(), "Nothing was closed, pushed or moved.", "a prompt is open in acme-advisor, so nothing was typed")
+        self.assertEqual(self.closed(), [])
+
+    def test_names_what_is_closed_when_the_next_one_works_or_does_not_close(self):
+        """The screen of the coordinator is read for the eighth time right before its /exit."""
+        cases = {
+            "it works": ([IDLE] * 7 + [BUSY], {}, "acme-coordinator on other-mac is not idle any more, so it was not closed", ""),
+            "it does not close": ([IDLE], {"FAKE_STAYS_OPEN": "acme-coordinator", "WF_PULL_CLOSE_SECONDS": "0.5"}, "acme-coordinator did not close on other-mac within ",
+                                  "acme-coordinator may have got /exit, and wf-pull did not see it close. "),
+        }
+        for name, (screens, env, shown, unseen) in cases.items():
+            with self.subTest(name):
+                self.open_there(**{"acme-coordinator": screens, "acme-advisor": [IDLE]})
+                self.assert_says_once_what_is_closed(self.start(**env), f"{unseen}Nothing was moved. Closed already: acme-advisor.", shown)
 
     def test_a_session_that_opens_while_it_asks_closes_nothing(self):
         cases = {"one of its roles": ("acme-build-1", "the question did not name"), "another one": ("review", "wf-pull does not close")}
@@ -497,7 +710,9 @@ class StartTest(Moving):
         self.open_there(**names)
         replace = self.replaced("acme-advisor", without=["acme-build-1"])
         (self.state / "rex.json").write_text(json.dumps({**names, "acme-advisor": [IDLE] * 5 + [[replace, IDLE], IDLE]}))
-        self.assert_stopped(self.start(), f":\n  acme-advisor, in {self.repo}\n", "Nothing was moved. Closed already: acme-build-1.")
+        result = self.start()
+        self.assert_stopped(result, f":\n  acme-advisor, in {self.repo}\n", "Nothing was moved. Closed already: acme-build-1.")
+        self.assertEqual(result.stderr.count("Closed already"), 1)
         self.assertEqual((self.closed(), self.beads()), (["id-acme-build-1"], []))
 
     def test_a_session_that_is_gone_right_before_its_exit_gets_nothing(self):
